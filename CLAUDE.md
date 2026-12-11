@@ -2,6 +2,8 @@
 
 - Repo jest PUBLICZNE. Nigdy nie commituj sekretow: devices.json (klucze Tuya), config.toml, hasel Wi-Fi,
   klucza Gemini, sheet_secret. Sekrety zyja tylko na Chromebooku w /etc/domhub. Pilnuje tego .gitignore i CI.
+- Kopia kluczy Tuya: osobny arkusz Google "DomHub - klucze" z wlasnym Apps Script i wlasnym tajnym kluczem.
+  Nigdy w glownym arkuszu z kosztami (ten bywa udostepniany i czyta go Claude). Claude nie czyta arkusza kluczy.
 - Stan projektu, decyzje i architektura: plik 00-ustalenia-projektu.md w projekcie claude.ai
   "DomHub - Chromebook i zuzycie pradu". Kontrakt paczki do Apps Script: KOLEKTOR.md.
 - Zasady: Chromebook mierzy (parametry fizyczne), arkusz Google interpretuje (zlotowki). Bez dodatkowego serwera.

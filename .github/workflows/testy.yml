@@ -33,3 +33,7 @@ jobs:
         run: python -I tests/test_hub.py
       - name: Prawdziwe urzadzenia (Gosund SP6 + zarowka, klucze podmienione)
         run: python -I tests/test_devices_sp6.py
+      - name: Apps Script (odbior danych, kopia kluczy) na atrapie arkusza
+        run: node tests/gas/test_gas.js
+      - name: Koniec-koniec kolektor -> Apps Script, kopia kluczy, sheet-setup
+        run: python -I tests/test_sheet_e2e.py

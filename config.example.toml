@@ -46,6 +46,11 @@ on_threshold_w = 2.0            # od ilu W liczyc "czas pracy" urzadzenia
 ignore = []                     # urzadzenia do pominiecia, np. ["tuya:bf123..."] (id z: hubctl energy)
 simulate = false                # true = udawane urzadzenia do testu arkusza (osobna baza energy-sim.db)
 
+# Kopia kluczy Tuya w osobnym arkuszu "DomHub - klucze" (instrukcja: sheets/README.md w repo)
+[keys]
+url = ""                        # Web App z sheets/klucze.gs (konczy sie na /exec)
+secret = ""                     # DOMHUB_KEYS_SECRET - INNY niz sheet_secret
+
 [energy.shelly]                 # gniazdka Shelly (lokalne HTTP)
 enabled = true
 discover = true                 # wykrywanie w sieci (mDNS)

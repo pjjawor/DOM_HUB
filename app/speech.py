@@ -15,6 +15,9 @@ import time
 import wave
 from pathlib import Path
 
+import audio as audiodev
+import wake as wakewords
+
 log = logging.getLogger("domhub.speech")
 RATE = 16000
 
@@ -101,15 +104,16 @@ class Speaker:
 
 
 class VoiceListener(threading.Thread):
-    """Ciagly nasluch: slowo-klucz (gramatyka Vosk) -> polecenie (pelny slownik)."""
+    """Ciagly nasluch: slowo budzace (gramatyka Vosk, warianty z wake.py) -> polecenie (pelny slownik)."""
 
     def __init__(self, cfg: dict, callback):
         super().__init__(daemon=True, name="voice")
         self.cfg = cfg
         self.callback = callback
-        self.wake_words = [w.lower().strip() for w in cfg.get("wake_words", []) if w.strip()]
+        self.wake_words = [wakewords.canonical(w) for w in cfg.get("wake_words", []) if str(w).strip()]
         self.muted = False
         self.problem = ""
+        self.report: dict = {"active": {}, "missing": [], "device": ""}
         self._halt = threading.Event()
         self._ptt = threading.Event()
 
@@ -131,6 +135,19 @@ class VoiceListener(threading.Thread):
     def stop(self):
         self._halt.set()
 
+    def _wake_setup(self, model) -> dict:
+        """Gramatyka ze slow, ktore model zna (Mochi -> moczi/moczy/...)."""
+        def has_word(w: str) -> bool:
+            try:
+                return model.vosk_model_find_word(w) >= 0
+            except Exception:  # noqa: BLE001  (starszy vosk bez find_word - zakladamy, ze jest)
+                return True
+        built = wakewords.build(self.wake_words, has_word)
+        self.report.update(active=built["active"], missing=built["missing"])
+        for m in built["missing"]:
+            log.warning("Slowo budzace '%s' nie da sie rozpoznac: brak w slowniku modelu Vosk", m)
+        return built
+
     def run(self):
         while not self._halt.is_set():
             try:
@@ -145,7 +162,8 @@ class VoiceListener(threading.Thread):
         import vosk
         vosk.SetLogLevel(-1)
         model = vosk.Model(self.cfg["model_dir"])
-        grammar = json.dumps(self.wake_words + ["[unk]"], ensure_ascii=False)
+        built = self._wake_setup(model)
+        grammar = json.dumps(built["grammar"], ensure_ascii=False)
         wake = vosk.KaldiRecognizer(model, RATE, grammar)
         audio: queue.Queue[bytes] = queue.Queue(maxsize=200)
 
@@ -155,12 +173,12 @@ class VoiceListener(threading.Thread):
             except queue.Full:
                 pass
 
-        device = self.cfg.get("input_device") or None
-        if isinstance(device, str) and device.isdigit():
-            device = int(device)
+        device = audiodev.pick_input(str(self.cfg.get("input_device", audiodev.AUTO)), audiodev.list_inputs())
+        self.report["device"] = device if isinstance(device, str) else ("domyślny" if device is None else str(device))
         with sd.RawInputStream(samplerate=RATE, blocksize=4000, dtype="int16", channels=1,
                                device=device, callback=on_audio):
-            log.info("Nasluch aktywny, slowa-klucze: %s", ", ".join(self.wake_words))
+            log.info("Nasluch aktywny (%s), slowa budzace: %s", self.report["device"],
+                     ", ".join(f"{k} = {'/'.join(v)}" for k, v in built["active"].items()) or "brak (tylko przycisk)")
             self.callback("ready")
             cmd, deadline = None, 0.0
             while not self._halt.is_set():
@@ -175,7 +193,7 @@ class VoiceListener(threading.Thread):
                         heard = json.loads(wake.Result()).get("text", "")
                     else:
                         heard = json.loads(wake.PartialResult()).get("partial", "")
-                    if self._ptt.is_set() or any(w in heard for w in self.wake_words):
+                    if self._ptt.is_set() or (heard and wakewords.match(heard, built["map"])):
                         self._ptt.clear()
                         wake.Reset()
                         self.callback("wake")

@@ -7,7 +7,7 @@
 - Stan projektu, decyzje i architektura: plik 00-ustalenia-projektu.md w projekcie claude.ai
   "DomHub - Chromebook i zuzycie pradu". Kontrakt paczki do Apps Script: KOLEKTOR.md.
 - Zasady: Chromebook mierzy (parametry fizyczne), arkusz Google interpretuje (zlotowki). Bez dodatkowego serwera.
-- Przed commitem: python -I tests/test_energy.py && python -I tests/test_hub.py && python -I tests/test_devices_sp6.py && python -I tests/test_panel.py && python -I tests/test_assistant.py && python -I tests/test_remote.py && python -I tests/test_panel_ui.py && sudo python3 -I tests/test_update_runner.py ; bash -n na skryptach.
+- Przed commitem: python -I tests/test_energy.py && python -I tests/test_hub.py && python -I tests/test_devices_sp6.py && python -I tests/test_panel.py && python -I tests/test_assistant.py && python -I tests/test_remote.py && python -I tests/test_tuya_cloud.py && python -I tests/test_voice.py && python -I tests/test_panel_ui.py && sudo python3 -I tests/test_update_runner.py ; bash -n na skryptach.
   Te same testy uruchamia GitHub Actions (.github/workflows/testy.yml) przy kazdym pushu.
 - Komunikaty i komentarze po polsku bez ogonkow w kodzie (konsola Chromebooka), interfejs panelu z ogonkami.
 - Mow wprost, co jest przetestowane, a co nie (prawdziwy sprzet: Chromebook Lenovo Yoga 11e, gniazdka Gosund SP6 Tuya 3.5).
@@ -16,7 +16,14 @@
 - Aktualizacje: panel -> /var/lib/domhub/update.request -> domhub-update.path (root) -> update-runner.sh
   (testy na Chromebooku, instalacja, kontrola uslugi, powrot do poprzedniej wersji). Auto tylko z zielonym CI.
 - Asystent: intents.py (lokalnie, za darmo) -> assistant.py (kWh z bazy, zl tylko z arkusza: akcja "koszt" w odbior.gs)
-  -> opcjonalnie Claude API z narzedziami (assistant.TOOLS). Klucz tylko w /etc/domhub/config.toml (hubctl assistant-key).
+  -> opcjonalnie Claude API albo Gemini (darmowy limit) z tymi samymi narzedziami (assistant.TOOLS).
+  Gemini: tresc modelu (thoughtSignature) wraca bez zmian, functionResponse z id wywolania. Klucze tylko w config.toml
+  (hubctl assistant-key / hubctl gemini-key).
+- Glos: slowa budzace w wake.py (Mochi -> polskie warianty ze slownika Vosk, fraza z brakujacym slowem nie wchodzi do
+  gramatyki); mikrofon/glosnik w audio.py ("auto" = USB, gdy podlaczony; glosnik przez wpctl set-default).
+- Nowe urzadzenia Tuya: tuya_cloud.py - sejf (scrypt + AES-GCM) z Access ID/Secret, haslo wpisywane przy kazdym
+  szukaniu (klawiatura ekranowa w panelu), kopia sejfu i devices.json w arkuszu kluczy. Plik .txt z Dysku tylko do
+  zalozenia sejfu (akcja "sekrety" w klucze.gs). Claude nie czyta tego pliku ani arkusza kluczy.
 - Wyglad: motywy w panel.css (body[data-theme]), czcionki OFL w app/web/fonts; motyw zapisany w panel.json -> theme.
 - Dostep zdalny: osobny port [remote] (8443, HTTPS, logowanie); kiosk 127.0.0.1:8080 bez hasla. O logowaniu decyduje
   port, nie IP. Haslo tylko jako skrot scrypt. Opis: docs/ZDALNY-DOSTEP.md. Krotka instalacja: docs/i (GitHub Pages).

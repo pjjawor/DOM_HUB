@@ -1,6 +1,7 @@
 """Testy nowego panelu po stronie uslugi: kolory zarowki (Tuya v2), uklad panelu, minutniki,
 ustawienia ekranu w config.toml, podsumowanie energii i API przez HTTP (na udawanym sprzecie)."""
-import asyncio, json, sys, tempfile, time
+import asyncio
+import json, sys, tempfile, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -231,6 +232,47 @@ async def main():
             ok(r.status == 200, "plik maskotki")
         async with cs.get(api + "/mascot/..%2Fconfig.toml") as r:
             ok(r.status == 404, "bez wychodzenia poza katalog maskotki")
+
+        # --- nowe urzadzenia Tuya z chmury (atrapa chmury, skanu i arkusza kluczy) ---
+        st, tc = await call("GET", "/api/tuya/cloud")
+        ok(tc["ok"] and tc["configured"] is False and tc["keys_sheet"] and tc["key_errors"] == [], tc)
+        st, res = await call("POST", "/api/tuya/sync", {"password": "dlugie-haslo-1"})
+        ok(st == 400 and res["code"] == "setup", "szukanie bez sejfu -> 400 setup")
+        st, res = await call("POST", "/api/tuya/cloud/setup", {"source": "drive", "password": "krotkie", "password2": "krotkie"})
+        ok(st == 400 and "10 znaków" in res["error"], res)
+        st, res = await call("POST", "/api/tuya/cloud/setup",
+                             {"source": "drive", "password": "dlugie-haslo-1", "password2": "dlugie-haslo-1"})
+        ok(st == 200 and res["ok"] and res["file"] == "secrets.txt" and res["sheet_saved"], res)
+        n_before = len(h.devices.devices)
+        st, res = await call("POST", "/api/tuya/sync", {"password": "zle-haslo-123"})
+        ok(st == 403 and res["code"] == "password" and len(h.devices.devices) == n_before, "zle haslo -> 403, bez zmian")
+        st, res = await call("POST", "/api/tuya/sync", {"password": "dlugie-haslo-1"})
+        ok(st == 200 and [a["name"] for a in res["added"]] == ["Lampka nocna"] and res["devices"] == n_before + 1, res)
+        st, s9 = await call("GET", "/api/state")
+        lamp = next((e for e in s9["devices"] if e["id"] == "bf_test_nowa_lampka"), None)
+        ok(lamp and lamp["kind"] == "bulb" and lamp["online"], "nowa lampka od razu w panelu i odpowiada")
+        saved = json.loads((d / "devices.json").read_text(encoding="utf-8"))
+        ok(saved[-1]["ip"] == "192.168.1.77" and saved[-1]["key"] == "k_nowa_lampka_1", "devices.json z IP ze skanu")
+        st, res = await call("POST", "/api/tuya/sync", {"password": "dlugie-haslo-1"})
+        ok(res["ok"] and res["changed"] is False and res["added"] == [], "drugie szukanie: nic nowego")
+        st, tc = await call("GET", "/api/tuya/cloud")
+        ok(tc["configured"] and tc["region"] == "eu" and tc["last_sync"]["changed"] is False, tc)
+        # zly klucz (Err 914) -> lista w stanie panelu
+        dev = h.devices.devices["bf_test_mikrofala"]
+        orig = panel_demo.FakeDevice.status
+        panel_demo.FakeDevice.status = lambda self: ({"Error": "Check device key or version", "Err": "914"}
+                                                     if self.id == "bf_test_mikrofala" else orig(self))
+        await h.devices.poll_all()
+        panel_demo.FakeDevice.status = orig
+        st, s10 = await call("GET", "/api/state")
+        ok(dev.key_error and len(s10["key_errors"]) == 1, s10["key_errors"])
+        await h.devices.poll_all()
+        st, s11 = await call("GET", "/api/state")
+        ok(not dev.key_error and s11["key_errors"] == [], "po poprawnym odczycie znacznik znika")
+        # przywroc stan demo dla kolejnych testow
+        (d / "tuya_cloud.enc").unlink()
+        (d / "devices.json").write_text(json.dumps(panel_demo.FIX, ensure_ascii=False), encoding="utf-8")
+        h.devices.load()
     await runner.cleanup()
 
 

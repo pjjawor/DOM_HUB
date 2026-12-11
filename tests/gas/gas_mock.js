@@ -56,11 +56,13 @@ class Sheet {
   rowsData(width) { const out = []; for (let r = 2; r <= this.rows; r++) { const row = []; let any = false; for (let c = 1; c <= width; c++) { const v = this.get(r, c); row.push(v); if (v !== '') any = true; } if (any) out.push(row); } return out; }
 }
 
-function loadGas(file, sheets, props) {
+function loadGas(file, sheets, props, extra) {
   const ss = {
     sheets,
+    getId: () => 'ss1',
     getSheetByName: (n) => sheets.find(s => s.name === n) || null,
     getSheets: () => sheets,
+    insertSheet: (n) => { const sh = new Sheet(n, 1000, 26); sheets.push(sh); return sh; },
   };
   const ctx = {
     SpreadsheetApp: {getActiveSpreadsheet: () => ss, Direction: {UP: 'UP'}},
@@ -72,8 +74,10 @@ function loadGas(file, sheets, props) {
       formatDate: (d, tz, fmt) => d.toISOString().replace(/[-:T]/g, '').slice(0, 15).replace(/^(\d{8})(\d{6}).*/, '$1-$2'),
     },
     Logger: {log: () => {}},
+    MimeType: {PLAIN_TEXT: 'text/plain'},
     Date, JSON, Math, Number, String, Object, Array,
   };
+  Object.assign(ctx, extra || {});
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(file, 'utf8'), ctx, {filename: file});
   return {ctx, ss, post: (body) => JSON.parse(ctx.doPost({postData: {contents: JSON.stringify(body)}}).text)};

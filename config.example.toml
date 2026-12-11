@@ -23,9 +23,10 @@ saver_weather_every = 4     # slajd z animowana pogoda co tyle slajdow (0 = nigd
 saver_energy_every = 6      # slajd ze zuzyciem pradu co tyle slajdow (0 = nigdy)
 [voice]
 enabled = true
-wake_words = ["hej domu", "komputer"]   # slowa musza byc zwyklymi polskimi wyrazami
-listen_seconds = 7          # ile sekund czekac na polecenie po slowie-kluczu
-input_device = ""           # puste = domyslny mikrofon; numer lub nazwa z: hubctl mics
+wake_words = ["hej mochi", "hej domu"]  # 1-4 frazy; "mochi" rozpoznawane przez polskie warianty (moczi/moczy/mocy)
+listen_seconds = 7          # ile sekund czekac na polecenie po sygnale
+input_device = "auto"       # auto = mikrofon USB, gdy podlaczony; "" = domyslny; albo nazwa z: hubctl mics
+output_device = "auto"      # auto = glosnik USB, gdy podlaczony; "" = nie zmieniaj; albo nazwa wezla PipeWire
 tts = "piper"               # piper (ladny glos) | espeak (szybki, robotyczny) | off
 piper_voice = "/var/lib/domhub/piper/pl_PL-gosia-medium.onnx"
 

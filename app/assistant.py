@@ -4,8 +4,10 @@ Warstwy (od najtanszej):
 1. intents.py - lokalne rozpoznawanie polecen (bez internetu, natychmiast, za darmo),
 2. Energy - odpowiedzi o mocy i kWh z bazy na Chromebooku; koszty w zlotowkach pyta arkusz Google
    (Chromebook nie liczy zlotowek - zasada projektu),
-3. LLM (opcjonalnie) - Claude (API, platne za uzycie) albo Gemini; model dostaje narzedzia
-   (lista urzadzen, przelaczanie, zuzycie, koszty, minutnik) i sam decyduje, co wywolac.
+3. LLM (opcjonalnie) - Claude (API, platne za uzycie) albo Gemini (darmowy limit); oba dostaja te same
+   narzedzia (lista urzadzen, przelaczanie, zuzycie, koszty, minutnik) i same decyduja, co wywolac.
+   Gemini: function calling w generateContent; tresc odpowiedzi modelu (z thoughtSignature) wraca do
+   modelu bez zmian, odpowiedzi narzedzi niosa id wywolania - wymagane przez modele Gemini 3.x.
 """
 from __future__ import annotations
 
@@ -24,7 +26,10 @@ ASSISTANT_DEFAULTS = {
     "claude_url": "https://api.anthropic.com/v1/messages",
     "interim_seconds": 1.8,        # po tym czasie bez odpowiedzi: "Chwileczke, sprawdzam."
     "max_tool_rounds": 4,
+    "gemini_url": "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
 }
+
+GEMINI_KEEP = {"type", "description", "properties", "required", "enum", "items", "minimum", "maximum"}
 
 PERIOD_NAMES = {"now": "teraz", "today": "dzisiaj", "yesterday": "wczoraj", "week": "w tym tygodniu",
                 "last_week": "w zeszłym tygodniu", "month": "w tym miesiącu",
@@ -180,11 +185,50 @@ TOOLS = [
          "sekundy": {"type": "integer", "minimum": 1}, "nazwa": {"type": "string"}}, "required": ["sekundy"]}},
 ]
 
-SYSTEM = ("Jesteś asystentem głosowym domowego panelu DomHub w Poznaniu. Odpowiadasz po polsku, krótko "
-          "(1-2 zdania), bez formatowania i bez list, bo odpowiedź zostanie przeczytana na głos. Liczby mów "
-          "słownie-przyjaźnie (np. 3,2 kilowatogodziny, 12 złotych i 40 groszy). Do sterowania i danych używaj "
-          "narzędzi; nie zgaduj liczb. 'Wszystkie światła' to tylko żarówki, nigdy gniazdka. "
-          "Koszty bierz tylko z narzędzia koszt_pradu.")
+SYSTEM = ("Jesteś Mochi, asystentką głosową domowego panelu DomHub w Poznaniu. Odpowiadasz po polsku, krótko "
+          "(1-2 zdania, najwyżej 3), naturalnie i ciepło, bez formatowania, list i emoji, bo odpowiedź zostanie "
+          "przeczytana na głos. Liczby mów przyjaźnie (np. 3,2 kilowatogodziny, 12 złotych i 40 groszy). "
+          "Do sterowania urządzeniami i do danych o prądzie zawsze używaj narzędzi; nie zgaduj liczb ani stanów. "
+          "Id urządzeń są w kontekście poniżej, więc nie musisz wołać lista_urzadzen, żeby coś przełączyć. "
+          "'Wszystkie światła' to tylko żarówki, nigdy gniazdka. Koszty w złotówkach bierz tylko z narzędzia "
+          "koszt_pradu. Nie przełączaj urządzeń, o które nikt nie prosił. Na pytania ogólne (np. co zjeść na obiad, "
+          "przepis, porada) odpowiadaj sam, konkretnie: zaproponuj 1-2 pomysły i ewentualnie dopytaj jednym zdaniem.")
+
+
+def gemini_schema(schema: dict) -> dict:
+    """JSON Schema narzedzia -> podzbior OpenAPI akceptowany przez Gemini (functionDeclarations)."""
+    out = {k: v for k, v in schema.items() if k in GEMINI_KEEP}
+    if "properties" in out:
+        out["properties"] = {k: gemini_schema(v) for k, v in out["properties"].items()}
+    if "items" in out:
+        out["items"] = gemini_schema(out["items"])
+    return out
+
+
+def gemini_tools() -> list[dict]:
+    decls = []
+    for t in TOOLS:
+        d = {"name": t["name"], "description": t["description"]}
+        if t["input_schema"].get("properties"):   # pusty obiekt parametrow Gemini odrzuca
+            d["parameters"] = gemini_schema(t["input_schema"])
+        decls.append(d)
+    return [{"functionDeclarations": decls}]
+
+
+def clean_args(name: str, args: dict) -> dict:
+    """Modele potrafia podac 40.0 zamiast 40 albo liczbe jako tekst - ujednolicenie przed wykonaniem."""
+    args = dict(args or {})
+    for k in ("brightness", "temp", "sekundy"):
+        if k in args and args[k] is not None:
+            try:
+                args[k] = int(round(float(args[k])))
+            except (TypeError, ValueError):
+                args.pop(k)
+    if "on" in args and isinstance(args["on"], str):
+        args["on"] = args["on"].strip().lower() in ("true", "1", "tak", "on")
+    if "ids" in args and isinstance(args["ids"], str):
+        args["ids"] = [args["ids"]]
+    return args
 
 
 class LLM:
@@ -209,7 +253,74 @@ class LLM:
         prov = self.provider()
         if prov == "claude" and self.cfg.get("claude_api_key"):
             return await self._claude(text, context)
+        if prov == "gemini" and self.gemini.get("api_key"):
+            return await self._gemini(text, context)
         return ""
+
+    async def _tool(self, name: str, args: dict) -> dict:
+        if name == "koszt_pradu" and self.interim:
+            await self.interim("Chwileczkę, sprawdzam koszty w arkuszu.")
+        return await self.tools(name, clean_args(name, args))
+
+    def _remember(self, text: str, final: str):
+        self.history = (self.history + [{"role": "user", "content": text},
+                                        {"role": "assistant", "content": final or "…"}])[-6:]
+
+    async def _gemini(self, text: str, context: str) -> str:
+        g = self.gemini
+        url = self.cfg["gemini_url"].format(model=g.get("model") or "gemini-3.1-flash-lite")
+        contents = [{"role": "model" if h["role"] == "assistant" else "user", "parts": [{"text": h["content"]}]}
+                    for h in self.history[-6:]]
+        contents.append({"role": "user", "parts": [{"text": text}]})
+        final = ""
+        for _ in range(int(self.cfg["max_tool_rounds"]) + 1):
+            body = {"systemInstruction": {"parts": [{"text": SYSTEM + "\n" + context}]},
+                    "contents": contents, "tools": gemini_tools(),
+                    "toolConfig": {"functionCallingConfig": {"mode": "AUTO"}},
+                    "generationConfig": {"maxOutputTokens": 600}}
+            try:
+                async with self.session().post(url, json=body, headers={"x-goog-api-key": g["api_key"]},
+                                               timeout=ClientTimeout(total=30)) as r:
+                    raw = await r.text()
+                    status = r.status
+            except Exception as exc:  # noqa: BLE001
+                log.error("Gemini: %s", exc)
+                return "Nie udało się połączyć z Gemini. Sprawdź internet."
+            if status == 429:
+                log.warning("Gemini 429: %s", raw[:300])
+                return "Skończył się dzisiejszy darmowy limit Gemini. Proste polecenia dalej działają bez internetu."
+            if status in (401, 403):
+                log.error("Gemini HTTP %s: %s", status, raw[:300])
+                return "Gemini odrzuca klucz. Sprawdź go poleceniem hubctl gemini-key."
+            if status != 200:
+                log.error("Gemini HTTP %s: %s", status, raw[:600])
+                return "Gemini zwróciło błąd. Szczegóły są w logach."
+            data = json.loads(raw)
+            cand = (data.get("candidates") or [{}])[0]
+            content = cand.get("content") or {}
+            parts = content.get("parts") or []
+            final = " ".join(p.get("text", "") for p in parts
+                             if p.get("text") and not p.get("thought")).strip()
+            calls = [p["functionCall"] for p in parts if isinstance(p.get("functionCall"), dict)]
+            if not calls:
+                if not final and cand.get("finishReason") not in (None, "STOP", "MAX_TOKENS"):
+                    final = "Na to nie mogę odpowiedzieć."
+                break
+            # tresc modelu wraca bez zmian (thoughtSignature!), potem jedna odpowiedz na kazde wywolanie
+            contents.append({"role": "model", "parts": parts})
+            responses = []
+            for c in calls:
+                try:
+                    out = await self._tool(c.get("name", ""), c.get("args") or {})
+                except Exception as exc:  # noqa: BLE001
+                    out = {"blad": str(exc)}
+                fr = {"name": c.get("name", ""), "response": out if isinstance(out, dict) else {"wynik": out}}
+                if c.get("id"):
+                    fr["id"] = c["id"]
+                responses.append({"functionResponse": fr})
+            contents.append({"role": "user", "parts": responses})
+        self._remember(text, final)
+        return final
 
     async def _claude(self, text: str, context: str) -> str:
         messages = self.history[-6:] + [{"role": "user", "content": text}]
@@ -234,16 +345,13 @@ class LLM:
             messages.append({"role": "assistant", "content": content})
             results = []
             for c in calls:
-                if c["name"] == "koszt_pradu" and self.interim:
-                    await self.interim("Chwileczkę, sprawdzam koszty w arkuszu.")
                 try:
-                    out = await self.tools(c["name"], c.get("input") or {})
+                    out = await self._tool(c["name"], c.get("input") or {})
                     results.append({"type": "tool_result", "tool_use_id": c["id"],
                                     "content": json.dumps(out, ensure_ascii=False)})
                 except Exception as exc:  # noqa: BLE001
                     results.append({"type": "tool_result", "tool_use_id": c["id"], "is_error": True,
                                     "content": str(exc)})
             messages.append({"role": "user", "content": results})
-        self.history = (self.history + [{"role": "user", "content": text},
-                                        {"role": "assistant", "content": final or "…"}])[-6:]
+        self._remember(text, final)
         return final

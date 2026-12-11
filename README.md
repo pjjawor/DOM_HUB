@@ -52,12 +52,27 @@ Na końcu: `sudo reboot`. Po restarcie Chromebook sam pokaże panel.
 
 ### 4. Klucze Tuya
 
-Pobierz `devices.json` przez `py -m tinytuya wizard` na komputerze, a potem:
+Najprościej z panelu: **⚙ → Dodaj urządzenia** (opis niżej, „Nowe urządzenia bez konsoli”). Można też po staremu przenieść `devices.json` z komputera:
 
 ```bash
 scp devices.json piotr@ADRES:/tmp/          # na komputerze
 hubctl import-devices /tmp/devices.json      # na Chromebooku
 ```
+
+## Nowe urządzenia bez konsoli
+
+Raz zakładasz **sejf**: dane projektu iot.tuya.com (Access ID, Access Secret, region) zaszyfrowane Twoim hasłem (scrypt + AES-GCM). Źródło do wyboru: plik `.txt` w folderze DOMHUB → KLUCZE na Dysku Google, kopia sejfu z arkusza „DomHub – klucze” (po reinstalacji) albo ręczne wpisanie. Hasła DomHub nie zapisuje nigdzie; zaszyfrowana kopia sejfu trafia też do arkusza kluczy.
+
+Potem nowe urządzenie dodajesz tak:
+1. Parujesz je w aplikacji **Tuya Smart** na telefonie.
+2. W panelu: **⚙ → Dodaj urządzenia**, wpisujesz hasło (klawiatura ekranowa) i dotykasz **Szukaj nowych**.
+3. DomHub pobiera z chmury klucze lokalne (jak `tinytuya wizard`), szuka urządzeń w sieci (IP, wersja protokołu), dopisuje je do `devices.json` (Twoje nazwy zostają), robi kopię kluczy w arkuszu i od razu pokazuje kafelek. Prąd liczy się sam.
+
+Gdy urządzenie po ponownym sparowaniu odrzuca klucz, panel pokazuje „🔑 … nie przyjmuje klucza” z przyciskiem **Napraw**. Po złym haśle 5 razy z rzędu szukanie blokuje się na 15 minut.
+
+Warunki: konto aplikacji musi być połączone z projektem (iot.tuya.com → Devices → Link Tuya App Account), a darmowy okres usługi IoT Core trzeba co kilka miesięcy przedłużać (Cloud → Cloud Services → IoT Core → Extend Trial Period; panel podpowie przy błędzie). Urządzenia już dodane działają bez chmury. W konsoli to samo robią `hubctl tuya-cloud-setup` i `hubctl tuya-sync`.
+
+Po założeniu sejfu jawny plik `.txt` z Dysku można usunąć. Arkusz kluczy potrzebuje przy wdrożeniu zgody na dostęp do Dysku (akcja `sekrety` czyta tylko najnowszy plik `.txt` z folderu arkusza).
 
 ## Aktualizacja
 
@@ -152,10 +167,12 @@ Polecenia rozumiane **lokalnie** (bez internetu, za darmo, od razu):
 | „ile w tym miesiącu kosztowała lodówka”, „ile pieniędzy zabrał piekarnik w tym tygodniu” | mówi „Chwileczkę, sprawdzam koszty w arkuszu” i pyta arkusz Google (złotówki liczy cennik w arkuszu) |
 | „ustaw minutnik na 10 minut”, „co jest włączone”, „jaka jest pogoda” | minutnik, stan, pogoda |
 
-Pytania, których lokalny parser nie rozumie, mogą trafić do modelu językowego:
-- **Claude** (zalecane): `hubctl assistant-key` i wklejony klucz z console.anthropic.com. API jest płatne za użycie, osobno od abonamentu claude.ai. Domyślny model to Claude Haiku 5.5 (0,10 USD za milion tokenów wejścia i 0,50 USD za milion wyjścia); kilkadziesiąt pytań dziennie to grosze miesięcznie. Model sam wywołuje narzędzia: listę urządzeń, przełączanie (z poszanowaniem blokad), zużycie, koszty z arkusza i minutnik.
-- **Gemini**: klucz w `[gemini]` (darmowy limit, ale dane z darmowego planu Google może wykorzystywać).
-- Bez klucza działają tylko polecenia lokalne.
+Pytania, których lokalny parser nie rozumie (np. „co zrobić na obiad”, „czy lodówka zużyła więcej niż w zeszłym miesiącu”), mogą trafić do modelu językowego. Oba modele dostają te same narzędzia: przełączanie (z poszanowaniem blokad), zużycie, koszty z arkusza i minutnik; listę urządzeń widzą w kontekście, więc zwykle wystarcza jedno zapytanie.
+- **Gemini** (darmowy limit dzienny): `hubctl gemini-key` i klucz z aistudio.google.com. Model `gemini-3.1-flash-lite`. W darmowym planie Google może wykorzystywać treść rozmów. Po wyczerpaniu limitu asystent to mówi, a polecenia lokalne działają dalej.
+- **Claude**: `hubctl assistant-key` i klucz z console.anthropic.com. API jest płatne za użycie, osobno od abonamentu claude.ai (Haiku 5.5: 0,10 USD za milion tokenów wejścia i 0,50 USD za milion wyjścia; ok. 1–3 zł miesięcznie).
+- Wybór: ⚙ → Asystent (automatycznie / tylko lokalnie / Gemini / Claude). Bez klucza działają tylko polecenia lokalne.
+
+**Słowo budzące i sprzęt** (⚙ → Głos i mikrofon): domyślnie „Hej Mochi” i „Hej domu”, do wyboru też „Komputer” albo własne (1–4 frazy). „Mochi” nie jest polskim słowem, więc DomHub rozpoznaje je przez polskie warianty ze słownika modelu (moczi/moczy/mocy) i pokazuje, które frazy faktycznie słyszy. Powiedz słowo, poczekaj na sygnał, potem polecenie. Mikrofon i głośnik: „Automatycznie” wybiera urządzenie USB, gdy jest podłączone; jest test mikrofonu (nagranie 3 s z oceną poziomu) i test głośnika.
 
 Gdy odpowiedź zajmuje dłużej niż ok. 2 s, asystent najpierw mówi „Chwileczkę, sprawdzam.”.
 
@@ -174,12 +191,13 @@ Repozytorium jest publiczne, więc nie ma w nim żadnych haseł ani kluczy. Kluc
 | `hubctl update` / `hubctl version` | aktualizacja / wersja |
 | `hubctl panel-reset` | domyślny układ panelu (Twój zostaje w `panel.json.bak`) |
 | `hubctl mascot FOLDER` | własne grafiki Mochi |
-| `hubctl assistant-key` / `hubctl assistant-off` | klucz Claude API / tylko lokalne polecenia |
+| `hubctl gemini-key` / `hubctl assistant-key` / `hubctl assistant-off` | klucz Gemini / klucz Claude API / tylko lokalne polecenia |
+| `hubctl tuya-cloud-setup` / `hubctl tuya-sync` | sejf z danymi chmury Tuya / szukanie nowych urządzeń (to samo co w panelu) |
 | `hubctl remote-password`, `remote-on`, `remote-off`, `remote-status`, `remote-token`, `remote-revoke` | dostęp z innych urządzeń |
 
 ## Testy
 
-Przy każdym pushu GitHub Actions uruchamia testy kolektora (`tests/test_energy.py`), całej usługi z udawanymi gniazdkami (`tests/test_hub.py`), panelu przez API (`tests/test_panel.py`), aktualizacji z powrotem do poprzedniej wersji (`tests/test_update_runner.py`) i w prawdziwym Chrome (`tests/test_panel_ui.py`: klikanie, przesuwanie stron, edytor), Apps Script na atrapie arkusza oraz składni skryptów.
+Przy każdym pushu GitHub Actions uruchamia testy kolektora (`tests/test_energy.py`), całej usługi z udawanymi gniazdkami (`tests/test_hub.py`), panelu przez API (`tests/test_panel.py`), asystenta z Claude i Gemini na atrapach API (`tests/test_assistant.py`), głosu (`tests/test_voice.py`), sejfu i dodawania urządzeń (`tests/test_tuya_cloud.py`), aktualizacji z powrotem do poprzedniej wersji (`tests/test_update_runner.py`) i w prawdziwym Chrome (`tests/test_panel_ui.py`: klikanie, przesuwanie stron, edytor), Apps Script na atrapie arkusza oraz składni skryptów.
 
 Podgląd panelu bez Chromebooka: `python -I tests/panel_demo.py`, potem http://127.0.0.1:18600 (udawane urządzenia i 7 dni historii prądu).
 
@@ -192,5 +210,7 @@ Na prawdziwym sprzęcie **jeszcze niesprawdzone**:
 - prawdziwe kanały RSS i czytnik na prawdziwych stronach (sprawdzone na atrapie; format epoznan.pl zgodny z prawdziwym kanałem);
 - aktualizacja z panelu na Chromebooku (jednostki systemd i prawdziwy GitHub; sama logika sprawdzona testem);
 - gniazdka Gosund SP6 (protokół Tuya 3.5);
-- dźwięk;
+- dźwięk, mikrofon i głośnik USB, słowo budzące „Hej Mochi” na prawdziwym modelu Vosk (które warianty są w słowniku, czułość);
+- Gemini i Claude na prawdziwych kluczach (format sprawdzony na atrapach wg dokumentacji);
+- dodawanie urządzeń z prawdziwą chmurą Tuya i skanem sieci (sprawdzone na atrapach; prawdziwe wywołania tinytuya kończą się czytelnym błędem bez internetu);
 - Shelly.

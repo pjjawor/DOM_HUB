@@ -87,4 +87,25 @@ l = k.post({secret: 'inne', action: 'load'});
 const ids = new Set(K.rowsData(4).map(x => x[1]));
 check(ids.size === 10 && l.devices[0].id === 'bf11', 'trzymane 10 ostatnich kopii, odczyt najnowszej');
 
+// sejf i plik .txt z folderu KLUCZE (DriveApp)
+const plik = (name, mime, text, t) => ({getName: () => name, getMimeType: () => mime, isTrashed: () => false,
+  getLastUpdated: () => new Date(t), getSize: () => text.length, getBlob: () => ({getDataAsString: () => text})});
+const folder = (files) => ({getFiles: () => { let i = 0; return {hasNext: () => i < files.length, next: () => files[i++]}; }});
+let files = [];
+const drive = {getFileById: () => ({getParents: () => { let i = 0; const f = [folder(files)]; return {hasNext: () => i < f.length, next: () => f[i++]}; }})};
+const K2 = new Sheet('Kopie', 2, 4);
+const k2 = loadGas(path.join(ROOT, 'sheets/klucze.gs'), [K2], {DOMHUB_KEYS_SECRET: 'inne'}, {DriveApp: drive});
+check(k2.post({secret: 'inne', action: 'sekrety'}).ok === false, 'brak .txt -> czytelny blad');
+files = [plik('DomHub - klucze', 'application/vnd.google-apps.spreadsheet', 'x', 1),
+         plik('stary.txt', 'text/plain', 'stare', 1000), plik('secrets.txt', 'text/plain', 'Access ID: abc', 2000)];
+let sx = k2.post({secret: 'inne', action: 'sekrety'});
+check(sx.ok && sx.name === 'secrets.txt' && sx.text === 'Access ID: abc', 'najnowszy .txt z folderu arkusza');
+check(k2.post({secret: 'zle', action: 'sekrety'}).ok === false, 'sekrety tylko z kluczem');
+check(k2.post({secret: 'inne', action: 'sejf_wczytaj'}).ok === false, 'brak sejfu -> blad');
+check(k2.post({secret: 'inne', action: 'sejf_zapisz', sejf: {jawne: 'x'}}).ok === false, 'odrzuca blok bez szyfrogramu');
+const sejf = {v: 1, salt: 'cw==', nonce: 'bg==', ct: 'Y3Q=', region: 'eu'};
+check(k2.post({secret: 'inne', action: 'sejf_zapisz', sejf}).ok, 'zapis sejfu');
+sx = k2.post({secret: 'inne', action: 'sejf_wczytaj'});
+check(sx.ok && sx.sejf.ct === 'Y3Q=' && k2.ss.getSheetByName('Sejf'), 'odczyt sejfu z zakladki Sejf');
+
 console.log(`\nWSZYSTKO OK: ${ok} sprawdzen`);

@@ -42,7 +42,7 @@ Polecenie wypisze dwa wygenerowane tajne klucze. Potem zapyta o dwa adresy i spr
 5. Google poprosi o autoryzację. Wybierz swoje konto. Na ekranie „Google nie zweryfikował tej aplikacji” kliknij **Zaawansowane → Przejdź do… (niebezpieczne)**. To Twój własny skrypt.
 6. Skopiuj **adres aplikacji internetowej**, kończący się na `/exec`, i wklej go w `hubctl sheet-setup`.
 
-**2. Arkusz kluczy:** to samo w **DomHub – klucze** z plikiem [`klucze.gs`](klucze.gs) i właściwością `DOMHUB_KEYS_SECRET` (drugi klucz).
+**2. Arkusz kluczy:** to samo w **DomHub – klucze** z plikiem [`klucze.gs`](klucze.gs) i właściwością `DOMHUB_KEYS_SECRET` (drugi klucz). Przy pierwszym uruchomieniu Google poprosi też o zgodę na **dostęp do Dysku**: skrypt czyta wtedy tylko najnowszy plik `.txt` z folderu KLUCZE, żeby DomHub mógł raz założyć sejf z danymi chmury Tuya (⚙ → Dodaj urządzenia). Zakładka **Sejf** trzyma te dane wyłącznie zaszyfrowane Twoim hasłem. Jeśli wkleiłeś wcześniejszą wersję skryptu, wklej nową i zrób **Wdróż → Zarządzaj wdrożeniami → Edytuj → Nowa wersja** (adres zostaje ten sam).
 
 Po zapisaniu `hubctl sheet-setup` restartuje usługę. Pierwsze dane pojawią się w arkuszu po ok. 30 s, potem co 5 minut. Kopię kluczy zrób od razu: `hubctl keys-backup`.
 

@@ -160,6 +160,11 @@ async def main():
             {"type": "text", "text": f"Lodówka w tym miesiącu kosztowała {assistant.say_money(data['zl'])}."}]})
     app = web.Application()
     app.router.add_post("/v1/messages", claude)
+    HANDLERS = {}
+
+    async def gemini_proxy(request):
+        return await HANDLERS["gemini"](request)
+    app.router.add_post("/v1beta/models/{model}:generateContent", gemini_proxy)
     r2 = web.AppRunner(app)
     await r2.setup()
     await web.TCPSite(r2, "127.0.0.1", 18631).start()
@@ -184,6 +189,71 @@ async def main():
     n = len(calls)
     r = await h.handle_text("ustaw czerwone światło", speak=False)
     ok(r == "Gotowe." and len(calls) == n and panel_demo.STATE["bf_test_room_led"]["21"] == "colour", r)
+    # --- Gemini z narzedziami (atrapa generateContent): rownolegle wywolania, thoughtSignature, id ---
+    gcalls = []
+    GSTATE = {"mode": "tools"}
+
+    async def gemini(request):
+        body = await request.json()
+        gcalls.append({"key": request.headers.get("x-goog-api-key"), "path": request.path, "body": body})
+        if GSTATE["mode"] == "limit":
+            return web.json_response({"error": {"code": 429, "status": "RESOURCE_EXHAUSTED"}}, status=429)
+        if GSTATE["mode"] == "text":
+            return web.json_response({"candidates": [{"finishReason": "STOP", "content": {"role": "model", "parts": [
+                {"text": "Może pierogi ruskie albo szybka zupa krem z dyni?", "thoughtSignature": "SIG9"}]}}]})
+        if len([c for c in gcalls if GSTATE["mode"] == "tools"]) == 1:
+            return web.json_response({"candidates": [{"finishReason": "STOP", "content": {"role": "model", "parts": [
+                {"functionCall": {"id": "c1", "name": "zuzycie_pradu",
+                                  "args": {"okres": "yesterday", "ids": ["bf_test_komputer"]}}, "thoughtSignature": "SIG1"},
+                {"functionCall": {"id": "c2", "name": "ustaw_urzadzenie",
+                                  "args": {"id": "bf_test_mikrofala", "on": "false"}}}]}}]})
+        fr = body["contents"][-1]["parts"]
+        kwh = fr[0]["functionResponse"]["response"]["kwh"]
+        return web.json_response({"candidates": [{"finishReason": "STOP", "content": {"role": "model", "parts": [
+            {"text": "Najpierw sprawdzę dane.", "thought": True},
+            {"text": f"Komputer wczoraj zużył {assistant.say_kwh(kwh)}, a mikrofalę wyłączyłam."}]}}]})
+    HANDLERS["gemini"] = gemini
+    h.cfg["assistant"].update(provider="auto", claude_api_key="",
+                              gemini_url="http://127.0.0.1:18631/v1beta/models/{model}:generateContent")
+    h.cfg["gemini"].update(api_key="AIza-test")
+    ok(h.llm.provider() == "gemini", h.llm.provider())
+    panel_demo.STATE["bf_test_mikrofala"]["1"] = True
+    h.llm.history = []
+    r = await h.handle_text("jak tam komputer wczoraj, a mikrofala niech odpocznie", speak=False)
+    exp = await assistant.Energy(h.energy, h.energy.tz).kwh(["bf_test_komputer"], "yesterday")
+    ok(r == f"Komputer wczoraj zużył {assistant.say_kwh(exp['kwh'])}, a mikrofalę wyłączyłam.", r)
+    ok("Najpierw sprawdzę" not in r, "myśli modelu (thought) nie są czytane na głos")
+    ok(panel_demo.STATE["bf_test_mikrofala"]["1"] is False, "Gemini wyłączyło mikrofalę (on='false' -> False)")
+    b1, b2 = gcalls[0]["body"], gcalls[1]["body"]
+    ok(gcalls[0]["key"] == "AIza-test" and gcalls[0]["path"].endswith("gemini-3.1-flash-lite:generateContent"), gcalls[0]["path"])
+    decl = {x["name"]: x for x in b1["tools"][0]["functionDeclarations"]}
+    ok(set(decl) == {t["name"] for t in assistant.TOOLS} and "parameters" not in decl["lista_urzadzen"]
+       and decl["koszt_pradu"]["parameters"]["properties"]["okres"]["enum"], "deklaracje funkcji w formacie Gemini")
+    ok(b1["toolConfig"]["functionCallingConfig"]["mode"] == "AUTO" and "temperature" not in b1["generationConfig"],
+       "tryb AUTO, bez temperature (zalecenie dla Gemini 3)")
+    ok('id="bf_test_mikrofala"' in b1["systemInstruction"]["parts"][0]["text"], "id urządzeń w kontekście (bez dodatkowej rundy)")
+    ok(b2["contents"][-2] == {"role": "model", "parts": [
+        {"functionCall": {"id": "c1", "name": "zuzycie_pradu", "args": {"okres": "yesterday", "ids": ["bf_test_komputer"]}},
+         "thoughtSignature": "SIG1"},
+        {"functionCall": {"id": "c2", "name": "ustaw_urzadzenie", "args": {"id": "bf_test_mikrofala", "on": "false"}}}]},
+       "odpowiedź modelu wraca bez zmian, z thoughtSignature")
+    frs = [x["functionResponse"] for x in b2["contents"][-1]["parts"]]
+    ok(b2["contents"][-1]["role"] == "user" and [(f["id"], f["name"]) for f in frs] == [("c1", "zuzycie_pradu"), ("c2", "ustaw_urzadzenie")]
+       and frs[1]["response"]["ok"] is True, "jedna odpowiedź na każde wywołanie, z id i nazwą, w kolejności")
+    GSTATE["mode"] = "text"
+    r = await h.handle_text("co mogę zrobić na obiad", speak=False)
+    ok(r.startswith("Może pierogi"), r)
+    hist = gcalls[-1]["body"]["contents"]
+    ok(hist[0]["role"] == "user" and hist[1]["role"] == "model" and len(hist) == 3, "krótka historia rozmowy")
+    GSTATE["mode"] = "limit"
+    r = await h.handle_text("opowiedz kawał", speak=False)
+    ok("darmowy limit Gemini" in r, r)
+    ok(assistant.clean_args("ustaw_urzadzenie", {"brightness": 40.0, "temp": "70", "on": "tak"})
+       == {"brightness": 40, "temp": 70, "on": True}, "ujednolicanie argumentów")
+    out = await h.tool_call("ustaw_urzadzenie", {"id": "nie_ma", "on": True})
+    ok(out["ok"] is False and "nie ma urządzenia" in out["blad"], out)
+    h.cfg["gemini"].update(api_key="")
+
     # ustawienia asystenta i dzwieku przez API
     from aiohttp import ClientSession
     async with ClientSession() as cs:

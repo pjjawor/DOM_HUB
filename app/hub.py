@@ -25,12 +25,15 @@ from pathlib import Path
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
 import assistant
+import audio
 import energy
 import inputs
 import intents
 import news
 import remote
+import tuya_cloud
 import updater
+import wake
 from speech import Speaker, VoiceListener
 
 log = logging.getLogger("domhub")
@@ -45,8 +48,8 @@ DEFAULTS = {
                "saver_seconds": 12, "saver_news": True, "saver_weather_every": 4, "saver_energy_every": 6},
     "sound": {"volume": 60, "timer": True, "notify": False, "voice": True,
               "quiet_start": "22:00", "quiet_end": "07:00"},
-    "voice": {"enabled": True, "wake_words": ["hej domu", "komputer"],
-              "listen_seconds": 7, "input_device": "",
+    "voice": {"enabled": True, "wake_words": list(wake.DEFAULT_WAKE),
+              "listen_seconds": 7, "input_device": "auto", "output_device": "auto",
               "model_dir": "/var/lib/domhub/vosk/vosk-model-small-pl-0.22",
               "tts": "piper", "piper_voice": "/var/lib/domhub/piper/pl_PL-gosia-medium.onnx"},
     "gemini": {"api_key": "", "model": "gemini-3.1-flash-lite"},
@@ -107,6 +110,7 @@ class TuyaDevice:
             self.version = 3.3
         self.dps: dict = {}
         self.online = False
+        self.key_error = False    # urzadzenie odrzuca klucz (np. po ponownym sparowaniu w aplikacji)
         self.kind = self.forced_kind or ("bulb" if self.category in BULB_CATEGORIES else "switch")
         self.bulb_type = "B"
         self._dev = None
@@ -147,9 +151,12 @@ class TuyaDevice:
         if isinstance(res, dict) and isinstance(res.get("dps"), dict):
             self.dps.update({str(k): v for k, v in res["dps"].items()})
             self.online = True
+            self.key_error = False
             self._classify()
         else:
             self.online = False
+            # tinytuya Err 914: "Check device key or version" - zly klucz lokalny
+            self.key_error = isinstance(res, dict) and str(res.get("Err", "")) == "914"
             self._dev = None
             log.debug("Tuya %s: brak odpowiedzi: %s", self.name, res)
 
@@ -207,6 +214,8 @@ class TuyaDevice:
         if self.hidden:
             return []
         base = {"device": self.id, "room": self.room, "online": self.online}
+        if self.key_error:
+            base["key_error"] = True
         if self.kind == "bulb":
             m = self._bulb_map()
             raw = self.dps.get(m["bri"])
@@ -643,6 +652,7 @@ class Hub:
         self.state_dir = Path(cfg["update"]["state_dir"])
         self.updater = updater.Updater(cfg["update"], notify=self.notify)
         self.remote = remote.Remote(cfg["remote"])
+        self.tuya = tuya_cloud.TuyaCloud(cfg)
         self.inputs = inputs.InputControl(cfg["input"])
         self.news = news.News(cfg["news"])
         self.interim_said, self._speak_now = False, False
@@ -747,9 +757,10 @@ class Hub:
                                                              "saver_energy_every")},
                            "night": in_night(datetime.now(), sc["night_start"], sc["night_end"])},
                 "assistant": self.llm.provider(),
-                "wake_words": self.cfg["voice"]["wake_words"] if self.listener else [],
+                "wake_words": [w.title() for w in self.listener.report["active"]] if self.listener else [],
                 "gemini": bool(self.cfg["gemini"]["api_key"]), "ip": self.ip,
                 "energy": self.energy.brief() if self.energy else None,
+                "key_errors": sorted({e["name"] for e in self.devices.entities() if e.get("key_error")}),
                 "ts": int(time.time())}
 
     async def broadcast(self):
@@ -805,7 +816,8 @@ class Hub:
                 "assistant": {"provider": self.cfg["assistant"]["provider"], "active": self.llm.provider(),
                               "claude_key": bool(self.cfg["assistant"].get("claude_api_key")),
                               "gemini_key": bool(self.cfg["gemini"].get("api_key")),
-                              "model": self.cfg["assistant"]["claude_model"]},
+                              "model": self.cfg["assistant"]["claude_model"],
+                              "gemini_model": self.cfg["gemini"].get("model", "")},
                 "energy": {k: self.cfg["energy"][k] for k in ("poll_seconds", "sheet_resolution_minutes",
                                                               "send_minutes", "samples_keep_days")},
                 "config_file": str(self.cfg_path)}
@@ -1036,18 +1048,24 @@ class Hub:
                 log.warning("Bledy urzadzen: %s", errors)
                 return "Część urządzeń nie odpowiada."
             return "Gotowe."
-        if self.llm.provider() == "claude":
+        if self.llm.provider() in ("claude", "gemini"):
             return await self.llm.ask(text, self.llm_context()) or "Nie zrozumiałem polecenia."
-        if self.llm.provider() == "gemini" and self.cfg["gemini"]["api_key"]:
-            return await self.ask_gemini(text)
         if kind == "lights":
             return "Nie znalazłem takiego urządzenia."
         return "Nie zrozumiałem polecenia."
 
     def llm_context(self) -> str:
         e = self.energy.brief() if self.energy else {}
-        return (f"Teraz: {datetime.now():%Y-%m-%d %H:%M} (Europe/Warsaw). Pogoda: {self.weather.spoken()} "
-                f"Moc teraz: {e.get('power_w', 'brak')} W.")
+        days = ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"]
+        now = datetime.now()
+        devs = "\n".join(
+            f'- id="{x["id"]}" {x["name"]} ({x["kind"]}{", " + x["room"] if x["room"] else ""}): '
+            f'{"włączone" if x["on"] else "wyłączone"}'
+            + (" ZABLOKOWANE" if x["protect"] == "lock" else "")
+            + ("" if x.get("online", True) else " NIE ODPOWIADA")
+            + (f', {x["power_w"]} W' if x.get("power_w") is not None else "") for x in self.entities())
+        return (f"Teraz: {days[now.weekday()]} {now:%Y-%m-%d %H:%M} (Poznań). Pogoda: {self.weather.spoken()} "
+                f"Moc całego domu teraz: {e.get('power_w', 'brak pomiaru')} W.\nUrządzenia:\n{devs}")
 
     async def tool_call(self, name: str, args: dict) -> dict:
         """Narzedzia dla modelu jezykowego (assistant.TOOLS)."""
@@ -1057,6 +1075,8 @@ class Hub:
                                     "wlaczone": e["on"], "zablokowane": e["protect"] == "lock",
                                     "moc_w": e.get("power_w")} for e in self.entities()]}
         if name == "ustaw_urzadzenie":
+            if args.get("id") not in {e["id"] for e in self.devices.entities()}:
+                return {"ok": False, "blad": f"nie ma urządzenia o id {args.get('id')}"}
             err = await self.devices.set_many([args["id"]], on=args.get("on"), brightness=args.get("brightness"),
                                               temp=args.get("temp"), color=args.get("color"))
             await self.broadcast()
@@ -1076,52 +1096,6 @@ class Hub:
             await self.broadcast()
             return {"ok": True, "id": t["id"]}
         raise ValueError(f"nieznane narzędzie {name}")
-
-    async def ask_gemini(self, text: str) -> str:
-        g = self.cfg["gemini"]
-        ents = self.devices.entities()
-        dev_lines = "\n".join(
-            f'- id="{e["id"]}" nazwa="{e["name"]}" pokój="{e["room"]}" '
-            f'{"włączone" if e["on"] else "wyłączone"}'
-            + (" ZABLOKOWANE(nie zmieniaj)" if e["id"] in self.devices.locked else "")
-            + (f' jasność={e["brightness"]}%' if e.get("brightness") else "") for e in ents)
-        system = (
-            "Jesteś asystentem głosowym domowego panelu sterowania. Odpowiadasz po polsku, "
-            "krótko (1-3 zdania), bez formatowania, bo odpowiedź zostanie przeczytana na głos. "
-            "Zwracasz WYŁĄCZNIE obiekt JSON: {\"say\": \"tekst do powiedzenia\", \"actions\": "
-            "[{\"id\": \"id urządzenia\", \"on\": true lub false, \"brightness\": 1-100}]}. "
-            "Pole actions jest opcjonalne; pola on i brightness w akcji też. Używaj tylko id z listy.\n"
-            f"Teraz jest {datetime.now():%Y-%m-%d %H:%M}. Pogoda: {self.weather.spoken()}\n"
-            f"Urządzenia:\n{dev_lines}")
-        contents = self.history[-8:] + [{"role": "user", "parts": [{"text": text}]}]
-        body = {"system_instruction": {"parts": [{"text": system}]}, "contents": contents,
-                "generationConfig": {"responseMimeType": "application/json", "temperature": 0.4}}
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{g['model']}:generateContent"
-        try:
-            async with self.session.post(url, json=body, headers={"x-goog-api-key": g["api_key"]},
-                                         timeout=ClientTimeout(total=25)) as resp:
-                raw = await resp.text()
-                if resp.status != 200:
-                    log.error("Gemini HTTP %s: %s", resp.status, raw[:600])
-                    return "Gemini zwróciło błąd. Szczegóły są w logach."
-            data = json.loads(raw)
-            parts = data["candidates"][0]["content"]["parts"]
-            out = "".join(p.get("text", "") for p in parts).strip()
-        except Exception as exc:  # noqa: BLE001
-            log.error("Gemini: %s", exc)
-            return "Nie udało się połączyć z Gemini."
-        say, actions = intents.parse_model_json(out)
-        valid = {e["id"] for e in ents}
-        for act in actions:
-            if act.get("id") in valid:
-                err = await self.devices.set_many([act["id"]], on=act.get("on"),
-                                                  brightness=act.get("brightness"))
-                if err:
-                    log.warning("Gemini akcja: %s", err)
-        self.history += [{"role": "user", "parts": [{"text": text}]},
-                         {"role": "model", "parts": [{"text": out}]}]
-        self.history = self.history[-8:]
-        return say
 
     # --- glos ---------------------------------------------------------------
     def voice_event(self, event: str, text: str = ""):
@@ -1181,15 +1155,75 @@ class Hub:
                         asyncio.create_task(self.inputs.loop()), asyncio.create_task(self.news.loop(self.session)),
                         asyncio.create_task(self.updater.loop(self.session)),
                         asyncio.create_task(self.weather_loop())]
-        if self.cfg["voice"]["enabled"]:
-            self.listener = VoiceListener(self.cfg["voice"], self.voice_event)
-            if self.listener.available():
-                self.listener.start()
-                self.voice["state"] = "idle"
-            else:
-                self.voice["error"] = self.listener.problem
-                log.warning("Glos wylaczony: %s", self.listener.problem)
-                self.listener = None
+        app["tasks"].append(asyncio.create_task(self.audio_loop()))
+        self.start_listener()
+
+    def start_listener(self):
+        self.listener = None
+        self.voice["error"] = ""
+        if not self.cfg["voice"]["enabled"]:
+            self.voice["state"] = "off"
+            return
+        lis = VoiceListener(self.cfg["voice"], self.voice_event)
+        if lis.available():
+            lis.start()
+            self.listener = lis
+            self.voice["state"] = "idle"
+        else:
+            self.voice.update(state="off", error=lis.problem)
+            log.warning("Glos wylaczony: %s", lis.problem)
+
+    async def restart_listener(self):
+        old = self.listener
+        if old:
+            old.stop()
+            await asyncio.get_running_loop().run_in_executor(None, old.join, 4)
+        self.start_listener()
+        await self.broadcast()
+
+    async def audio_loop(self):
+        """Glosnik 'auto': gdy podlaczony glosnik USB, dzwieki ida do niego (sprawdzane co 30 s)."""
+        while True:
+            try:
+                if str(self.cfg["voice"].get("output_device", "auto")) == audio.AUTO:
+                    await audio.apply_sink(audio.AUTO)
+            except Exception as exc:  # noqa: BLE001
+                log.debug("audio_loop: %s", exc)
+            await asyncio.sleep(30)
+
+    async def voice_info(self) -> dict:
+        v = self.cfg["voice"]
+        rep_ = self.listener.report if self.listener else {"active": {}, "missing": [], "device": ""}
+        sinks = await audio.list_sinks()
+        return {"ok": True, "enabled": bool(v["enabled"]), "running": bool(self.listener),
+                "state": self.voice["state"], "problem": self.voice.get("error", ""),
+                "wake_words": [wake.canonical(w) for w in v["wake_words"]], "presets": ["hej mochi", "hej domu", "komputer"],
+                "wake_active": rep_["active"], "wake_missing": rep_["missing"], "mic_in_use": rep_.get("device", ""),
+                "input_device": str(v.get("input_device", "auto")), "output_device": str(v.get("output_device", "auto")),
+                "inputs": audio.list_inputs(), "outputs": sinks["sinks"], "listen_seconds": v.get("listen_seconds", 7)}
+
+    async def save_voice(self, body: dict) -> dict:
+        changes = {}
+        if "enabled" in body:
+            changes["enabled"] = bool(body["enabled"])
+        if "wake_words" in body:
+            changes["wake_words"] = wake.check_phrases(body["wake_words"])
+        for k in ("input_device", "output_device"):
+            if k in body:
+                val = str(body[k] or "").strip()
+                if len(val) > 120 or any(c in val for c in "\n\r\"\\"):
+                    raise ValueError(f"{k}: niepoprawna nazwa")
+                changes[k] = val
+        if "listen_seconds" in body:
+            changes["listen_seconds"] = max(3, min(15, int(body["listen_seconds"])))
+        self.save_section("voice", changes)
+        if "output_device" in changes:
+            await audio.apply_sink(changes["output_device"])
+            await self.apply_volume()
+        if set(changes) & {"enabled", "wake_words", "input_device", "listen_seconds"}:
+            await self.restart_listener()
+            await asyncio.sleep(1.5)       # chwila na zaladowanie modelu i raport slow budzacych
+        return await self.voice_info()
 
     async def on_cleanup(self, app):
         for t in app["tasks"]:
@@ -1433,6 +1467,35 @@ def make_app(hub: Hub) -> web.Application:
         except Exception as exc:  # noqa: BLE001
             return web.json_response({"ok": False, "error": f"Nie udało się pobrać artykułu: {exc}"}, status=502)
 
+    @r.get("/api/voice")
+    async def voice_get(_):
+        return web.json_response(await hub.voice_info())
+
+    @r.put("/api/voice")
+    async def voice_put(request):
+        body = await body_of(request)
+        try:
+            return web.json_response(await hub.save_voice(body))
+        except (ValueError, TypeError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    @r.post("/api/voice/test-mic")
+    async def voice_test_mic(_):
+        import tempfile
+        dev = audio.pick_input(str(hub.cfg["voice"].get("input_device", "auto")), audio.list_inputs())
+        out = Path(tempfile.gettempdir()) / "domhub-mic-test.wav"
+        if hub.listener:
+            hub.listener.muted = True
+        try:
+            res = await asyncio.get_running_loop().run_in_executor(None, audio.record_test, dev, 3.0, out)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": f"Nie mogę nagrywać: {exc}"}, status=500)
+        finally:
+            if hub.listener:
+                hub.listener.muted = False
+        await hub.speaker._play(out)
+        return web.json_response(dict(res, ok=True, device=dev if isinstance(dev, str) else "domyślny"))
+
     @r.post("/api/sound/test")
     async def sound_test(_):
         ok = await hub.apply_volume()
@@ -1451,6 +1514,54 @@ def make_app(hub: Hub) -> web.Application:
         if "brightness" in body:
             hub.backlight.set_percent(int(body["brightness"]))
         return web.json_response({"ok": True, "asleep": hub.backlight.asleep})
+
+    # --- nowe urzadzenia Tuya z chmury (sejf z haslem) ---------------------------
+    def tuya_err(exc: Exception):
+        code = getattr(exc, "code", "cloud")
+        status = {"password": 403, "blocked": 429, "busy": 409, "input": 400, "setup": 400}.get(code, 502)
+        return web.json_response({"ok": False, "error": str(exc), "code": code}, status=status)
+
+    async def tuya_run(fn, *args):
+        try:
+            return await asyncio.get_running_loop().run_in_executor(None, fn, *args), None
+        except tuya_cloud.TuyaCloudError as exc:
+            return None, tuya_err(exc)
+
+    async def body_of(request) -> dict:
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        return body if isinstance(body, dict) else {}
+
+    @r.get("/api/tuya/cloud")
+    async def tuya_status(_):
+        st = hub.tuya.status()
+        st["key_errors"] = hub.state()["key_errors"]
+        return web.json_response(st)
+
+    @r.post("/api/tuya/cloud/setup")
+    async def tuya_setup(request):
+        res, err = await tuya_run(hub.tuya.setup, await body_of(request))
+        return err or web.json_response(res)
+
+    @r.post("/api/tuya/cloud/forget")
+    async def tuya_forget(request):
+        res, err = await tuya_run(hub.tuya.forget, str((await body_of(request)).get("password") or ""))
+        return err or web.json_response(res)
+
+    @r.post("/api/tuya/sync")
+    async def tuya_sync(request):
+        res, err = await tuya_run(hub.tuya.sync, str((await body_of(request)).get("password") or ""))
+        if err:
+            return err
+        if res.get("changed"):
+            hub.devices.load()
+            hub.apply_prefs()
+            await hub.devices.poll_all()
+            await hub.broadcast()
+        res["devices"] = len(hub.devices.devices)
+        return web.json_response(res)
 
     @r.post("/api/reload")
     async def reload(_):

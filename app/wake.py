@@ -1,0 +1,93 @@
+"""Slowa budzace dla Vosk (bez zaleznosci - testowalne bez modelu).
+
+Vosk w trybie gramatyki rozpoznaje tylko slowa ze slownika modelu. "Mochi" nie jest polskim slowem, wiec
+zamiast niego do gramatyki trafiaja polskie zapisy brzmiace tak samo ("moczi", "moczy", "mocy"...).
+Usluga sprawdza w modelu (vosk_model_find_word), ktore z nich istnieja, i rozpoznaje fraze, jesli
+w slowniku jest choc jeden wariant kazdego slowa. Gotowe frazy mapuja sie z powrotem na nazwe kanoniczna.
+
+Fraza z brakujacym slowem nie wchodzi do gramatyki wcale - inaczej Vosk zgubilby slowo i "hej mochi"
+zamieniloby sie w samo "hej" (budzenie od byle "hej").
+"""
+from __future__ import annotations
+
+import itertools
+import re
+
+DEFAULT_WAKE = ["hej mochi", "hej domu"]
+
+# polskie zapisy fonetyczne slow spoza slownika; pierwszy wariant = zapis kanoniczny
+ALIASES = {
+    "mochi": ["mochi", "moczi", "moczy", "mocy", "moci"],
+    "mocchi": ["mochi", "moczi", "moczy", "mocy", "moci"],
+    "moczi": ["mochi", "moczi", "moczy", "mocy", "moci"],
+    "hej": ["hej", "hey"],
+    "hey": ["hej", "hey"],
+}
+MAX_VARIANTS = 16
+MAX_PHRASES, MAX_WORDS, MAX_LEN = 4, 3, 30
+
+
+def normalize(text: str) -> str:
+    t = (text or "").lower()
+    t = re.sub(r"[^a-ząćęłńóśźż ]+", " ", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def canonical(phrase: str) -> str:
+    """'Hej Mocchi!' -> 'hej mochi' (pierwszy wariant kazdego slowa)."""
+    return " ".join(ALIASES.get(w, [w])[0] for w in normalize(phrase).split())
+
+
+def check_phrases(phrases) -> list[str]:
+    """Walidacja z panelu: 1-4 frazy, 1-3 slowa, tylko litery. Zwraca znormalizowane, bez dubli."""
+    if not isinstance(phrases, list) or not 1 <= len(phrases) <= MAX_PHRASES:
+        raise ValueError(f"podaj od 1 do {MAX_PHRASES} słów budzących")
+    out = []
+    for p in phrases:
+        c = canonical(str(p))
+        if not c or len(c) > MAX_LEN or len(c.split()) > MAX_WORDS:
+            raise ValueError(f"słowo budzące „{p}”: 1–{MAX_WORDS} słowa, same litery, do {MAX_LEN} znaków")
+        if c not in out:
+            out.append(c)
+    return out
+
+
+def variants(phrase: str) -> list[str]:
+    words = normalize(phrase).split()
+    opts = [ALIASES.get(w, [w]) for w in words]
+    out = []
+    for combo in itertools.product(*opts):
+        v = " ".join(combo)
+        if v not in out:
+            out.append(v)
+        if len(out) >= MAX_VARIANTS:
+            break
+    return out
+
+
+def build(phrases: list[str], has_word) -> dict:
+    """has_word(slowo) -> bool. Zwraca gramatyke dla Vosk i mape wariant -> fraza kanoniczna."""
+    grammar, mapping, active, missing = [], {}, {}, []
+    for p in phrases:
+        canon = canonical(p)
+        ok = [v for v in variants(canon) if all(has_word(w) for w in v.split())]
+        if not ok:
+            missing.append(canon)
+            continue
+        active[canon] = ok
+        for v in ok:
+            mapping.setdefault(v, canon)
+            if v not in grammar:
+                grammar.append(v)
+    return {"grammar": grammar + ["[unk]"], "map": mapping, "active": active, "missing": missing}
+
+
+def match(heard: str, mapping: dict) -> str | None:
+    """Czy w rozpoznanym tekscie jest cala fraza (slowo po slowie)? Zwraca fraze kanoniczna."""
+    words = normalize(heard).split()
+    for variant, canon in sorted(mapping.items(), key=lambda kv: -len(kv[0])):
+        vw = variant.split()
+        for i in range(len(words) - len(vw) + 1):
+            if words[i:i + len(vw)] == vw:
+                return canon
+    return None

@@ -1163,8 +1163,10 @@ $('btn-settings').addEventListener('click', () => {
     '<button data-m="screen"><span class="e">🖥️</span><b>Ekran i wygaszacz</b><span>jasność, noc, wiadomości na wygaszaczu</span></button>' +
     '<button data-m="sound"><span class="e">🔊</span><b>Dźwięk i powiadomienia</b><span>głośność, cisza, dźwięki</span></button>' +
     '<button data-m="input"><span class="e">⌨️</span><b>Klawiatura i touchpad</b><span>wyłącz, żeby obsługiwać tylko dotykiem</span></button>' +
+    '<button data-m="voice"><span class="e">🎤</span><b>Głos i mikrofon</b><span>' + esc((S.state && S.state.wake_words || []).length ? '„' + S.state.wake_words[0] + '”' : 'słowo budzące, mikrofon USB') + '</span></button>' +
     '<button data-m="assistant"><span class="e">🎙️</span><b>Asystent</b><span>' + esc({claude: 'Claude', gemini: 'Gemini', local: 'tylko lokalne polecenia'}[S.state && S.state.assistant] || '') + '</span></button>' +
     '<button data-m="devices"><span class="e">🔒</span><b>Urządzenia i ochrona</b><span>co pyta, co zablokowane</span></button>' +
+    '<button data-m="tuya"><span class="e">➕</span><b>Dodaj urządzenia</b><span>' + ((S.state && S.state.key_errors || []).length ? '⚠️ ' + esc(S.state.key_errors.join(', ')) + ': zły klucz' : 'nowe z aplikacji Tuya Smart') + '</span></button>' +
     '<button data-m="update"><span class="e">⬆️</span><b>Aktualizacje</b><span>' + (u.available ? 'dostępna nowa wersja' : 'wersja ' + esc(S.state && S.state.version || '?')) + '</span></button>' +
     '<button data-m="remote"><span class="e">🌐</span><b>Dostęp zdalny</b><span>' + (S.who && !S.who.local ? 'jesteś połączony zdalnie' : 'komputer, telefon, VPN') + '</span></button>' +
     (S.who && !S.who.local ? '<button data-m="logout"><span class="e">🚪</span><b>Wyloguj</b><span>to urządzenie</span></button>' : '') +
@@ -1181,7 +1183,9 @@ $('btn-settings').addEventListener('click', () => {
     if (m === 'sound') return openSound();
     if (m === 'input') return openInputs();
     if (m === 'assistant') return openAssistant();
+    if (m === 'voice') return openVoice();
     if (m === 'devices') return openProtect();
+    if (m === 'tuya') return openTuya();
     if (m === 'update') return openUpdates();
     if (m === 'reload') { closeModal(); await api('/api/reload', {}); return toast('Wczytano urządzenia ponownie'); }
     if (m === 'reset') return confirmBox('Przywrócić domyślny panel? Twój układ zostanie usunięty.', async () => {
@@ -1198,7 +1202,9 @@ async function openProtect() {
       '<input data-pn="' + esc(d.id) + '" value="' + esc(d.name) + '">' + '<input data-pr="' + esc(d.id) + '" value="' + esc(d.room || '') + '" placeholder="np. Pokój">' +
       '<select data-pp="' + esc(d.id) + '">' + PROTECT.map(([k, l]) => '<option value="' + k + '"' + (k === d.protect ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select>').join('') +
     '</div><div class="info-box">Pokój pozwala mówić „zgaś światło w pokoju”. Pytaj = okno potwierdzenia, zablokowane = nie da się przełączyć z panelu ani głosem.</div>';
-  showModal('Urządzenia i ochrona', h, '<button class="btn" data-close>Anuluj</button><button class="btn primary" id="dp-save">Zapisz</button>');
+  showModal('Urządzenia i ochrona', h, '<button class="btn" id="dp-add">➕ Dodaj urządzenia</button><span style="flex:1"></span>' +
+    '<button class="btn" data-close>Anuluj</button><button class="btn primary" id="dp-save">Zapisz</button>');
+  $('dp-add').onclick = () => openTuya();
   $('dp-save').onclick = async () => {
     const body = {};
     res.devices.forEach((d) => {
@@ -1315,24 +1321,41 @@ async function openInputs() {
     if (r.ok) closeModal();
   };
 }
+const PROVIDERS = [
+  ['auto', '✨', 'Automatycznie', 'Claude, gdy jest klucz; inaczej Gemini, gdy jest klucz; inaczej tylko lokalnie.'],
+  ['local', '🏠', 'Tylko lokalnie', 'Za darmo, bez internetu: światła, minutnik, prąd, koszty. Bez rozmów ogólnych.'],
+  ['gemini', '🔷', 'Gemini (Google)', 'Darmowy limit dzienny. Rozmowy, obiad, porady i te same narzędzia co Claude.'],
+  ['claude', '🟠', 'Claude (Anthropic)', 'Płatne osobno za użycie (ok. 1–3 zł/mies.). Najlepszy polski.'],
+];
 async function openAssistant() {
   const st = await api('/api/settings');
   const a = st.assistant || {};
-  const h = '<div class="form"><label>Asystent</label><select id="as-prov">' +
-    [['auto', 'Automatycznie (Claude, gdy jest klucz)'], ['local', 'Tylko lokalne polecenia (za darmo, bez internetu)'],
-      ['claude', 'Claude (Anthropic API)'], ['gemini', 'Gemini (Google)']].map(([k, l]) => '<option value="' + k + '"' + (k === a.provider ? ' selected' : '') + '>' + l + '</option>').join('') +
-    '</select></div><div class="info-box">Teraz działa: <b>' + esc({claude: 'Claude (' + (a.model || '') + ')', gemini: 'Gemini', local: 'lokalne polecenia'}[a.active] || a.active) + '</b>. ' +
-    'Klucz Claude: <b>' + (a.claude_key ? 'jest' : 'brak') + '</b> (wpisz przez SSH: <b>hubctl assistant-key</b>). ' +
-    'Lokalne polecenia działają zawsze i za darmo; model językowy dostaje tylko to, czego lokalne nie zrozumiały.</div>' +
-    '<h4 class="sub">Przykłady (działają bez internetu)</h4><ul class="examples">' +
-    ['zgaś światło w pokoju', 'ustaw ciepłe światło na 40 procent', 'włącz tryb film', 'ustaw czerwone światło', 'wyłącz komputer',
-      'ile prądu zużyłem dzisiaj', 'ile teraz pobiera lodówka', 'ile w tym miesiącu kosztowała lodówka', 'ile zabrał piekarnik w tym tygodniu',
-      'ustaw minutnik na 10 minut', 'co jest włączone', 'jaka jest pogoda'].map((x) => '<li>„' + x + '”</li>').join('') + '</ul>' +
-    '<div class="info-box">Pytania o złotówki asystent sprawdza w arkuszu Google (cennik) — wtedy mówi „Chwileczkę, sprawdzam”. ' +
-    'Gdy coś trwa dłużej niż ok. 2 s, też uprzedza, że sprawdza.</div>';
-  showModal('Asystent', h, '<button class="btn" data-close>Zamknij</button><button class="btn primary" id="as-save">Zapisz</button>');
+  const keyOf = {gemini: a.gemini_key, claude: a.claude_key};
+  let h = '<div class="types prov">' + PROVIDERS.map(([k, e, t, d]) => {
+    const miss = (k === 'gemini' || k === 'claude') && !keyOf[k];
+    return '<button data-prov="' + k + '" class="' + (k === a.provider ? 'sel' : '') + '"><span class="e">' + e + '</span><span><b>' + esc(t) + '</b><span>' + esc(d) +
+      (miss ? ' <i class="bad-t">Brak klucza.</i>' : '') + '</span></span></button>';
+  }).join('') + '</div>';
+  h += '<div class="info-box">Teraz działa: <b>' + esc({claude: 'Claude (' + (a.model || '') + ')', gemini: 'Gemini (' + (a.gemini_model || '') + ')', local: 'tylko lokalne polecenia'}[a.active] || a.active) + '</b>. ' +
+    'Klucze wpisujesz raz przez SSH: <b>hubctl gemini-key</b> (aistudio.google.com) albo <b>hubctl assistant-key</b> (Claude). ' +
+    'Proste polecenia zawsze rozpoznaje Chromebook — do modelu trafia tylko to, czego nie zrozumiał.' +
+    (a.active === 'gemini' ? '<br>Gemini za darmo: Google może wykorzystać treść rozmów do ulepszania modeli. Nie podawaj asystentowi haseł ani danych prywatnych.' : '') + '</div>';
+  h += '<h4 class="sub">Działa bez internetu</h4><ul class="examples">' +
+    ['zgaś światło w pokoju', 'ustaw ciepłe światło na 40 procent', 'włącz tryb film', 'wyłącz komputer', 'ile prądu zużyłem dzisiaj',
+      'ile teraz pobiera lodówka', 'ile w tym miesiącu kosztowała lodówka', 'ustaw minutnik na 10 minut', 'co jest włączone', 'jaka jest pogoda']
+      .map((x) => '<li>„' + x + '”</li>').join('') + '</ul>' +
+    '<h4 class="sub">Z Gemini albo Claude dodatkowo</h4><ul class="examples">' +
+    ['co mogę zrobić na obiad z ziemniaków i jajek', 'czy lodówka w tym miesiącu zużyła więcej niż w zeszłym', 'które urządzenie najwięcej mnie kosztuje',
+      'przygaś światło i nastaw minutnik na makaron', 'co ubrać przy tej pogodzie'].map((x) => '<li>„' + x + '”</li>').join('') + '</ul>';
+  showModal('Asystent', h, '<button class="btn" id="as-voice">🎤 Głos i mikrofon</button><span style="flex:1"></span><button class="btn" data-close>Zamknij</button><button class="btn primary" id="as-save">Zapisz</button>');
+  let prov = a.provider;
+  document.querySelectorAll('#modal [data-prov]').forEach((b) => b.addEventListener('click', () => {
+    prov = b.dataset.prov;
+    document.querySelectorAll('#modal [data-prov]').forEach((x) => x.classList.toggle('sel', x === b));
+  }));
+  $('as-voice').onclick = () => openVoice();
   $('as-save').onclick = async () => {
-    const r = await api('/api/settings', {assistant: {provider: $('as-prov').value}}, 'PUT');
+    const r = await api('/api/settings', {assistant: {provider: prov}}, 'PUT');
     toast(r.ok ? 'Zapisano' : 'Błąd: ' + (r.error || ''), r.ok ? '' : 'err');
     if (r.ok) { closeModal(); refresh(); }
   };
@@ -1384,6 +1407,240 @@ async function openScreen() {
   $('sv-preview').onclick = () => { closeModal(); sleep(); };
 }
 $('btn-update').addEventListener('click', () => openUpdates());
+
+/* --- glos: slowa budzace, mikrofon, glosnik -------------------------------- */
+const prettyWake = (w) => w.split(' ').map((x) => x.charAt(0).toUpperCase() + x.slice(1)).join(' ');
+async function openVoice(msg) {
+  const v = await api('/api/voice');
+  if (!v.ok) return toast('Nie można wczytać ustawień głosu', 'err');
+  const words = v.wake_words.slice();
+  const custom = words.filter((w) => !v.presets.includes(w));
+  const wakeRow = (w) => {
+    const on = words.includes(w), act = v.wake_active[w], miss = v.wake_missing.includes(w);
+    const st = !v.running || !on ? '' : act ? '<span class="ok-t">✓ słyszę' + (act.length && act[0] !== w ? ' (rozpoznawane jako „' + esc(act.join('”, „')) + '”)' : '') + '</span>'
+      : miss ? '<span class="bad-t">✗ tego słowa nie ma w słowniku rozpoznawania — wybierz inne</span>' : '';
+    return '<label class="wake-row"><input type="checkbox" data-wake="' + esc(w) + '"' + (on ? ' checked' : '') + '><b>„' + esc(prettyWake(w)) + '”</b>' + st + '</label>';
+  };
+  const opt = (val, label, cur) => '<option value="' + esc(val) + '"' + (val === cur ? ' selected' : '') + '>' + esc(label) + '</option>';
+  const micOpts = opt('auto', 'Automatycznie — USB, gdy podłączony', v.input_device) + opt('', 'Domyślny systemowy', v.input_device) +
+    v.inputs.map((i) => opt(i.name, (i.usb ? '🎧 ' : '🎙 ') + i.name, v.input_device)).join('') +
+    (v.input_device && v.input_device !== 'auto' && !v.inputs.some((i) => i.name === v.input_device) ? opt(v.input_device, v.input_device + ' (niepodłączony)', v.input_device) : '');
+  const outOpts = opt('auto', 'Automatycznie — USB, gdy podłączony', v.output_device) +
+    v.outputs.map((o) => opt(o.node, (o.usb ? '🔊 ' : '🔈 ') + o.name + (o.default ? ' (teraz gra)' : ''), v.output_device)).join('') +
+    (v.output_device && v.output_device !== 'auto' && !v.outputs.some((o) => o.node === v.output_device) ? opt(v.output_device, v.output_device + ' (niepodłączony)', v.output_device) : '');
+  let h = (msg || '') + '<div class="stat small" style="margin-top:0"><div><span>Nasłuch</span><b class="' + (v.running ? 'ok-t">działa' + (v.mic_in_use ? ' · ' + esc(v.mic_in_use) : '') : 'warn-t">' + (v.enabled ? 'nie działa: ' + esc(v.problem || '?') : 'wyłączony')) + '</b></div></div>';
+  h += '<div class="form"><label for="vo-en">Słuchaj słowa budzącego</label><input type="checkbox" id="vo-en"' + (v.enabled ? ' checked' : '') + '>' +
+    '<div class="help">Wyłączone = mikrofon nie jest używany wcale.</div></div>';
+  h += '<h4 class="sub">Słowa budzące (zaznacz 1–4)</h4><div class="wake-list">' + v.presets.map(wakeRow).join('') + custom.map(wakeRow).join('') + '</div>' +
+    '<div class="form"><label for="vo-own">Własne</label><input type="text" id="vo-own" placeholder="np. hej panelu" data-osk></div>';
+  h += '<h4 class="sub">Sprzęt</h4><div class="form">' +
+    '<label for="vo-mic">Mikrofon</label><select id="vo-mic">' + micOpts + '</select>' +
+    '<label for="vo-out">Głośnik</label><select id="vo-out">' + outOpts + '</select>' +
+    '<label for="vo-sec">Czas na polecenie</label><div class="rng"><input type="range" id="vo-sec" min="3" max="15" value="' + esc(v.listen_seconds) +
+    '" oninput="this.nextElementSibling.textContent=this.value+\' s\'"><output>' + esc(v.listen_seconds) + ' s</output></div></div>';
+  h += '<div id="vo-test"></div><div class="info-box">Jak mówić: powiedz <b>„' + esc(prettyWake(words[0] || 'hej mochi')) + '”</b>, poczekaj na krótki sygnał i dopiero wtedy wydaj polecenie, np. „zgaś światło w pokoju”. ' +
+    'Bez słowa budzącego: dotknij Mochi albo przycisku mikrofonu. Mikrofon i głośnik USB działają od razu po podłączeniu, gdy wybrane jest „Automatycznie”.</div>';
+  showModal('Głos i mikrofon', h, '<button class="btn" id="vo-mtest">🎙 Test mikrofonu</button><button class="btn" id="vo-stest">🔊 Test głośnika</button>' +
+    '<span style="flex:1"></span><button class="btn" data-close>Zamknij</button><button class="btn primary" id="vo-save">Zapisz</button>');
+  $('vo-stest').onclick = async () => { await api('/api/sound/test', {}); await api('/api/say', {text: 'Cześć, tu Mochi. Słyszysz mnie dobrze?'}); };
+  $('vo-mtest').onclick = async () => {
+    const b = $('vo-mtest'); b.disabled = true; b.textContent = '🎙 Mów teraz… (3 s)';
+    const r = await api('/api/voice/test-mic', {});
+    b.disabled = false; b.textContent = '🎙 Test mikrofonu';
+    $('vo-test').innerHTML = r.ok ? '<div class="' + (r.verdict.startsWith('Słychać dobrze') ? 'ok-box' : 'err-box') + '">' + esc(r.verdict) +
+      ' <span class="dim">(' + esc(r.device) + ', szczyt ' + r.peak_db + ' dB) — nagranie zostało odtworzone.</span></div>' : tuyaError(r);
+  };
+  $('vo-save').onclick = async () => {
+    const sel = [...document.querySelectorAll('#modal [data-wake]:checked')].map((x) => x.dataset.wake);
+    const own = $('vo-own').value.trim();
+    if (own) sel.push(own);
+    if (!sel.length) { $('vo-test').innerHTML = tuyaError({error: 'Zaznacz przynajmniej jedno słowo budzące.'}); return; }
+    const b = $('vo-save'); b.disabled = true; b.textContent = 'Zapisuję…';
+    const r = await api('/api/voice', {enabled: $('vo-en').checked, wake_words: sel, input_device: $('vo-mic').value,
+      output_device: $('vo-out').value, listen_seconds: Number($('vo-sec').value)}, 'PUT');
+    if (!r.ok) { b.disabled = false; b.textContent = 'Zapisz'; $('vo-test').innerHTML = tuyaError(r); return; }
+    refresh();
+    openVoice('<div class="ok-box">✅ Zapisano.' + (r.running ? ' Nasłuch uruchomiony ponownie.' : '') + '</div>');
+  };
+}
+
+/* --- klawiatura ekranowa (hasla na dotyku, bez klawiatury Chromebooka) ------- */
+const OSK_LAYERS = {
+  abc: ['1234567890', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm'],
+  sym: ['1234567890', '!@#$%&*-_+', '=?/\\:;.,()', 'ąćęłńóśźż'],
+};
+function oskWanted() { return !S.who || S.who.local !== false; }
+function oskHtml() { return oskWanted() ? '<div class="osk" id="osk"></div>' : ''; }
+function oskBind(root) {
+  const inputs = [...root.querySelectorAll('[data-osk]')];
+  const box = root.querySelector('#osk');
+  if (!inputs.length) return;
+  const mark = (el) => { S.oskTarget = el; inputs.forEach((i) => i.classList.toggle('osk-on', i === el)); };
+  inputs.forEach((i) => { i.addEventListener('focus', () => mark(i)); i.addEventListener('pointerdown', () => mark(i)); });
+  mark(inputs[0]);
+  if (!box) return;
+  let shift = false, layer = 'abc';
+  const key = (k, label, cls) => '<button type="button" class="' + (cls || '') + '" data-k="' + esc(k) + '">' + esc(label || k) + '</button>';
+  const draw = () => {
+    const rows = OSK_LAYERS[layer].map((r, i) => {
+      let h = [...r].map((c) => key(shift ? c.toUpperCase() : c)).join('');
+      if (i === 3) h = key('shift', '⇧', 'wide' + (shift ? ' on' : '')) + h + key('back', '⌫', 'wide');
+      return '<div class="osk-row">' + h + '</div>';
+    });
+    rows.push('<div class="osk-row">' + key('layer', layer === 'abc' ? '!#ą' : 'abc', 'wide') + key(' ', 'spacja', 'space') +
+      key('clear', 'wyczyść', 'wide') + key('next', 'dalej ↵', 'wide') + '</div>');
+    box.innerHTML = rows.join('');
+  };
+  box.addEventListener('pointerdown', (ev) => {
+    const b = ev.target.closest('[data-k]');
+    if (!b) return;
+    ev.preventDefault();
+    const t = S.oskTarget, k = b.dataset.k;
+    if (k === 'shift') { shift = !shift; return draw(); }
+    if (k === 'layer') { layer = layer === 'abc' ? 'sym' : 'abc'; return draw(); }
+    if (!t) return;
+    if (k === 'back') t.value = t.value.slice(0, -1);
+    else if (k === 'clear') t.value = '';
+    else if (k === 'next') {
+      const i = inputs.indexOf(t);
+      if (i < inputs.length - 1) mark(inputs[i + 1]); else document.querySelector('#modal .osk-enter')?.click();
+      return;
+    } else { t.value += b.textContent === 'spacja' ? ' ' : b.textContent; if (shift) { shift = false; draw(); } }
+    t.dispatchEvent(new Event('input'));
+  });
+  draw();
+}
+function pwField(id, label, help) {
+  return '<label for="' + id + '">' + esc(label) + '</label><div class="pw"><input type="password" id="' + id +
+    '" data-osk autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" class="btn small" data-eye="' + id +
+    '" title="Pokaż hasło">👁</button></div>' + (help ? '<div class="help">' + esc(help) + '</div>' : '');
+}
+function bindEyes(root) {
+  root.querySelectorAll('[data-eye]').forEach((b) => b.addEventListener('click', () => {
+    const el = $(b.dataset.eye); el.type = el.type === 'password' ? 'text' : 'password';
+  }));
+}
+
+/* --- nowe urzadzenia Tuya: sejf z danymi chmury i szukanie ------------------ */
+const TUYA_SOURCES = [
+  ['drive', '📄', 'Plik na Dysku Google', 'Plik .txt z Access ID i Secret w folderze DOMHUB → KLUCZE.'],
+  ['sheet', '🗄️', 'Kopia sejfu z arkusza', 'Po ponownej instalacji: wystarczy hasło, które ustawiłeś wcześniej.'],
+  ['manual', '⌨️', 'Wpiszę ręcznie', 'Access ID, Access Secret i region z iot.tuya.com (wygodniej z komputera).'],
+];
+function fmtWhen(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return isNaN(d) ? iso : d.toLocaleString('pl-PL', {day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'});
+}
+function tuyaError(res) {
+  return '<div class="err-box">' + (res.code === 'blocked' ? '⏳ ' : '⚠️ ') + esc(res.error || 'Nieznany błąd') + '</div>';
+}
+async function openTuya() {
+  const st = await api('/api/tuya/cloud');
+  if (!st.ok) return toast('Nie można wczytać ustawień: ' + (st.error || ''), 'err');
+  if (!st.configured) return tuyaChooseSource(st);
+  tuyaSearchView(st);
+}
+function tuyaChooseSource(st, again) {
+  let h = '<p class="lead">' + (again
+    ? 'Zapiszesz nowe dane chmury Tuya. Nowe hasło zastąpi poprzednie.'
+    : 'Najpierw jednorazowo zapiszę dane Twojego projektu Tuya w <b>sejfie zaszyfrowanym Twoim hasłem</b>. ' +
+      'Potem nowe urządzenie dodasz tak: sparujesz je w aplikacji Tuya Smart, tu dotkniesz „Szukaj nowych” i wpiszesz hasło.') + '</p>';
+  h += '<div class="types tuya-src">' + TUYA_SOURCES.map(([k, e, t, d]) => {
+    const off = (k === 'drive' || k === 'sheet') && !st.keys_sheet;
+    return '<button data-src="' + k + '"' + (off ? ' disabled' : '') + '><span class="e">' + e + '</span><span><b>' + esc(t) + '</b><span>' +
+      esc(off ? 'Wymaga arkusza „DomHub – klucze” (hubctl keys-status).' : d) + '</span></span></button>';
+  }).join('') + '</div>';
+  h += '<div class="info-box">Dane chmury pozwalają sterować urządzeniami przez internet, dlatego DomHub trzyma je tylko zaszyfrowane ' +
+    '(na Chromebooku i jako kopię w arkuszu kluczy). <b>Hasła nie zapisuję nigdzie</b> — bez niego nie dodasz urządzeń, ale te, które już masz, działają dalej.</div>';
+  showModal('Dodawanie urządzeń — sejf', h, '<button class="btn" data-close>Anuluj</button>');
+  document.querySelectorAll('#modal [data-src]').forEach((b) => b.addEventListener('click', () => tuyaSetupForm(st, b.dataset.src)));
+}
+function tuyaSetupForm(st, src) {
+  const [, , title] = TUYA_SOURCES.find((x) => x[0] === src);
+  let h = '<div id="tuya-msg"></div><div class="form">';
+  if (src === 'manual') {
+    h += '<label for="tc_key">Access ID</label><input type="text" id="tc_key" data-osk autocomplete="off" spellcheck="false">' +
+      '<label for="tc_secret">Access Secret</label><input type="text" id="tc_secret" data-osk autocomplete="off" spellcheck="false">' +
+      '<label for="tc_region">Region</label><select id="tc_region">' + Object.entries(st.regions).map(([k, v]) =>
+        '<option value="' + k + '"' + (k === 'eu' ? ' selected' : '') + '>' + esc(v + ' (' + k + ')') + '</option>').join('') + '</select>';
+  }
+  if (src === 'drive') h += '<div class="span2 help-lg">DomHub pobierze najnowszy plik .txt z folderu KLUCZE, wyciągnie z niego Access ID, Access Secret i region (inne linie pominie), zaszyfruje i zapisze.</div>';
+  if (src === 'sheet') {
+    h += '<div class="span2 help-lg">Wpisz hasło, którym zabezpieczyłeś sejf przy pierwszej konfiguracji.</div>' + pwField('tc_pw', 'Hasło');
+  } else {
+    h += pwField('tc_pw', 'Nowe hasło', 'Co najmniej ' + st.min_password + ' znaków. Wpiszesz je przy każdym dodawaniu urządzeń.') +
+      pwField('tc_pw2', 'Powtórz hasło');
+  }
+  h += '</div>' + oskHtml();
+  showModal('Sejf: ' + title, h, '<button class="btn" id="tc-back">← Wstecz</button><span style="flex:1"></span>' +
+    '<button class="btn" data-close>Anuluj</button><button class="btn primary osk-enter" id="tc-save">Zapisz sejf</button>');
+  const body = $('modal-body');
+  oskBind(body); bindEyes(body);
+  $('tc-back').onclick = () => tuyaChooseSource(st);
+  $('tc-save').onclick = async () => {
+    const req = {source: src, password: $('tc_pw').value};
+    if ($('tc_pw2')) req.password2 = $('tc_pw2').value;
+    if (src === 'manual') Object.assign(req, {api_key: $('tc_key').value.trim(), api_secret: $('tc_secret').value.trim(), region: $('tc_region').value});
+    const btn = $('tc-save');
+    btn.disabled = true; btn.textContent = 'Zapisuję…';
+    const res = await api('/api/tuya/cloud/setup', req);
+    if (!res.ok) { btn.disabled = false; btn.textContent = 'Zapisz sejf'; $('tuya-msg').innerHTML = tuyaError(res); return; }
+    const fresh = await api('/api/tuya/cloud');
+    tuyaSearchView(fresh, '<div class="ok-box">✅ Sejf zapisany' + (res.file ? ' (dane z pliku ' + esc(res.file) + ')' : '') + '.' +
+      (res.sheet_saved ? ' Zaszyfrowana kopia jest też w arkuszu kluczy.' : res.sheet_error ? ' Kopii w arkuszu nie udało się zapisać: ' + esc(res.sheet_error) : '') +
+      (src === 'drive' ? '<br>Jawny plik .txt możesz teraz usunąć z Dysku — DomHub już go nie potrzebuje.' : '') + '</div>');
+  };
+}
+function tuyaSearchView(st, banner) {
+  const ls = st.last_sync || {};
+  let h = (banner || '') + '<div id="tuya-msg"></div>';
+  if (st.key_errors && st.key_errors.length) {
+    h += '<div class="err-box">🔑 Nie przyjmują klucza: <b>' + esc(st.key_errors.join(', ')) + '</b>. ' +
+      'Pewnie zostały sparowane ponownie — „Szukaj nowych” pobierze aktualne klucze.</div>';
+  }
+  h += '<ol class="steps"><li><b>Sparuj</b> nowe urządzenie w aplikacji <b>Tuya Smart</b> na telefonie (jak zwykle).</li>' +
+    '<li><b>Wpisz hasło</b> sejfu i dotknij <b>Szukaj nowych</b>.</li>' +
+    '<li>Gotowe — kafelek pojawi się sam, a prąd zacznie się liczyć.</li></ol>';
+  h += '<div class="form">' + pwField('tc_pw', 'Hasło sejfu') + '</div>' + oskHtml();
+  h += '<div class="stat small"><div><span>Sejf</span><b>' + esc(st.region_name || st.region) + ' · ' + esc(fmtWhen(st.saved_at)) + '</b></div>' +
+    '<div><span>Ostatnie szukanie</span><b>' + (ls.at ? esc(fmtWhen(ls.at)) + ' · ' + (ls.added && ls.added.length ? 'dodano: ' + esc(ls.added.join(', ')) : 'bez nowych') : 'jeszcze nie') + '</b></div></div>';
+  showModal('Dodawanie urządzeń', h, '<button class="btn" id="tc-change">Zmień dane chmury</button><span style="flex:1"></span>' +
+    '<button class="btn" data-close>Zamknij</button><button class="btn primary osk-enter" id="tc-sync">🔍 Szukaj nowych</button>');
+  const body = $('modal-body');
+  oskBind(body); bindEyes(body);
+  $('tc-change').onclick = () => tuyaChooseSource(st, true);
+  $('tc-sync').onclick = async () => {
+    const pw = $('tc_pw').value;
+    if (!pw) { $('tuya-msg').innerHTML = tuyaError({error: 'Wpisz hasło sejfu.'}); return; }
+    const btn = $('tc-sync');
+    btn.disabled = true; $('tc-change').disabled = true;
+    btn.textContent = 'Szukam…';
+    $('tuya-msg').innerHTML = '<div class="info-box busy">⏳ Pytam chmurę Tuya o urządzenia i szukam ich w sieci domowej. To trwa do ok. 30 s…</div>';
+    const res = await api('/api/tuya/sync', {password: pw});
+    if (!res.ok) { btn.disabled = false; $('tc-change').disabled = false; btn.textContent = '🔍 Szukaj nowych'; $('tuya-msg').innerHTML = tuyaError(res); return; }
+    tuyaResult(res);
+  };
+}
+function tuyaResult(res) {
+  const li = (items) => '<ul>' + items.map((x) => '<li>' + x + '</li>').join('') + '</ul>';
+  let h = '';
+  if (res.added.length) {
+    h += '<div class="ok-box"><b>✅ Dodano ' + res.added.length + '</b>' + li(res.added.map((a) =>
+      ({dj: '💡 ', dd: '💡 ', cz: '🔌 ', pc: '🔌 '}[a.category] || '• ') + esc(a.name) + (a.ip ? ' <span class="dim">(' + esc(a.ip) + ')</span>' : ''))) + '</div>';
+  } else h += '<div class="info-box">Nie ma nowych urządzeń. Jeśli dopiero je sparowałeś, odczekaj minutę i spróbuj ponownie.</div>';
+  if (res.updated.length) h += '<div class="info-box">🔑 Odświeżone klucze: <b>' + esc(res.updated.join(', ')) + '</b></div>';
+  if (res.no_ip.length) h += '<div class="info-box">📡 Nie odpowiedziały w skanie (DomHub poszuka ich sam przy połączeniu; jeśli nie zadziałają, sprawdź czy są włączone): <b>' + esc(res.no_ip.join(', ')) + '</b></div>';
+  if (res.missing.length) h += '<div class="info-box">ℹ️ Nie ma ich już w aplikacji Tuya (zostawiłem w DomHub): <b>' + esc(res.missing.join(', ')) + '</b></div>';
+  h += '<div class="stat small"><div><span>Urządzeń razem</span><b>' + res.total + '</b></div><div><span>Kopia kluczy w arkuszu</span><b>' +
+    (res.backup ? 'zapisana' : res.backup_error ? '<span class="bad-t">błąd: ' + esc(res.backup_error) + '</span>' : res.changed ? 'arkusz niepodłączony' : 'bez zmian') + '</b></div></div>';
+  if (res.added.length) h += '<div class="info-box">' + (res.added.some((a) => a.category === 'cz' || a.category === 'pc') ? 'Nowe gniazdka mają ochronę <b>„pytaj”</b>. ' : '') +
+    'Nazwę, pokój (do poleceń głosowych) i ochronę zmienisz w <b>Urządzenia i ochrona</b>.</div>';
+  showModal('Dodawanie urządzeń — wynik', h, (res.added.length ? '<button class="btn" id="tc-prefs">Urządzenia i ochrona</button><span style="flex:1"></span>' : '') +
+    '<button class="btn primary" data-close>Gotowe</button>');
+  if ($('tc-prefs')) $('tc-prefs').onclick = () => openProtect();
+  refresh();
+}
 
 /* --- powiadomienia --------------------------------------------------------- */
 let toastTimer = null;
@@ -1625,6 +1882,9 @@ function onState(s) {
   ub.classList.toggle('bad', u.runner === 'error');
   if (S.lastRunner === 'running' && u.runner === 'error') toast('Aktualizacja nieudana, działa poprzednia wersja', 'err', true, ['Szczegóły', () => openUpdates()]);
   S.lastRunner = u.runner || '';
+  const ke = (s.key_errors || []).join(', ');
+  if (ke && ke !== S.keyErrors) toast('🔑 ' + ke + ': urządzenie nie przyjmuje klucza (sparowane ponownie?)', 'err', false, ['Napraw', () => openTuya()]);
+  S.keyErrors = ke;
   if (S.popup && !$('modal').hidden && Date.now() > S.holdUntil) $('modal-body').innerHTML = deviceHtml(S.popup);
   const v = s.voice && s.voice.state;
   if (S.asleep && (v === 'listening' || v === 'speaking')) wake(false);

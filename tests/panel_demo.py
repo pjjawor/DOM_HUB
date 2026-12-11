@@ -34,6 +34,37 @@ for d in FIX:
                           "17": 0, "18": 400, "19": int(BASE_W.get(d["id"], 1) * 10), "20": 2318}
 
 
+# nowe urzadzenie, ktore "pojawi sie" w chmurze Tuya po sparowaniu w aplikacji
+NEW_DEV = {"id": "bf_test_nowa_lampka", "name": "Lampka nocna", "key": "k_nowa_lampka_1", "category": "dj",
+           "product_id": "qzk0iz73ft7em5mh",
+           "mapping": {"20": {"code": "switch_led"}, "22": {"code": "bright_value_v2"}}}
+STATE[NEW_DEV["id"]] = {"20": False, "21": "white", "22": 300, "23": 500, "24": "001e03e803e8"}
+CLOUD = {"devices": [dict(d) for d in FIX] + [dict(NEW_DEV)], "txt": "Tuya IoT\nAccess ID: abcd1234efgh5678ijkl\n"
+         "Access Secret: 0123456789abcdef0123456789abcdef\nData Center: Central Europe\nWi-Fi: nie-tutaj", "sejf": None}
+
+
+def fake_cloud_fetch(creds, old):
+    return [dict(d) for d in CLOUD["devices"]]
+
+
+def fake_cloud_scan(devs, secs):
+    return {NEW_DEV["id"]: {"ip": "192.168.1.77", "version": "3.5"}}
+
+
+def fake_keys_call(payload):
+    a = payload["action"]
+    if a == "sekrety":
+        return {"ok": True, "name": "secrets.txt", "text": CLOUD["txt"]}
+    if a == "sejf_zapisz":
+        CLOUD["sejf"] = payload["sejf"]
+        return {"ok": True}
+    if a == "sejf_wczytaj":
+        return {"ok": True, "sejf": CLOUD["sejf"]}
+    if a == "save":
+        return {"ok": True, "backup": "demo", "devices": len(payload["devices"])}
+    return {"ok": False, "error": a}
+
+
 class FakeDevice:
     def __init__(self, dev_id, ip, key, version=3.5):
         self.id = dev_id
@@ -176,6 +207,9 @@ enabled = false
 idle_seconds = 0
 [tuya]
 devices_file = "{d / 'devices.json'}"
+cloud_vault = "{d / 'tuya_cloud.enc'}"
+cloud_state = "{d / 'tuya_cloud.json'}"
+scan_seconds = 1
 [energy]
 poll_seconds = 5
 send_minutes = 60
@@ -203,6 +237,8 @@ version_file = "{d / 'VERSION'}"
     h.updater._get = fake_github
     h.news._get = fake_get
     h.inputs._run = fake_xinput
+    h.tuya.fetch, h.tuya.scan, h.tuya.keys_call = fake_cloud_fetch, fake_cloud_scan, fake_keys_call
+    h.tuya.keys = {"url": "https://script.google.com/demo", "secret": "demo"}
     app = hub.make_app(h)
     from aiohttp import web
     runner = web.AppRunner(app)

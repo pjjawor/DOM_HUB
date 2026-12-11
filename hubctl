@@ -16,6 +16,21 @@ except Exception: print(raw or "Usluga nie odpowiada")'
 }
 json_text() { "$PY" -c 'import json,sys; print(json.dumps({"text": sys.argv[1], "speak": sys.argv[2]=="1"}))' "$1" "$2"; }
 sec() { echo; echo "===== $* ====="; }
+# wynik operacji na sejfie / szukania urzadzen Tuya - czytelnie, bez kluczy
+tuya_out() {
+  "$PY" -c '
+import json,sys
+try: r=json.load(sys.stdin)
+except Exception: print("Usluga nie odpowiada"); sys.exit(1)
+if not r.get("ok"): print("BLAD:", r.get("error")); sys.exit(1)
+if "added" not in r:
+    print("Sejf zapisany (region %s)%s" % (r.get("region"), ", kopia w arkuszu kluczy" if r.get("sheet_saved") else "")); sys.exit(0)
+print("Dodano:", ", ".join("%s (%s)" % (a["name"], a.get("ip") or "bez IP") for a in r["added"]) or "nic nowego")
+if r["updated"]: print("Odswiezone klucze:", ", ".join(r["updated"]))
+if r["no_ip"]: print("Bez IP ze skanu:", ", ".join(r["no_ip"]))
+if r["missing"]: print("Nie ma ich w aplikacji Tuya (zostawione):", ", ".join(r["missing"]))
+print("Urzadzen razem: %d, kopia kluczy: %s" % (r["total"], r.get("backup") or r.get("backup_error") or "bez zmian"))'
+}
 
 energy_status() {
   curl -s -m 10 "$API/api/energy/status" | "$PY" -c '
@@ -82,6 +97,8 @@ hubctl - DomHub
     hubctl keys-backup       kopia devices.json do arkusza "DomHub - klucze" (robi sie tez sama po imporcie)
     hubctl keys-restore      przywroc devices.json z arkusza kluczy (np. po reinstalacji)
     hubctl keys-status       stan kopii kluczy
+    hubctl tuya-cloud-setup  sejf z danymi chmury Tuya (Access ID/Secret) zaszyfrowany Twoim haslem (lub w panelu)
+    hubctl tuya-sync         szukaj nowych urzadzen w chmurze Tuya i w sieci (pyta o haslo sejfu; lub w panelu)
     hubctl devices           lista urzadzen widzianych przez panel
     hubctl reload            ponowne wczytanie devices.json
 
@@ -93,6 +110,7 @@ hubctl - DomHub
 
   Asystent
     hubctl assistant-key     wklej klucz Claude API (console.anthropic.com); nie pojawi sie na ekranie
+    hubctl gemini-key        wklej klucz Gemini API (aistudio.google.com, darmowy limit); nie pojawi sie na ekranie
     hubctl assistant-off     tylko lokalne polecenia (bez internetu i oplat)
 
   Dostep zdalny (komputer w domu, pozniej telefon przez VPN; szczegoly: docs/ZDALNY-DOSTEP.md)
@@ -165,6 +183,23 @@ print("IP:", s["ip"])' ;;
     install -m 600 "$f" /etc/domhub/devices.json && rm -f "$f" && echo "Zapisano /etc/domhub/devices.json (kopie w $f usunieto)"
     post /api/reload '{}'
     keys_auto ;;
+  tuya-cloud-setup)
+    echo "Skad wziac Access ID i Secret?  1) plik .txt w folderze KLUCZE na Dysku  2) kopia sejfu z arkusza  3) wpisze recznie"
+    read -r -p "Wybor [1]: " w; w="${w:-1}"
+    case "$w" in 1) src=drive;; 2) src=sheet;; 3) src=manual;; *) echo "Nieznany wybor"; exit 1;; esac
+    key=""; sec=""; reg="eu"
+    if [ "$src" = manual ]; then
+      read -r -p "Access ID: " key; read -r -s -p "Access Secret: " sec; echo; read -r -p "Region [eu]: " reg; reg="${reg:-eu}"
+    fi
+    read -r -s -p "Haslo sejfu: " pw; echo
+    pw2="$pw"; [ "$src" = sheet ] || { read -r -s -p "Powtorz haslo: " pw2; echo; }
+    SRC="$src" KEY="$key" SEC="$sec" REG="$reg" PW="$pw" PW2="$pw2" "$PY" -c 'import json,os; print(json.dumps({"source":os.environ["SRC"],"api_key":os.environ["KEY"],"api_secret":os.environ["SEC"],"region":os.environ["REG"],"password":os.environ["PW"],"password2":os.environ["PW2"]}))' \
+      | curl -s -m 120 -X POST "$API/api/tuya/cloud/setup" -H 'Content-Type: application/json' --data-binary @- | tuya_out ;;
+  tuya-sync)
+    read -r -s -p "Haslo sejfu: " pw; echo
+    echo "Szukam w chmurze Tuya i w sieci (do ok. 30 s)..."
+    PW="$pw" "$PY" -c 'import json,os; print(json.dumps({"password":os.environ["PW"]}))' \
+      | curl -s -m 180 -X POST "$API/api/tuya/sync" -H 'Content-Type: application/json' --data-binary @- | tuya_out ;;
   keys-backup)  "$PY" /opt/domhub/app/keysync.py backup ;;
   keys-restore)
     "$PY" /opt/domhub/app/keysync.py restore && post /api/reload '{}' ;;
@@ -187,6 +222,25 @@ t = sheet_setup.set_value(t, "assistant", "provider", "claude")
 open(cfg, "w", encoding="utf-8").write(t)
 PYEOF2
     chmod 640 "$CFG"; echo "Zapisano. Restart uslugi..."; "$0" restart ;;
+  gemini-key)
+    [ -w "$CFG" ] || { echo "Uruchom jako wlasciciel konfiguracji (bez sudo) albo: sudo -u $(stat -c %U "$CFG") hubctl gemini-key"; exit 1; }
+    echo "Klucz utworzysz na aistudio.google.com -> Get API key (darmowy plan; Google moze uzyc rozmow do ulepszania modeli)."
+    printf "Klucz Gemini API: "; read -rs key; echo
+    case "$key" in *" "*|"") echo "Pusty albo z odstepami - nic nie zmieniam"; exit 1;; esac
+    [ "${#key}" -ge 30 ] || { echo "Za krotki jak na klucz Gemini"; exit 1; }
+    case "$key" in AIza*) ;; *) echo "Uwaga: klucze Gemini zwykle zaczynaja sie od AIza - zapisuje mimo to";; esac
+    "$PY" - "$CFG" "$key" <<'PYEOF2'
+import sys
+sys.path.insert(0, "/opt/domhub/app")
+import sheet_setup
+cfg, key = sys.argv[1], sys.argv[2]
+t = open(cfg, encoding="utf-8").read()
+t = sheet_setup.set_value(t, "gemini", "api_key", key)
+t = sheet_setup.set_value(t, "assistant", "provider", "gemini")
+open(cfg, "w", encoding="utf-8").write(t)
+PYEOF2
+    chmod 640 "$CFG"; echo "Zapisano, asystent: Gemini. Restart uslugi..."; "$0" restart
+    echo 'Sprawdz: hubctl ask "co zjesc na obiad?"' ;;
   assistant-off)
     "$PY" - "$CFG" <<'PYEOF2'
 import sys
@@ -369,6 +423,14 @@ except Exception as e: print("brak odpowiedzi uslugi:", e)'
       sec "Grupy"; id
       sec "kiosk.env"; cat /etc/domhub/kiosk.env 2>&1
       sec "Kopia kluczy"; "$PY" /opt/domhub/app/keysync.py status 2>&1 | sed -E 's/(urzadzenia: ).*/\1(ukryte)/'
+      sec "Sejf chmury Tuya"; curl -s -m 10 "$API/api/tuya/cloud" | "$PY" -c '
+import json,sys
+try: r=json.load(sys.stdin)
+except Exception: print("Usluga nie odpowiada"); sys.exit(0)
+print("Sejf:", ("zalozony, region %s, %s" % (r["region"], r["saved_at"])) if r.get("configured") else "nie zalozony")
+ls=r.get("last_sync") or {}
+print("Ostatnie szukanie:", ls.get("at") or "jeszcze nie", "| dodano:", ", ".join(ls.get("added") or []) or "-")
+if r.get("key_errors"): print("ZLY KLUCZ (Err 914):", ", ".join(r["key_errors"]))'
       sec "config.toml (klucze ukryte)"; sed -E -e 's/^(\s*[a-z_]*(api_key|password_hash)\s*=\s*").+(")/\1***\3/' -e 's/^(\s*secret\s*=\s*").+(")/\1***\2/' -e 's#^(\s*url\s*=\s*").+(")#\1***\2#' \
         -e 's/^(\s*sheet_secret\s*=\s*").+(")/\1***\2/' -e 's#^(\s*sheet_url\s*=\s*").+(")#\1***\2#' "$CFG" 2>&1
       sec "devices.json (klucze ukryte)"; "$PY" -c '

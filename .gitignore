@@ -3,6 +3,8 @@ devices.json
 tinytuya.json
 tuya-raw.json
 snapshot.json
+tuya_cloud.enc
+*.enc
 config.toml
 *.key
 *.pem

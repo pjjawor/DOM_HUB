@@ -33,10 +33,18 @@ Przegląd z 2026-12-11. Wzorce: Home Assistant (widok Sections, karty z szybkimi
 - Asystent: pokoje, kolory, tryby, minutniki, pytania o kWh i koszty (koszty z arkusza), „Chwileczkę, sprawdzam”, Claude z narzędziami.
 - Moduł „Wiadomości”, nazwy i pokoje urządzeń w panelu.
 
+## Zrobione 2026-12-12
+
+- Dodawanie urządzeń Tuya z panelu bez konsoli: sejf (scrypt + AES-GCM) z danymi chmury, hasło przy każdym szukaniu (klawiatura ekranowa), skan sieci, scalanie `devices.json`, kopia w arkuszu kluczy, ostrzeżenie o złym kluczu (Err 914).
+- Gemini z tymi samymi narzędziami co Claude (function calling, thoughtSignature, id odpowiedzi), kontekst z listą urządzeń, komunikat o wyczerpanym darmowym limicie.
+- Słowo budzące „Hej Mochi” (polskie warianty ze słownika Vosk, kontrola, które frazy model słyszy), wybór słów w panelu.
+- Mikrofon i głośnik USB: „Automatycznie” wybiera USB, test mikrofonu z oceną poziomu, test głośnika.
+
 ## Następne (propozycja kolejności)
 
 1. **Mochi**: podmiana zastępczej postaci na prawdziwą maskotkę (pliki od Piotra, stany: spokój, radość, sen, słuchanie, mówienie).
-2. **Lepsze rozpoznawanie mowy:** Vosk mały model PL myli słowa; do sprawdzenia whisper.cpp (model tiny/base) na Celeronie: czas vs jakość.
+2. **Lepsze rozpoznawanie mowy:** Vosk mały model PL myli słowa; do sprawdzenia whisper.cpp (model tiny/base) na Celeronie: czas vs jakość. Słowo budzące: jeśli warianty „Mochi” w Vosk będą zawodne, do rozważenia openWakeWord z własnym modelem (trening poza Chromebookiem).
+2a. **Polecenie zaraz po słowie budzącym** („Hej Mochi, zgaś światło” jednym tchem) - dziś trzeba poczekać na sygnał.
 3. **Moduł „Na teraz”** z regułami: długo włączony piekarnik, urządzenie offline, nietypowo wysokie stałe zużycie, brak wysyłki do arkusza.
 4. **Harmonogramy**: o 23:00 przyciemnij światło, rano barwa zimna, w nocy tryb nocny panelu.
 5. **Widoczność warunkowa** modułów (pora dnia, stan urządzenia).

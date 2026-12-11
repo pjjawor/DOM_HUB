@@ -37,7 +37,7 @@ apt-get install -y --no-install-recommends \
   pipewire pipewire-pulse pipewire-alsa wireplumber libspa-0.2-bluetooth \
   bluez alsa-utils alsa-ucm-conf dbus-user-session rtkit \
   python3 python3-venv python3-pip libportaudio2 espeak-ng \
-  git curl wget unzip ca-certificates nano sqlite3 tzdata iw unattended-upgrades \
+  git curl wget unzip ca-certificates nano sqlite3 tzdata iw unattended-upgrades openssl \
   fonts-inter fonts-noto-color-emoji zram-tools
 for pkg in firmware-intel-sound firmware-sof-signed firmware-misc-nonfree; do
   apt-get install -y --no-install-recommends "$pkg" >/dev/null 2>&1 \

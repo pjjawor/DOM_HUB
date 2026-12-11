@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import socket
+import ssl
 import sys
 import time
 import tomllib
@@ -28,6 +29,7 @@ import energy
 import inputs
 import intents
 import news
+import remote
 import updater
 from speech import Speaker, VoiceListener
 
@@ -39,7 +41,8 @@ DEFAULTS = {
                 "latitude": 52.4064, "longitude": 16.9252},
     "screen": {"idle_seconds": 180, "brightness_day": 80, "brightness_night": 15,
                "night_start": "22:30", "night_end": "06:30",
-               "saver": "news", "saver_brightness": 30, "saver_night_off": True},
+               "saver": "news", "saver_brightness": 30, "saver_night_off": True,
+               "saver_seconds": 12, "saver_news": True, "saver_weather_every": 4, "saver_energy_every": 6},
     "sound": {"volume": 60, "timer": True, "notify": False, "voice": True,
               "quiet_start": "22:00", "quiet_end": "07:00"},
     "voice": {"enabled": True, "wake_words": ["hej domu", "komputer"],
@@ -70,6 +73,7 @@ def load_config(path: Path) -> dict:
     cfg["assistant"] = dict(assistant.ASSISTANT_DEFAULTS, **(cfg.get("assistant") or {}))
     cfg["input"] = dict(inputs.INPUT_DEFAULTS, **(cfg.get("input") or {}))
     cfg["news"] = dict(news.NEWS_DEFAULTS, **(cfg.get("news") or {}))
+    cfg["remote"] = dict(remote.REMOTE_DEFAULTS, **(cfg.get("remote") or {}))
     return cfg
 
 
@@ -439,7 +443,7 @@ class Weather:
     async def refresh(self, session: ClientSession):
         params = {
             "latitude": self.cfg["latitude"], "longitude": self.cfg["longitude"],
-            "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,relative_humidity_2m",
+            "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,relative_humidity_2m,is_day",
             "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
             "timezone": "auto", "forecast_days": 5}
         try:
@@ -453,13 +457,14 @@ class Weather:
                 d_desc, d_icon = WMO.get(daily["weather_code"][i], ("", "🌡️"))
                 wd = datetime.strptime(date, "%Y-%m-%d").weekday()
                 days.append({"day": "dziś" if i == 0 else DAYS[wd], "icon": d_icon, "desc": d_desc,
+                             "code": daily["weather_code"][i],
                              "max": round(daily["temperature_2m_max"][i]),
                              "min": round(daily["temperature_2m_min"][i]),
                              "rain": daily["precipitation_probability_max"][i]})
             self.data = {"city": self.cfg["city"], "temp": round(cur["temperature_2m"]),
                          "feels": round(cur["apparent_temperature"]), "desc": desc, "icon": icon,
                          "wind": round(cur["wind_speed_10m"]), "humidity": cur["relative_humidity_2m"],
-                         "days": days}
+                         "days": days, "code": cur["weather_code"], "is_day": bool(cur.get("is_day", 1))}
             self.fetched = time.time()
         except Exception as exc:  # noqa: BLE001
             log.warning("Pogoda: %s", exc)
@@ -612,7 +617,8 @@ def validate_panel(data) -> dict:
 
 
 SETTINGS_SCREEN = {"idle_seconds": (0, 3600), "brightness_day": (5, 100), "brightness_night": (0, 100),
-                   "saver_brightness": (0, 100)}
+                   "saver_brightness": (0, 100), "saver_seconds": (5, 120), "saver_weather_every": (0, 30),
+                   "saver_energy_every": (0, 30)}
 SAVERS = ("news", "clock", "mochi", "off")
 
 
@@ -636,6 +642,7 @@ class Hub:
         self.timers = Timers(self)
         self.state_dir = Path(cfg["update"]["state_dir"])
         self.updater = updater.Updater(cfg["update"], notify=self.notify)
+        self.remote = remote.Remote(cfg["remote"])
         self.inputs = inputs.InputControl(cfg["input"])
         self.news = news.News(cfg["news"])
         self.interim_said, self._speak_now = False, False
@@ -736,6 +743,8 @@ class Hub:
                 "weather": self.weather.data, "voice": self.voice,
                 "screen": {"idle_seconds": sc["idle_seconds"], "asleep": self.backlight.asleep,
                            "saver": sc.get("saver", "news"),
+                           "slides": {k: sc.get(k) for k in ("saver_seconds", "saver_news", "saver_weather_every",
+                                                             "saver_energy_every")},
                            "night": in_night(datetime.now(), sc["night_start"], sc["night_end"])},
                 "assistant": self.llm.provider(),
                 "wake_words": self.cfg["voice"]["wake_words"] if self.listener else [],
@@ -790,7 +799,8 @@ class Hub:
         sc = self.cfg["screen"]
         return {"screen": {k: sc.get(k) for k in ("idle_seconds", "brightness_day", "brightness_night",
                                                     "night_start", "night_end", "saver", "saver_brightness",
-                                                    "saver_night_off")},
+                                                    "saver_night_off", "saver_seconds", "saver_news",
+                                                    "saver_weather_every", "saver_energy_every")},
                 "sound": dict(self.cfg["sound"]),
                 "assistant": {"provider": self.cfg["assistant"]["provider"], "active": self.llm.provider(),
                               "claude_key": bool(self.cfg["assistant"].get("claude_api_key")),
@@ -838,7 +848,7 @@ class Hub:
                 if v not in SAVERS:
                     raise ValueError("saver: news | clock | mochi | off")
                 new[k] = v
-            elif k == "saver_night_off":
+            elif k in ("saver_night_off", "saver_news"):
                 new[k] = bool(v)
         if new and self.cfg_path.exists():
             text = self.cfg_path.read_text(encoding="utf-8")
@@ -1192,7 +1202,8 @@ class Hub:
 
 
 def make_app(hub: Hub) -> web.Application:
-    app = web.Application()
+    rem = getattr(hub, "remote", None)
+    app = web.Application(middlewares=[rem.middleware()] if rem else [])
     app.on_startup.append(hub.on_startup)
     app.on_cleanup.append(hub.on_cleanup)
     r = web.RouteTableDef()
@@ -1203,6 +1214,47 @@ def make_app(hub: Hub) -> web.Application:
         ver = str(int(max((web_dir / f).stat().st_mtime for f in ("panel.js", "panel.css"))))
         html = (web_dir / "index.html").read_text(encoding="utf-8").replace("__V__", ver)
         return web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-store"})
+
+    # --- dostep zdalny: logowanie, kto jest zalogowany, sesje ----------------
+    @r.get("/login")
+    async def login_page(request):
+        if not hub.remote.is_remote(request):
+            raise web.HTTPFound("/")
+        return web.Response(text=remote.LOGIN_HTML, content_type="text/html", headers={"Cache-Control": "no-store"})
+
+    @r.post("/api/login")
+    async def login(request):
+        return await hub.remote.login(request)
+
+    @r.post("/api/logout")
+    async def logout(request):
+        return await hub.remote.logout(request)
+
+    @r.get("/api/whoami")
+    async def whoami(request):
+        a = request.get("auth") or {"local": True}
+        u = a.get("user") or {}
+        return web.json_response({"ok": True, "local": a.get("local", True), "name": u.get("name"),
+                                  "kind": u.get("kind"), "ip": a.get("ip")})
+
+    @r.get("/api/remote")
+    async def remote_status(_):
+        st = hub.remote.status()
+        st["addresses"] = [ip for ip in [hub.ip] if ip]
+        return web.json_response(dict(st, ok=True))
+
+    @r.post("/api/remote/revoke")
+    async def remote_revoke(request):
+        body = await request.json()
+        n = hub.remote.sessions.revoke(sid=str(body.get("id") or ""))
+        return web.json_response({"ok": True, "removed": n})
+
+    @r.get("/manifest.webmanifest")
+    async def manifest(_):
+        return web.json_response({"name": "DomHub", "short_name": "DomHub", "start_url": "/", "display": "standalone",
+                                  "background_color": "#0b0e13", "theme_color": "#0b0e13", "lang": "pl",
+                                  "icons": [{"src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml"}]},
+                                 content_type="application/manifest+json")
 
     @r.get("/api/state")
     async def state(_):
@@ -1546,9 +1598,40 @@ def main():
     cfg = load_config(cfg_path)
     hub = Hub(cfg)
     hub.cfg_path = cfg_path
-    web.run_app(make_app(hub), access_log=None, host=cfg["general"]["bind"], port=cfg["general"]["port"],
-                print=lambda *a: log.info("Panel: http://%s:%s", cfg["general"]["bind"],
-                                          cfg["general"]["port"]))
+    asyncio.run(serve(hub))
+
+
+async def serve(hub: Hub):
+    """Port lokalny (kiosk, bez hasla) i - gdy [remote] enabled - osobny port zdalny z logowaniem."""
+    cfg = hub.cfg
+    runner = web.AppRunner(make_app(hub), access_log=None)
+    await runner.setup()
+    await web.TCPSite(runner, cfg["general"]["bind"], cfg["general"]["port"]).start()
+    log.info("Panel: http://%s:%s", cfg["general"]["bind"], cfg["general"]["port"])
+    rc = cfg["remote"]
+    if rc.get("enabled"):
+        try:
+            ctx = hub.remote.ssl_context()
+            if not rc.get("password_hash"):
+                log.warning("Dostep zdalny wlaczony, ale bez hasla - logowanie niemozliwe (hubctl remote-password)")
+            await web.TCPSite(runner, rc["listen"], int(rc["port"]), ssl_context=ctx).start()
+            log.info("Dostep zdalny: %s://%s:%s", "https" if ctx else "http", hub.ip or rc["listen"], rc["port"])
+        except (OSError, ssl.SSLError) as exc:
+            hub.remote.remote_port = None
+            log.error("Dostep zdalny nie wystartowal: %s (hubctl remote-cert)", exc)
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    import signal
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, stop.set)
+        except (NotImplementedError, RuntimeError):
+            pass
+    try:
+        await stop.wait()
+    finally:
+        log.info("Zatrzymuje usluge")
+        await runner.cleanup()
 
 
 if __name__ == "__main__":

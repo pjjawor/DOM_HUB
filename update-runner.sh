@@ -57,7 +57,7 @@ new="$(git -C "$NEW" rev-parse HEAD)"
 
 status running "Testy nowej wersji na Chromebooku" "$new"
 cd "$NEW" || fail "Brak katalogu $NEW"
-for t in ${DOMHUB_TESTS:-tests/test_energy.py tests/test_hub.py tests/test_devices_sp6.py tests/test_panel.py tests/test_assistant.py}; do
+for t in ${DOMHUB_TESTS:-tests/test_energy.py tests/test_hub.py tests/test_devices_sp6.py tests/test_panel.py tests/test_assistant.py tests/test_remote.py}; do
   [ -f "$t" ] || continue
   echo "--- $t"
   timeout 600 runuser -u "$HUB_USER" -- "$PY" -I "$t" > "$NEW.test.log" 2>&1 \

@@ -32,6 +32,12 @@ Domowe centrum dowodzenia na starym Chromebooku (Lenovo ThinkPad Yoga 11e, Debia
 Zaloguj się na Chromebooku, albo przez SSH z komputera, co przydaje się przy uszkodzonej klawiaturze: `ssh piotr@ADRES`. Adres pokaże komenda `ip -br a` albo router. Potem wpisz:
 
 ```bash
+wget -qO- pjjawor.github.io/DOM_HUB/i | sudo sh
+```
+
+To samo dłużej (gdyby krótki adres nie działał):
+
+```bash
 sudo bash -c "$(wget -qO- https://raw.githubusercontent.com/pjjawor/DOM_HUB/main/bootstrap.sh)"
 ```
 
@@ -124,6 +130,17 @@ Złotówki liczy tylko arkusz Google; panel pokazuje W i kWh.
 
 Własna grafika Mochi: `hubctl mascot /folder` z plikami `idle`, `happy`, `listening`, `thinking`, `speaking`, `sleep` (`.png`, `.gif`, `.webp` albo `.svg`; wystarczy `idle`).
 
+## Dostęp z komputera (i później z telefonu)
+
+Panel da się otworzyć z komputera w sieci domowej:
+
+```bash
+hubctl remote-password   # hasło, min. 12 znaków
+hubctl remote-on         # port 8443, HTTPS, własny certyfikat
+```
+
+Potem w przeglądarce `https://IP-CHROMEBOOKA:8443`. Kiosk na Chromebooku dalej działa bez hasła. Port zdalny ma logowanie, blokadę po złych hasłach, listę dozwolonych sieci i wylogowanie urządzeń (⚙ → Dostęp zdalny). Spoza domu: przez VPN (Tailscale albo WireGuard), bez otwierania portów na routerze. Ta część jest przygotowana, ale jeszcze niewłączona. Szczegóły: [docs/ZDALNY-DOSTEP.md](docs/ZDALNY-DOSTEP.md).
+
 ## Asystent głosowy
 
 Polecenia rozumiane **lokalnie** (bez internetu, za darmo, od razu):
@@ -158,6 +175,7 @@ Repozytorium jest publiczne, więc nie ma w nim żadnych haseł ani kluczy. Kluc
 | `hubctl panel-reset` | domyślny układ panelu (Twój zostaje w `panel.json.bak`) |
 | `hubctl mascot FOLDER` | własne grafiki Mochi |
 | `hubctl assistant-key` / `hubctl assistant-off` | klucz Claude API / tylko lokalne polecenia |
+| `hubctl remote-password`, `remote-on`, `remote-off`, `remote-status`, `remote-token`, `remote-revoke` | dostęp z innych urządzeń |
 
 ## Testy
 

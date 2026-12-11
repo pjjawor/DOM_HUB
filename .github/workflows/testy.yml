@@ -35,6 +35,10 @@ jobs:
         run: python -I tests/test_panel.py
       - name: Asystent (polecenia, prad i koszty, Claude z narzedziami na atrapie API), wiadomosci, klawiatura
         run: python -I tests/test_assistant.py
+      - name: Dostep zdalny (HTTPS, logowanie, blokada, CSRF, tokeny)
+        run: python -I tests/test_remote.py
+      - name: Skrypt krotkiej instalacji (docs/i)
+        run: sh -n docs/i && grep -q 'raw.githubusercontent.com/pjjawor/DOM_HUB/main/bootstrap.sh' docs/i
       - name: Panel w przegladarce (Chrome, klikanie i edytor siatki)
         run: CHROME=$(command -v google-chrome) python -I tests/test_panel_ui.py
       - name: Aktualizacja z panelu (update-runner.sh na lokalnym repo, powrot do poprzedniej wersji)

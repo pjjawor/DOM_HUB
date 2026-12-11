@@ -1,0 +1,11 @@
+#!/bin/sh
+# DomHub - instalacja i ponowna instalacja jedna komenda (na swiezym Debianie 13):
+#   wget -qO- pjjawor.github.io/DOM_HUB/i | sudo sh
+# Pobiera bootstrap.sh z GitHuba i uruchamia go (klon do /opt/domhub/src, install.sh).
+set -e
+URL=https://raw.githubusercontent.com/pjjawor/DOM_HUB/main/bootstrap.sh
+f=$(mktemp)
+if ! wget -qO "$f" "$URL"; then
+  echo "Nie moge pobrac $URL - sprawdz internet (ping github.com)."; exit 1
+fi
+if [ -r /dev/tty ]; then exec bash "$f" </dev/tty; else exec bash "$f"; fi

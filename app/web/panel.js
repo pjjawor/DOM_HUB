@@ -20,8 +20,9 @@ const S = {
 
 async function api(path, body, method) {
   try {
-    const r = await fetch(path, {method: method || (body === undefined ? 'GET' : 'POST'),
+    const r = await fetch(path, {method: method || (body === undefined ? 'GET' : 'POST'), credentials: 'same-origin',
       headers: {'Content-Type': 'application/json'}, body: body === undefined ? undefined : JSON.stringify(body)});
+    if (r.status === 401) { location.href = '/login'; return {ok: false, error: 'wymagane logowanie'}; }
     return await r.json();
   } catch (e) { return {ok: false, error: String(e)}; }
 }
@@ -1165,6 +1166,8 @@ $('btn-settings').addEventListener('click', () => {
     '<button data-m="assistant"><span class="e">🎙️</span><b>Asystent</b><span>' + esc({claude: 'Claude', gemini: 'Gemini', local: 'tylko lokalne polecenia'}[S.state && S.state.assistant] || '') + '</span></button>' +
     '<button data-m="devices"><span class="e">🔒</span><b>Urządzenia i ochrona</b><span>co pyta, co zablokowane</span></button>' +
     '<button data-m="update"><span class="e">⬆️</span><b>Aktualizacje</b><span>' + (u.available ? 'dostępna nowa wersja' : 'wersja ' + esc(S.state && S.state.version || '?')) + '</span></button>' +
+    '<button data-m="remote"><span class="e">🌐</span><b>Dostęp zdalny</b><span>' + (S.who && !S.who.local ? 'jesteś połączony zdalnie' : 'komputer, telefon, VPN') + '</span></button>' +
+    (S.who && !S.who.local ? '<button data-m="logout"><span class="e">🚪</span><b>Wyloguj</b><span>to urządzenie</span></button>' : '') +
     '<button data-m="reload"><span class="e">🔄</span><b>Odśwież urządzenia</b><span>ponownie wczytaj devices.json</span></button>' +
     '<button data-m="reset"><span class="e">↩️</span><b>Domyślny panel</b><span>usuwa Twój układ</span></button></div>', '');
   $('modal-body').onclick = async (ev) => {
@@ -1173,6 +1176,8 @@ $('btn-settings').addEventListener('click', () => {
     const m = b.dataset.m;
     if (m === 'screen') return openScreen();
     if (m === 'look') return openLook();
+    if (m === 'remote') return openRemote();
+    if (m === 'logout') { await api('/api/logout', {}); location.href = '/login'; return; }
     if (m === 'sound') return openSound();
     if (m === 'input') return openInputs();
     if (m === 'assistant') return openAssistant();
@@ -1332,6 +1337,31 @@ async function openAssistant() {
     if (r.ok) { closeModal(); refresh(); }
   };
 }
+async function openRemote() {
+  const st = await api('/api/remote');
+  if (!st.ok) return toast('Nie można wczytać ustawień dostępu', 'err');
+  const fmtT = (t) => t ? new Date(t * 1000).toLocaleString('pl-PL', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}) : '—';
+  const url = (st.tls ? 'https' : 'http') + '://' + (st.addresses[0] || 'IP-Chromebooka') + ':' + st.port;
+  let h = '<div class="stat">' +
+    '<div><span>Dostęp zdalny</span><b class="' + (st.enabled ? 'ok-t' : 'warn-t') + '">' + (st.enabled ? 'włączony' : 'wyłączony') + '</b></div>' +
+    '<div><span>Adres w sieci domowej</span><b>' + esc(url) + '</b></div>' +
+    '<div><span>Hasło</span><b class="' + (st.password_set ? 'ok-t' : 'bad-t') + '">' + (st.password_set ? 'ustawione' : 'brak') + '</b></div>' +
+    '<div><span>Szyfrowanie</span><b>' + (st.tls ? 'HTTPS (własny certyfikat)' : 'brak — tylko przez VPN!') + '</b></div>' +
+    '<div><span>Dozwolone sieci</span><b>' + esc(st.allow.join(', ')) + '</b></div></div>';
+  h += '<h4 class="sub">Zalogowane urządzenia i tokeny</h4>' + (st.sessions.length ? '<div class="inp-list">' + st.sessions.map((x) =>
+    '<div class="inp-row"><div class="nm"><b>' + esc(x.name || '?') + '</b><span>' + (x.kind === 'token' ? 'token API · ' : '') + esc(x.ip || '') +
+    ' · ostatnio ' + fmtT(x.last) + (x.expires ? ' · do ' + fmtT(x.expires) : '') + '</span></div><button class="btn small danger" data-rv="' + esc(x.id) + '">Wyloguj</button></div>').join('') +
+    '</div>' : '<div class="empty" style="margin:0;text-align:left">Brak</div>');
+  h += '<div class="info-box">Włączasz w konsoli Chromebooka (przez SSH): <b>hubctl remote-password</b>, potem <b>hubctl remote-on</b>. ' +
+    'Z komputera w domu otwórz adres powyżej i zaloguj się hasłem. Spoza domu: tylko przez VPN (np. Tailscale), bez przekierowania portów na routerze. ' +
+    'Szczegóły: docs/ZDALNY-DOSTEP.md w repozytorium.</div>';
+  showModal('Dostęp zdalny', h, (st.sessions.length ? '<button class="btn danger" data-rv="*">Wyloguj wszystkie przeglądarki</button><span style="flex:1"></span>' : '') +
+    '<button class="btn" data-close>Zamknij</button>');
+  document.querySelectorAll('#modal [data-rv]').forEach((b) => b.addEventListener('click', async () => {
+    await api('/api/remote/revoke', {id: b.dataset.rv});
+    toast('Wylogowano'); openRemote();
+  }));
+}
 async function openScreen() {
   const st = await api('/api/settings');
   if (!st.screen) return toast('Nie można wczytać ustawień', 'err');
@@ -1340,12 +1370,18 @@ async function openScreen() {
     F.num('idle_seconds', 'Wygaszanie po [s]', 0, 3600, '0 = nigdy; dotyk budzi ekran'),
     F.head('Wygaszacz'), F.sel('saver', 'Na wygaszaczu', [['news', 'Zegar i wiadomości z Poznania'], ['clock', 'Duży zegar'], ['mochi', 'Zegar i Mochi'], ['off', 'Wyłącz ekran']]),
     {k: 'saver_brightness', l: 'Jasność wygaszacza', t: 'range', min: 5, max: 100, step: 5, unit: '%'},
-    F.check('saver_night_off', 'W nocy wyłączaj ekran zamiast wygaszacza')];
-  openForm('Ekran', fields, st.screen, async (v) => {
+    F.check('saver_night_off', 'W nocy wyłączaj ekran zamiast wygaszacza'),
+    F.head('Slajdy wygaszacza (tryb „Zegar i wiadomości”)'),
+    {k: 'saver_seconds', l: 'Czas jednego slajdu', t: 'range', min: 5, max: 60, step: 1, unit: ' s'},
+    F.check('saver_news', 'Wiadomości z Poznania'),
+    F.num('saver_weather_every', 'Pogoda z animacją co ile slajdów', 0, 30, '0 = nigdy; bez wiadomości slajdy pogody i prądu idą na zmianę'),
+    F.num('saver_energy_every', 'Zużycie prądu co ile slajdów', 0, 30, '0 = nigdy')];
+  openForm('Ekran i wygaszacz', fields, st.screen, async (v) => {
     const res = await api('/api/settings', {screen: v}, 'PUT');
     toast(res.ok ? 'Zapisano ustawienia' : 'Błąd: ' + (res.error || ''), res.ok ? '' : 'err');
     refresh();
-  });
+  }, '<button class="btn" id="sv-preview">▶ Podgląd wygaszacza</button><span style="flex:1"></span>');
+  $('sv-preview').onclick = () => { closeModal(); sleep(); };
 }
 $('btn-update').addEventListener('click', () => openUpdates());
 
@@ -1383,7 +1419,8 @@ function sleep() {
   if (mode === 'news' && !(S.news || []).length) loadNews();
   api('/api/screen', {action: mode === 'off' ? 'sleep' : 'dim'});
   clearInterval(S.saverTimer);
-  S.saverTimer = setInterval(() => { S.newsIdx = (S.newsIdx || 0) + 1; renderSaver(); }, 12000);
+  const secs = Math.max(5, Number(slidesCfg().saver_seconds) || 12);
+  S.saverTimer = setInterval(() => { S.slideIdx = (S.slideIdx || 0) + 1; renderSaver(); }, secs * 1000);
 }
 function wake(tell = true) {
   S.asleep = false; $('saver').className = 'saver';
@@ -1391,21 +1428,136 @@ function wake(tell = true) {
   if (tell) api('/api/screen', {action: 'wake'});
   armIdle();
 }
+function slidesCfg() { return (S.state && S.state.screen && S.state.screen.slides) || {}; }
+/* Kolejnosc slajdow: wiadomosci, co N slajdow pogoda, co M slajdow prad (ustawienia: Ekran i wygaszacz). */
+function slideKind(i) {
+  const c = slidesCfg(), news = c.saver_news !== false && (S.news || []).length > 0;
+  const we = Number(c.saver_weather_every ?? 4), ee = Number(c.saver_energy_every ?? 6);
+  const wOk = we > 0 && S.state && S.state.weather, eOk = ee > 0 && S.state && S.state.energy;
+  if (!news) {
+    const ks = [wOk && 'weather', eOk && 'energy'].filter(Boolean);
+    return ks.length ? ks[i % ks.length] : 'none';
+  }
+  const p = i + 1;
+  if (wOk && p % (we + 1) === 0) return 'weather';
+  if (eOk && p % (ee + 1) === 0) return 'energy';
+  return 'news';
+}
 function renderSaver() {
   const w = S.state && S.state.weather;
   $('sv-wx').textContent = w ? w.icon + ' ' + w.temp + '° · ' + w.desc : '';
   $('sv-mochi').innerHTML = saverMode() === 'mochi' ? mascotHtml({config: {caption: false}}, {pw: 300, ph: 280}) : '';
-  const items = (S.news || []).filter((n) => n.image).concat((S.news || []).filter((n) => !n.image));
-  if (!items.length || saverMode() !== 'news') { $('sv-news').innerHTML = ''; return; }
-  const i = (S.newsIdx || 0) % Math.min(items.length, 8), hero = items[i];
+  if (saverMode() !== 'news') { $('sv-news').innerHTML = ''; return; }
+  const i = S.slideIdx || 0, kind = S.forceSlide || slideKind(i);
+  let html = '';
+  if (kind === 'weather') html = weatherSlide(w);
+  else if (kind === 'energy') html = energySlide();
+  else if (kind === 'news') {
+    let n = 0;
+    for (let j = 0; j < i; j++) if (slideKind(j) === 'news') n++;
+    html = newsSlide(n);
+  }
+  $('sv-news').innerHTML = html ? '<div class="slide slide-' + kind + '">' + html + '</div>' : '';
+  $('sv-news').dataset.kind = kind;
+}
+function newsSlide(n) {
+  const items = (S.news || []).filter((x) => x.image).concat((S.news || []).filter((x) => !x.image));
+  if (!items.length) return '';
+  const cnt = Math.min(items.length, 8), i = n % cnt, hero = items[i];
   const rest = items.filter((x) => x !== hero).slice(0, 3);
-  $('sv-news').innerHTML = '<div class="news-hero" data-news="' + esc(hero.link) + '">' + (hero.image ? '<img src="' + esc(hero.image) + '" alt="">' : '') +
+  return '<div class="news-hero" data-news="' + esc(hero.link) + '">' + (hero.image ? '<img src="' + esc(hero.image) + '" alt="">' : '') +
     '<div class="cap"><div class="src">' + esc(hero.source) + ' · ' + esc(ago(hero.ts)) + '</div><h2>' + esc(hero.title) + '</h2>' +
     (hero.summary ? '<p>' + esc(hero.summary) + '</p>' : '') + '</div></div>' +
-    '<div class="news-dots">' + items.slice(0, 8).map((_, k) => '<i' + (k === i ? ' class="on"' : '') + '></i>').join('') + '</div>' +
-    '<div class="news-list">' + rest.map((n) => '<div class="news-card" data-news="' + esc(n.link) + '">' + (n.image ? '<img src="' + esc(n.image) + '" alt="">' : '<img alt="">') +
-      '<b>' + esc(n.title) + '</b><span>' + esc(n.source) + ' · ' + esc(ago(n.ts)) + '</span></div>').join('') + '</div>';
+    '<div class="news-dots">' + items.slice(0, cnt).map((_, k) => '<i' + (k === i ? ' class="on"' : '') + '></i>').join('') + '</div>' +
+    '<div class="news-list">' + rest.map((x) => '<div class="news-card" data-news="' + esc(x.link) + '">' + (x.image ? '<img src="' + esc(x.image) + '" alt="">' : '<img alt="">') +
+      '<b>' + esc(x.title) + '</b><span>' + esc(x.source) + ' · ' + esc(ago(x.ts)) + '</span></div>').join('') + '</div>';
 }
+
+/* --- slajd pogody: rysunkowa scena z delikatna animacja ------------------- */
+function wxKind(code) {
+  if ([0, 1].includes(code)) return 'clear';
+  if (code === 2) return 'partly';
+  if (code === 3) return 'cloudy';
+  if ([45, 48].includes(code)) return 'fog';
+  if (code >= 95) return 'storm';
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return 'snow';
+  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return [51, 53, 61, 80].includes(code) ? 'drizzle' : 'rain';
+  return 'cloudy';
+}
+const CLOUD = (x, y, sc, cls, fill) => '<g class="' + cls + '" transform="translate(' + x + ' ' + y + ') scale(' + sc + ')"><path fill="' + fill +
+  '" d="M20 70 Q0 70 0 52 Q0 34 20 33 Q24 10 50 10 Q72 10 80 28 Q90 18 104 24 Q120 30 118 46 Q136 48 136 60 Q136 70 122 70 Z"/></g>';
+function weatherScene(code, isDay) {
+  const k = wxKind(code ?? 3);
+  let g = '';
+  const sun = '<g class="wx-sun"><g class="wx-rays">' + Array.from({length: 12}, (_, i) =>
+    '<rect x="-4" y="-72" width="8" height="22" rx="4" fill="#ffd25e" transform="rotate(' + i * 30 + ')"/>').join('') + '</g>' +
+    '<circle r="44" fill="#ffd25e"/><circle r="44" fill="#ffb938" opacity=".35" transform="translate(6 6)"/>' +
+    '<path d="M-14 4 q14 14 28 0" stroke="#7a4a12" stroke-width="4" fill="none" stroke-linecap="round"/>' +
+    '<circle cx="-14" cy="-8" r="4" fill="#7a4a12"/><circle cx="14" cy="-8" r="4" fill="#7a4a12"/>' +
+    '<circle cx="-26" cy="6" r="6" fill="#ff9e7a" opacity=".55"/><circle cx="26" cy="6" r="6" fill="#ff9e7a" opacity=".55"/></g>';
+  const moon = '<g class="wx-moon"><path d="M20 -46 A50 50 0 1 0 46 30 A40 40 0 1 1 20 -46 Z" fill="#f1e6b8"/></g>' +
+    [[-80, -40], [70, -60], [90, 20], [-60, 50], [40, 70]].map(([x, y], i) => '<circle class="wx-star" style="animation-delay:' + i * .7 + 's" cx="' + x +
+      '" cy="' + y + '" r="3" fill="#fff6c8"/>').join('');
+  const sky = isDay === false ? moon : sun;
+  const drops = (n, cls) => Array.from({length: n}, (_, i) => '<path class="' + cls + '" style="animation-delay:' + ((i * 0.37) % 1.6).toFixed(2) +
+    's;animation-duration:' + (1.2 + (i % 3) * 0.25).toFixed(2) + 's" d="M' + (70 + ((i * 37) % 150)) + ' 130 q-4 9 0 13 q4 -4 0 -13 z" fill="#7cc4ff"/>').join('');
+  const flakes = (n) => Array.from({length: n}, (_, i) => '<circle class="wx-flake" style="animation-delay:' + ((i * 0.53) % 4).toFixed(2) +
+    's;animation-duration:' + (3.5 + (i % 4) * 0.6).toFixed(1) + 's" cx="' + (60 + ((i * 41) % 170)) + '" cy="130" r="' + (3 + (i % 3)) + '" fill="#fff"/>').join('');
+  if (k === 'clear') g = '<g transform="translate(150 110)">' + sky + '</g>';
+  else if (k === 'partly') g = '<g transform="translate(115 85)">' + sky + '</g>' + CLOUD(120, 95, 1.1, 'wx-cloud', '#eef2f8');
+  else if (k === 'cloudy') g = CLOUD(30, 50, 1, 'wx-cloud wx-c2', '#aab5c6') + CLOUD(100, 85, 1.2, 'wx-cloud', '#e6ebf2');
+  else if (k === 'fog') g = CLOUD(80, 40, 1.1, 'wx-cloud', '#c7cfdb') + [120, 150, 180].map((y, i) => '<rect class="wx-fog" style="animation-delay:' + i * 1.3 +
+    's" x="40" y="' + y + '" width="220" height="12" rx="6" fill="#c7cfdb" opacity=".55"/>').join('');
+  else if (k === 'drizzle' || k === 'rain') g = drops(k === 'rain' ? 14 : 7, 'wx-drop') + CLOUD(80, 40, 1.15, 'wx-cloud', '#b9c4d4');
+  else if (k === 'snow') g = flakes(14) + CLOUD(80, 40, 1.15, 'wx-cloud', '#dfe6ef');
+  else if (k === 'storm') g = drops(12, 'wx-drop') + '<path class="wx-bolt" d="M160 120 L140 160 L158 160 L144 200 L184 148 L164 148 L178 120 Z" fill="#ffe14d"/>' +
+    CLOUD(80, 40, 1.15, 'wx-cloud', '#7f8a9c');
+  return '<svg class="wx-scene" viewBox="30 22 240 192" aria-hidden="true">' + g + '</svg>';
+}
+function weatherSlide(w) {
+  if (!w) return '';
+  const today = (w.days || [])[0] || {};
+  const next = (w.days || []).slice(1, 4);
+  return '<div class="wx-card' + (w.is_day === false ? ' night' : '') + '">' + weatherScene(w.code, w.is_day) +
+    '<div class="wx-info"><div class="wx-t">' + w.temp + '°</div><div class="wx-d">' + esc(w.desc) + '</div>' +
+    '<div class="wx-m">' + esc(w.city || '') + ' · odczuwalna ' + w.feels + '° · wiatr ' + w.wind + ' km/h</div>' +
+    '<div class="wx-today">Dziś <b>' + (today.max ?? '–') + '°</b> / ' + (today.min ?? '–') + '°' +
+    (today.rain !== undefined && today.rain !== null ? ' · opady ' + today.rain + '%' : '') + '</div>' +
+    '<div class="wx-next">' + next.map((d) => '<div><span>' + esc(d.day) + '</span><i>' + d.icon + '</i><b>' + d.max + '°</b> ' + d.min + '°</div>').join('') + '</div></div></div>';
+}
+
+/* --- slajd pradu ---------------------------------------------------------- */
+function energySlide() {
+  const e = S.state && S.state.energy, s = S.summary;
+  if (!e) return '';
+  loadSpark();
+  const top = s && s.devices ? s.devices.slice().sort((a, b) => b.today_kwh - a.today_kwh).slice(0, 4) : [];
+  const max = Math.max(...top.map((d) => d.today_kwh), 0.001);
+  const sp = S.spark && S.spark.pts && S.spark.pts.length > 2 ? sparkSvg(S.spark.pts) : '';
+  return '<div class="en-card"><div class="en-head">⚡ Prąd w domu</div>' +
+    '<div class="en-row"><div><b class="big">' + fmt(e.power_w) + '</b><span>W teraz</span></div>' +
+    '<div><b>' + fmt(s && s.today_kwh, 2) + '</b><span>kWh dziś</span></div>' +
+    '<div><b>' + fmt(s && s.month_kwh, 1) + '</b><span>kWh w tym miesiącu</span></div>' +
+    '<div><b>' + fmt(s && s.baseline_w) + '</b><span>W stałego zużycia</span></div></div>' +
+    (sp ? '<div class="en-spark">' + sp + '<span>ostatnie 24 h</span></div>' : '') +
+    (top.length ? '<div class="en-top">' + top.map((d) => '<div><span>' + esc(d.name) + '</span><i><u style="width:' + Math.max(2, d.today_kwh / max * 100) +
+      '%"></u></i><b>' + fmt(d.today_kwh, 2) + ' kWh</b></div>').join('') + '</div>' : '') + '</div>';
+}
+async function loadSpark() {
+  if (S.spark && (Date.now() - S.spark.at < 300000 || S.spark.loading)) return;
+  S.spark = Object.assign(S.spark || {}, {loading: true, at: Date.now()});
+  const now = Math.floor(Date.now() / 1000);
+  const r = await api('/api/energy/total?kind=m&from=' + (now - 86400) + '&to=' + (now + 1));
+  S.spark = {at: Date.now(), pts: r.ok ? r.rows.map((x) => [x[0], x[1] || 0]) : []};
+  if (S.asleep && $('sv-news').dataset.kind === 'energy') renderSaver();
+}
+function sparkSvg(pts) {
+  const W = 600, H = 110, t0 = pts[0][0], t1 = pts[pts.length - 1][0] || t0 + 1, mx = Math.max(...pts.map((p) => p[1]), 1);
+  const xy = pts.map((p) => ((p[0] - t0) / (t1 - t0 || 1) * W).toFixed(1) + ',' + (H - p[1] / mx * (H - 8) - 2).toFixed(1));
+  return '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none"><polygon points="0,' + H + ' ' + xy.join(' ') + ' ' + W + ',' + H +
+    '" fill="#34d3a622"/><polyline points="' + xy.join(' ') + '" fill="none" stroke="#34d3a6" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg>';
+}
+
 function ago(ts) {
   if (!ts) return '';
   const m = Math.max(0, Math.round((Date.now() / 1000 - ts) / 60));
@@ -1495,6 +1647,8 @@ function connect() {
   ws.onerror = () => ws.close();
 }
 async function init() {
+  S.who = await api('/api/whoami');
+  if (S.who && S.who.local === false) { $('remote-badge').hidden = false; $('remote-badge').textContent = 'zdalnie'; document.body.classList.add('remote'); }
   const p = await api('/api/panel');
   S.panel = p && p.pages ? p : {version: 1, pages: [{id: 'dom', title: 'Dom', modules: []}]};
   try { S.page = Math.min(Number(localStorage.getItem('domhub.page') || 0), S.panel.pages.length - 1); } catch (e) { S.page = 0; }

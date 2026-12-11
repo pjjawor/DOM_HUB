@@ -476,3 +476,65 @@ body[data-theme="terminal"] .mod-body { font-size: 1.12em; }
 
 .mochi.px, .mochi.px * { stroke: none; }
 .form input[type=range] { background: var(--card2); }
+
+/* ===== slajdy wygaszacza: pogoda i prąd ====================================== */
+.sv-news .slide { flex: 1; display: flex; flex-direction: column; gap: 12px; min-height: 0; animation: slideIn .9s ease-out; }
+@keyframes slideIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.wx-card { flex: 1; display: flex; align-items: center; gap: 26px; background: linear-gradient(160deg, #0f1a2c, #090d14);
+  border-radius: 26px; padding: 20px 34px; min-height: 0; }
+.slide-weather .wx-card.night { background: linear-gradient(160deg, #0c1024, #05060c); }
+.wx-scene { width: 50%; height: auto; aspect-ratio: 240 / 192; max-height: 100%; flex: none; overflow: visible; fill: initial; stroke: none; }
+.wx-info { flex: 1; min-width: 0; color: #c9d2de; }
+.wx-t { font-size: 112px; font-weight: 200; line-height: .9; color: #fff; letter-spacing: -.04em; }
+.wx-d { font-size: 30px; color: #fff; margin-top: 8px; }
+.wx-d::first-letter { text-transform: uppercase; }
+.wx-m { font-size: 16px; color: #7f8ba0; margin-top: 8px; }
+.wx-today { font-size: 22px; margin-top: 18px; }
+.wx-today b { color: #fff; }
+.wx-next { display: flex; gap: 10px; margin-top: 18px; }
+.wx-next div { background: #ffffff0d; border-radius: 14px; padding: 8px 14px; text-align: center; font-size: 15px; color: #8d99ad; }
+.wx-next span { display: block; }
+.wx-next i { font-style: normal; font-size: 26px; display: block; margin: 2px 0; }
+.wx-next b { color: #e6ebf2; }
+/* animacje: wolne i delikatne */
+.wx-rays { animation: wxspin 60s linear infinite; }
+.wx-sun { animation: wxpulse 6s ease-in-out infinite; }
+@keyframes wxspin { to { transform: rotate(360deg); } }
+@keyframes wxpulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.04); } }
+.wx-sun, .wx-rays { transform-box: fill-box; transform-origin: center; }
+.wx-cloud { animation: wxdrift 9s ease-in-out infinite alternate; }
+.wx-c2 { animation-duration: 13s; animation-direction: alternate-reverse; }
+@keyframes wxdrift { from { translate: -10px 0; } to { translate: 12px 0; } }
+.wx-drop { animation: wxfall 1.4s linear infinite; opacity: 0; }
+@keyframes wxfall { 0% { transform: translateY(-8px); opacity: 0; } 15% { opacity: .9; } 85% { opacity: .9; } 100% { transform: translateY(78px); opacity: 0; } }
+.wx-flake { animation: wxsnow 4s linear infinite; opacity: 0; }
+@keyframes wxsnow { 0% { transform: translate(0, -6px); opacity: 0; } 15% { opacity: .95; } 50% { transform: translate(9px, 40px); }
+  85% { opacity: .9; } 100% { transform: translate(-6px, 86px); opacity: 0; } }
+.wx-fog { animation: wxfog 7s ease-in-out infinite alternate; }
+@keyframes wxfog { from { translate: -18px 0; } to { translate: 18px 0; } }
+.wx-bolt { opacity: 0; animation: wxbolt 6s infinite; }
+@keyframes wxbolt { 0%, 88%, 92%, 100% { opacity: 0; } 89%, 91% { opacity: 1; } }
+.wx-star { animation: wxtw 3.2s ease-in-out infinite; }
+@keyframes wxtw { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+.wx-moon { animation: wxpulse 8s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+@media (prefers-reduced-motion: reduce) { .wx-scene * { animation: none !important; opacity: 1; } }
+
+.en-card { flex: 1; display: flex; flex-direction: column; gap: 18px; background: linear-gradient(160deg, #0d1c1a, #080d0c);
+  border-radius: 26px; padding: 24px 30px; min-height: 0; color: #a9b8b4; }
+.en-head { font-size: 18px; font-weight: 700; color: #7fe3c6; letter-spacing: .04em; text-transform: uppercase; }
+.en-row { display: grid; grid-template-columns: 1.3fr 1fr 1fr 1fr; gap: 14px; align-items: end; }
+.en-row b { display: block; font-size: 40px; font-weight: 300; color: #eafff8; line-height: 1; }
+.en-row b.big { font-size: 76px; color: #34d3a6; }
+.en-row span { font-size: 14px; }
+.en-spark { position: relative; height: 110px; }
+.en-spark svg { width: 100%; height: 100%; }
+.en-spark span { position: absolute; right: 4px; top: 0; font-size: 12px; color: #5f7470; }
+.en-top { display: flex; flex-direction: column; gap: 9px; }
+.en-top div { display: grid; grid-template-columns: 170px 1fr 100px; gap: 12px; align-items: center; font-size: 16px; }
+.en-top span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #dbe8e4; }
+.en-top i { height: 10px; background: #ffffff10; border-radius: 9px; overflow: hidden; }
+.en-top u { display: block; height: 100%; background: #34d3a6; border-radius: 9px; }
+.en-top b { text-align: right; font-weight: 600; color: #cfe; }
+
+.remote-badge { font-size: 12px; font-weight: 700; color: var(--blue); border: 1px solid var(--blue); border-radius: 999px; padding: 3px 9px; }
+.remote-badge[hidden] { display: none; }

@@ -17,6 +17,10 @@ night_end = "06:30"
 saver = "news"              # wygaszacz: news (zegar + wiadomosci) | clock | mochi | off (czarny ekran)
 saver_brightness = 30       # jasnosc ekranu na wygaszaczu [%]
 saver_night_off = true      # w nocy zamiast wygaszacza wylacz ekran
+saver_seconds = 12          # ile sekund trwa jeden slajd wygaszacza
+saver_news = true           # slajdy z wiadomosciami
+saver_weather_every = 4     # slajd z animowana pogoda co tyle slajdow (0 = nigdy)
+saver_energy_every = 6      # slajd ze zuzyciem pradu co tyle slajdow (0 = nigdy)
 [voice]
 enabled = true
 wake_words = ["hej domu", "komputer"]   # slowa musza byc zwyklymi polskimi wyrazami
@@ -98,3 +102,15 @@ hosts = []                      # albo recznie adresy, np. ["192.168.1.50"]
 # voltage_scale = 10
 # current_dps = "18"
 # current_scale = 1000      # mA -> A
+
+[remote]
+# Dostep z innych urzadzen (docs/ZDALNY-DOSTEP.md). Wlaczaj: hubctl remote-password, potem hubctl remote-on.
+enabled = false
+port = 8443                 # osobny port z logowaniem; kiosk dalej uzywa 127.0.0.1:8080 bez hasla
+tls = true                  # HTTPS z wlasnym certyfikatem (hubctl remote-cert)
+password_hash = ""          # tylko skrot scrypt, ustawiany przez hubctl remote-password
+# skad wolno sie laczyc: siec domowa i VPN (Tailscale 100.64.0.0/10); nie otwieraj portu na routerze
+allow = ["192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "100.64.0.0/10", "fd00::/8", "fe80::/10"]
+session_days = 30           # jak dlugo przegladarka zostaje zalogowana
+max_failures = 5            # po tylu zlych haslach...
+lockout_minutes = 15        # ...blokada adresu na tyle minut

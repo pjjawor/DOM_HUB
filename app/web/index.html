@@ -4,7 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>DomHub</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="/static/icon.svg">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0b0e13">
 <link rel="stylesheet" href="/static/fonts/fonts.css">
 <link rel="stylesheet" href="/static/panel.css?v=__V__">
 </head>
@@ -13,6 +15,7 @@
   <nav class="pages" id="pages"></nav>
   <div class="bar-right">
     <button class="upd-btn" id="btn-update" hidden>Aktualizacja</button>
+    <span class="remote-badge" id="remote-badge" hidden>zdalnie</span>
     <span class="conn" id="conn" title="Połączenie z usługą"></span>
     <span class="bar-clock" id="barclock"></span>
     <button class="icon-btn" id="btn-settings" title="Ustawienia" aria-label="Ustawienia">

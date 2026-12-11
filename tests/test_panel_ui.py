@@ -177,6 +177,17 @@ async def main():
         await pg.wait_for_timeout(400)
         ok(await pg.locator(".saver.show").count() == 0, "dotyk poza wiadomoscia budzi panel")
 
+        # slajdy wygaszacza: pogoda z animacja i prad co kilka wiadomosci
+        kinds = await pg.evaluate("Array.from({length: 7}, (_, i) => slideKind(i)).join(',')")
+        ok(kinds == "news,news,news,news,weather,news,energy", kinds)
+        await pg.evaluate("S.forceSlide = 'weather'; sleep()")
+        await pg.wait_for_selector(".saver.show .wx-scene .wx-drop")
+        ok("Lekki deszcz" in await pg.inner_text("#sv-news"), "slajd pogody z deszczem")
+        await pg.evaluate("S.forceSlide = 'energy'; renderSaver()")
+        await pg.wait_for_selector(".saver.show .en-card")
+        ok("kWh dziś" in await pg.inner_text("#sv-news"), "slajd pradu")
+        await pg.evaluate("S.forceSlide = null; wake()")
+
         # klawiatura i touchpad
         await pg.click("#btn-settings")
         await pg.click("[data-m=input]")
@@ -191,10 +202,12 @@ async def main():
         await pg.click("#btn-settings")
         await pg.click("[data-m=screen]")
         await pg.wait_for_selector("#f_idle_seconds")
+        await pg.fill("#f_saver_weather_every", "2")
         await pg.fill("#f_idle_seconds", "240")
         await pg.click("#form-ok")
         await pg.wait_for_timeout(500)
-        ok("idle_seconds = 240" in (d / "config.toml").read_text(encoding="utf-8"), "ustawienia zapisane")
+        cfgt = (d / "config.toml").read_text(encoding="utf-8")
+        ok("idle_seconds = 240" in cfgt and "saver_weather_every = 2" in cfgt, "ustawienia zapisane")
         ok(not errs, f"bledy w konsoli: {errs}")
         await b.close()
     await runner.cleanup()

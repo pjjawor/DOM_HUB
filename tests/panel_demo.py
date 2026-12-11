@@ -59,7 +59,7 @@ tinytuya.Device = FakeDevice
 import energy  # noqa: E402
 import hub  # noqa: E402
 
-WEATHER = {"city": "Poznań", "temp": 3, "feels": -1, "desc": "zachmurzenie umiarkowane", "icon": "⛅", "wind": 14,
+WEATHER = {"city": "Poznań", "temp": 3, "feels": -1, "desc": "lekki deszcz", "icon": "🌦️", "wind": 14, "code": 61, "is_day": True,
            "humidity": 81, "days": [{"day": "dziś", "icon": "⛅", "desc": "", "max": 4, "min": -1},
                                     {"day": "pt", "icon": "🌧️", "desc": "", "max": 5, "min": 1},
                                     {"day": "sob", "icon": "🌥️", "desc": "", "max": 3, "min": -2},

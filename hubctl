@@ -95,6 +95,15 @@ hubctl - DomHub
     hubctl assistant-key     wklej klucz Claude API (console.anthropic.com); nie pojawi sie na ekranie
     hubctl assistant-off     tylko lokalne polecenia (bez internetu i oplat)
 
+  Dostep zdalny (komputer w domu, pozniej telefon przez VPN; szczegoly: docs/ZDALNY-DOSTEP.md)
+    hubctl remote-password   ustaw haslo (min. 12 znakow; zapisywany tylko skrot scrypt)
+    hubctl remote-on         wlacz port zdalny 8443 (HTTPS, wlasny certyfikat tworzy sie sam)
+    hubctl remote-off        wylacz dostep zdalny
+    hubctl remote-status     stan, adres, zalogowane urzadzenia
+    hubctl remote-token NAZWA  token API dla przyszlej aplikacji (pokazany tylko raz)
+    hubctl remote-revoke ID|all  wyloguj urzadzenie albo wszystkie przegladarki
+    hubctl remote-cert       utworz certyfikat HTTPS od nowa (np. po zmianie adresu IP)
+
   Glos i dzwiek
     hubctl audio-setup       sterowniki dzwieku Chromebooka (jednorazowo; wybierz: sst)
     hubctl mics              lista mikrofonow i glosnikow
@@ -188,6 +197,77 @@ t = open(cfg, encoding="utf-8").read()
 open(cfg, "w", encoding="utf-8").write(sheet_setup.set_value(t, "assistant", "provider", "local"))
 PYEOF2
     "$0" restart ;;
+  remote-password)
+    [ -w "$CFG" ] || { echo "Uruchom jako wlasciciel konfiguracji: sudo -u $(stat -c %U "$CFG") hubctl remote-password"; exit 1; }
+    printf "Nowe haslo (min. 12 znakow): "; read -rs p1; echo
+    printf "Powtorz haslo: "; read -rs p2; echo
+    [ "$p1" = "$p2" ] || { echo "Hasla sa rozne"; exit 1; }
+    DOMHUB_PW="$p1" "$PY" - "$CFG" <<'PYEOF2' || exit 1
+import os, sys
+sys.path.insert(0, "/opt/domhub/app")
+import remote, sheet_setup
+try:
+    h = remote.hash_password(os.environ["DOMHUB_PW"])
+except ValueError as e:
+    sys.exit(f"Blad: {e}")
+cfg = sys.argv[1]
+t = open(cfg, encoding="utf-8").read()
+open(cfg, "w", encoding="utf-8").write(sheet_setup.set_value(t, "remote", "password_hash", h))
+PYEOF2
+    chmod 640 "$CFG"; echo "Haslo zapisane (tylko skrot). Restart uslugi..."; "$0" restart ;;
+  remote-cert)
+    dir=$(dirname "$CFG"); ip=$(hostname -I 2>/dev/null | awk '{print $1}'); hn=$(hostname)
+    san="DNS:localhost,DNS:${hn},DNS:${hn}.local,IP:127.0.0.1${ip:+,IP:$ip}"
+    for t in $(ip -o -4 addr show 2>/dev/null | awk '$2 ~ /^tailscale|^wg/ {split($4,a,"/"); print a[1]}'); do san="$san,IP:$t"; done
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -sha256 -days 3650 -nodes \
+      -subj "/CN=DomHub ${hn}" -addext "subjectAltName=$san" \
+      -keyout "$dir/remote.key" -out "$dir/remote.crt" 2>/dev/null || { echo "Nie udalo sie utworzyc certyfikatu (openssl)"; exit 1; }
+    chmod 600 "$dir/remote.key"; chmod 644 "$dir/remote.crt"
+    echo "Certyfikat: $dir/remote.crt ($san)"
+    printf "Odcisk SHA-256 (porownaj w przegladarce przy pierwszym wejsciu):\n  "
+    openssl x509 -in "$dir/remote.crt" -noout -fingerprint -sha256 | cut -d= -f2 ;;
+  remote-on|remote-off)
+    [ -w "$CFG" ] || { echo "Uruchom jako wlasciciel konfiguracji: sudo -u $(stat -c %U "$CFG") hubctl $cmd"; exit 1; }
+    val=false; [ "$cmd" = remote-on ] && val=true
+    if [ "$val" = true ] && [ ! -f "$(dirname "$CFG")/remote.crt" ]; then "$0" remote-cert || exit 1; fi
+    "$PY" - "$CFG" "$val" <<'PYEOF2'
+import sys
+sys.path.insert(0, "/opt/domhub/app")
+import sheet_setup
+cfg, val = sys.argv[1], sys.argv[2] == "true"
+t = open(cfg, encoding="utf-8").read()
+open(cfg, "w", encoding="utf-8").write(sheet_setup.set_value(t, "remote", "enabled", val))
+PYEOF2
+    chmod 640 "$CFG"; "$0" restart
+    if [ "$val" = true ]; then
+      grep -q '^password_hash = "scrypt' "$CFG" || echo "UWAGA: brak hasla - ustaw: hubctl remote-password"
+      echo "Dostep zdalny: https://$(hostname -I | awk '{print $1}'):8443  (przegladarka ostrzeze o wlasnym certyfikacie - to normalne)"
+    else echo "Dostep zdalny wylaczony."; fi ;;
+  remote-status)
+    curl -fsS "$API/api/remote" | "$PY" -c 'import json,sys,time
+d=json.load(sys.stdin)
+print("Wlaczony:", d["enabled"], "| port:", d["port"], "| HTTPS:", d["tls"], "| haslo:", "tak" if d["password_set"] else "BRAK")
+print("Adres:", ", ".join(("https" if d["tls"] else "http")+"://"+a+":"+str(d["port"]) for a in d["addresses"]))
+print("Dozwolone sieci:", ", ".join(d["allow"]))
+for s in d["sessions"]:
+    print("  %s  %-7s  %-30s  %-15s  ostatnio %s" % (s["id"], s["kind"], s["name"][:30], s["ip"], time.strftime("%Y-%m-%d %H:%M", time.localtime(s["last"]))))' ;;
+  remote-token)
+    name="${1:-}"; [ -n "$name" ] || { echo "Uzycie: hubctl remote-token NAZWA (np. telefon)"; exit 1; }
+    "$PY" - "$name" <<'PYEOF2'
+import sys
+sys.path.insert(0, "/opt/domhub/app")
+import remote, tomllib
+cfg = dict(remote.REMOTE_DEFAULTS, **tomllib.load(open("/etc/domhub/config.toml", "rb")).get("remote", {}))
+tok = remote.Sessions(cfg["state_file"]).create("token", sys.argv[1], "", None)
+print("Token (zapisz teraz, drugi raz sie nie pokaze):")
+print("  " + tok)
+print("Uzycie: naglowek  Authorization: Bearer <token>  na porcie zdalnym.")
+PYEOF2
+    ;;
+  remote-revoke)
+    id="${1:-}"; [ -n "$id" ] || { echo "Uzycie: hubctl remote-revoke ID|all (ID z hubctl remote-status)"; exit 1; }
+    [ "$id" = all ] && id='*'
+    curl -fsS -X POST -H 'Content-Type: application/json' -d "{\"id\": \"$id\"}" "$API/api/remote/revoke"; echo ;;
   update-log) tail -n "${1:-80}" /var/lib/domhub/update.log 2>/dev/null || echo "Brak logu (nie bylo aktualizacji z panelu)"
     cat /var/lib/domhub/update.status 2>/dev/null; echo ;;
   version) cat /opt/domhub/VERSION 2>/dev/null || echo "nieznana (instalacja spoza GitHuba)" ;;
@@ -263,6 +343,7 @@ EOF
     out="/tmp/domhub-diag.txt"
     {
       sec "System"; grep PRETTY_NAME /etc/os-release; uname -r; echo "DomHub: $(cat /opt/domhub/VERSION 2>/dev/null)"
+      sec "Dostep zdalny"; curl -fsS "$API/api/remote" 2>/dev/null | "$PY" -c 'import json,sys; d=json.load(sys.stdin); print("wlaczony:", d["enabled"], "port:", d["port"], "https:", d["tls"], "haslo:", d["password_set"], "sesji:", len(d["sessions"]))' 2>/dev/null || echo "brak odpowiedzi"
       sec "Aktualizacje"; cat /var/lib/domhub/update.status 2>/dev/null; echo
       systemctl is-enabled domhub-update.path 2>&1 | sed 's/^/domhub-update.path: /'
       tail -n 15 /var/lib/domhub/update.log 2>/dev/null
@@ -288,7 +369,7 @@ except Exception as e: print("brak odpowiedzi uslugi:", e)'
       sec "Grupy"; id
       sec "kiosk.env"; cat /etc/domhub/kiosk.env 2>&1
       sec "Kopia kluczy"; "$PY" /opt/domhub/app/keysync.py status 2>&1 | sed -E 's/(urzadzenia: ).*/\1(ukryte)/'
-      sec "config.toml (klucze ukryte)"; sed -E -e 's/^(\s*[a-z_]*api_key\s*=\s*").+(")/\1***\2/' -e 's/^(\s*secret\s*=\s*").+(")/\1***\2/' -e 's#^(\s*url\s*=\s*").+(")#\1***\2#' \
+      sec "config.toml (klucze ukryte)"; sed -E -e 's/^(\s*[a-z_]*(api_key|password_hash)\s*=\s*").+(")/\1***\3/' -e 's/^(\s*secret\s*=\s*").+(")/\1***\2/' -e 's#^(\s*url\s*=\s*").+(")#\1***\2#' \
         -e 's/^(\s*sheet_secret\s*=\s*").+(")/\1***\2/' -e 's#^(\s*sheet_url\s*=\s*").+(")#\1***\2#' "$CFG" 2>&1
       sec "devices.json (klucze ukryte)"; "$PY" -c '
 import json

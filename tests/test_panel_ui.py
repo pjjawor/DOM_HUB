@@ -45,8 +45,36 @@ async def main():
         ok("ROOM LED" in await pg.inner_text(".mod[data-mid=d-light]"), "modul swiatla znalazl zarowke (auto:bulb:0)")
 
         await pg.click(".dev-tile[data-id=bf_test_odkurzacz]")
+        await pg.wait_for_selector("#cf-yes")
+        ok(panel_demo.STATE["bf_test_odkurzacz"]["1"] is False, "gniazdko czeka na potwierdzenie")
+        ok("Włączyć ODKURZACZ?" in await pg.inner_text("#modal-body"), "pytanie o gniazdko")
+        await pg.click("#cf-yes")
         await pg.wait_for_timeout(600)
-        ok(panel_demo.STATE["bf_test_odkurzacz"]["1"] is True, "klik wlacza gniazdko")
+        ok(panel_demo.STATE["bf_test_odkurzacz"]["1"] is True, "po potwierdzeniu wlacza gniazdko")
+        await pg.click(".dev-tile[data-id=bf_test_room_led]")
+        await pg.wait_for_timeout(600)
+        ok(await pg.locator("#modal:not([hidden])").count() == 0, "zarowka bez pytania")
+
+        # przytrzymanie kafla lodowki -> szybkie ustawienia -> blokada
+        tile = await pg.locator(".dev-tile[data-id=bf_test_lodowka]").bounding_box()
+        await pg.mouse.move(tile["x"] + 30, tile["y"] + 20)
+        await pg.mouse.down()
+        await pg.wait_for_timeout(800)
+        await pg.mouse.up()
+        await pg.wait_for_selector("#modal-body select[data-a=protect]")
+        ok("stałe zużycie" in await pg.inner_text("#modal-body"), "szybkie ustawienia gniazdka z moca")
+        fr = panel_demo.STATE["bf_test_lodowka"]["1"]
+        ok(await pg.locator("#modal:not([hidden])").count() == 1 and fr == panel_demo.STATE["bf_test_lodowka"]["1"],
+           "przytrzymanie nie przelacza")
+        await pg.select_option("#modal-body select[data-a=protect]", "lock")
+        await pg.wait_for_timeout(700)
+        ok(json.loads((d / "device_prefs.json").read_text())["bf_test_lodowka"]["protect"] == "lock", "blokada zapisana")
+        await pg.click("#modal [data-close]")
+        await pg.click(".dev-tile[data-id=bf_test_lodowka]")
+        await pg.wait_for_timeout(500)
+        ok("zablokowane" in await pg.inner_text("#toast") and panel_demo.STATE["bf_test_lodowka"]["1"] == fr,
+           "zablokowana lodowka sie nie przelacza")
+        ok("🔒" in await pg.inner_text(".dev-tile[data-id=bf_test_lodowka]"), "klodka na kaflu")
         await pg.click(".mod[data-mid=d-scenes] [data-p=film]")
         await pg.wait_for_timeout(600)
         led = panel_demo.STATE["bf_test_room_led"]
@@ -103,7 +131,26 @@ async def main():
         ok(note and note[0]["config"]["text"] == "Mleko, chleb" and (note[0]["x"], note[0]["y"]) == (5, 6), note)
         ok("Mleko, chleb" in await pg.inner_text("#grid"), "notatka widoczna")
 
+        # aktualizacje: powiadomienie, lista zmian, zlecenie
+        ok(await pg.locator("#btn-update:visible").count() == 0, "bez aktualizacji brak przycisku")
+        await pg.evaluate("fetch('/api/update/check', {method: 'POST'})")
+        await pg.wait_for_selector("#btn-update:visible", timeout=5000)
+        ok("Dostępna aktualizacja" in await pg.inner_text("#toast"), "powiadomienie o aktualizacji")
+        await pg.click("#btn-update")
+        await pg.wait_for_selector("#up-go")
+        body = await pg.inner_text("#modal-body")
+        ok("Poprawka wykresu" in body and "testy na GitHubie przeszły" in body, "lista zmian i wynik testow")
+        if SHOTS:
+            await pg.screenshot(path=str(SHOTS / "ui-aktualizacje.png"))
+        await pg.click("#up-go")
+        await pg.wait_for_timeout(800)
+        ok((d / "update.request").read_text().strip() == panel_demo.NEW_SHA, "zlecono aktualizacje")
+        ok("Aktualizuję" in await pg.inner_text("#btn-update"), "przycisk pokazuje trwajaca aktualizacje")
+        (d / "update.request").unlink()
+        await pg.click("#modal [data-close]")
+
         await pg.click("#btn-settings")
+        await pg.click("[data-m=screen]")
         await pg.wait_for_selector("#f_idle_seconds")
         await pg.fill("#f_idle_seconds", "240")
         await pg.click("#form-ok")

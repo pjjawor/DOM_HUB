@@ -67,6 +67,29 @@ WEATHER = {"city": "Poznań", "temp": 3, "feels": -1, "desc": "zachmurzenie umia
                                     {"day": "pon", "icon": "☀️", "desc": "", "max": 2, "min": -5}]}
 
 
+OLD_SHA, NEW_SHA = "a1" * 20, "b2" * 20
+GITHUB = {"ci": "success"}   # testy moga zmienic wynik testow GitHub Actions
+
+
+def _commit(sha, msg, date):
+    return {"sha": sha, "commit": {"message": msg, "committer": {"date": date}}}
+
+
+async def fake_github(path):
+    """Udawane GitHub API: jest nowsza wersja z dwiema zmianami."""
+    repo = "/repos/pjjawor/DOM_HUB"
+    if path == f"{repo}/commits/main":
+        return _commit(NEW_SHA, "Panel: ochrona gniazdek i aktualizacje\n\nopis", "2026-12-11T12:30:00Z")
+    if path == f"{repo}/compare/{OLD_SHA}...{NEW_SHA}":
+        return {"ahead_by": 2, "commits": [_commit("c3" * 20, "Poprawka wykresu", "2026-12-11T11:00:00Z"),
+                                            _commit(NEW_SHA, "Panel: ochrona gniazdek i aktualizacje", "2026-12-11T12:30:00Z")]}
+    if path == f"{repo}/commits/{NEW_SHA}/check-runs":
+        st = GITHUB["ci"]
+        return {"check_runs": [{"status": "in_progress" if st == "pending" else "completed",
+                                "conclusion": None if st == "pending" else st}]}
+    raise RuntimeError(f"GitHub 404: {path}")
+
+
 def profile(dev, ts):
     """Wiarygodny profil mocy: lodowka cyklicznie, komputer wieczorem, piekarnik czasem, mikrofala w poludnie."""
     h = time.localtime(ts).tm_hour + time.localtime(ts).tm_min / 60
@@ -106,7 +129,13 @@ max_gap_seconds = 300
 db_file = "{d / 'energy.db'}"
 [energy.shelly]
 enabled = false
+[update]
+state_dir = "{d}"
+revision_file = "{d / 'REVISION'}"
+version_file = "{d / 'VERSION'}"
 ''', encoding="utf-8")
+    (d / "REVISION").write_text(OLD_SHA + "\n")
+    (d / "VERSION").write_text(OLD_SHA[:7] + " 2026-12-10 Poprzednia wersja\n")
     import os
     os.environ["DOMHUB_CONFIG"] = str(d / "config.toml")
     cfg = hub.load_config(d / "config.toml")
@@ -117,6 +146,7 @@ enabled = false
         h.weather.data = WEATHER
     h.weather.refresh = no_weather
     h.weather.data = WEATHER
+    h.updater._get = fake_github
     app = hub.make_app(h)
     from aiohttp import web
     runner = web.AppRunner(app)

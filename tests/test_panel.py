@@ -152,6 +152,77 @@ async def main():
         st, res = await call("PUT", "/api/settings", {"screen": {"night_end": "25:99"}})
         ok(st == 400, "zla godzina -> 400")
 
+        # --- ochrona urzadzen ---------------------------------------------------------
+        st, s4 = await call("GET", "/api/state")
+        prot = {x["id"]: x["protect"] for x in s4["devices"]}
+        ok(prot["bf_test_room_led"] == "none" and prot["bf_test_lodowka"] == "confirm", f"domyslna ochrona: {prot}")
+        st, res = await call("PUT", "/api/devices/prefs", {"bf_test_lodowka": {"protect": "lock"},
+                                                          "bf_test_komputer": {"protect": "none"},
+                                                          "nie_ma": {"protect": "lock"}, "bf_test_mikrofala": {"protect": "zle"}})
+        ok(res["ok"], res)
+        saved = json.loads((d / "device_prefs.json").read_text(encoding="utf-8"))
+        ok(set(saved) == {"bf_test_lodowka", "bf_test_komputer"}, f"zapis tylko znanych i poprawnych: {saved}")
+        st, res = await call("GET", "/api/devices/prefs")
+        ok({x["id"]: x["protect"] for x in res["devices"]}["bf_test_lodowka"] == "lock", "odczyt ochrony")
+        before = panel_demo.STATE["bf_test_lodowka"]["1"]
+        st, res = await call("POST", "/api/device/bf_test_lodowka", {"on": not before})
+        ok(st == 423 and res["locked"] and "LODÓWKA" in res["error"], res)
+        ok(panel_demo.STATE["bf_test_lodowka"]["1"] == before, "zablokowana lodowka bez zmian")
+        st, res = await call("POST", "/api/all", {"kind": "any", "on": not before})
+        ok(panel_demo.STATE["bf_test_lodowka"]["1"] == before, "/api/all pomija zablokowane")
+        reply = await h.run_intent({"kind": "lights", "targets": ["bf_test_lodowka"], "on": False}, "wylacz lodowke")
+        ok("zablokowane" in reply and panel_demo.STATE["bf_test_lodowka"]["1"] == before, reply)
+        await call("POST", "/api/reload", {})
+        st, res = await call("POST", "/api/device/bf_test_lodowka", {"on": not before})
+        ok(st == 423, "blokada dziala po ponownym wczytaniu urzadzen")
+        await call("PUT", "/api/devices/prefs", {"bf_test_lodowka": {"protect": "confirm"}})
+        st, res = await call("POST", "/api/device/bf_test_lodowka", {"on": before})
+        ok(res["ok"], "po zdjeciu blokady mozna przelaczac")
+
+        # --- aktualizacje (udawany GitHub) ------------------------------------------
+        st, s5 = await call("GET", "/api/state")
+        ok(s5["version"] == panel_demo.OLD_SHA[:7] and s5["update"]["available"] is False, s5["update"])
+        st, up = await call("POST", "/api/update/check", {})
+        ok(up["ok"] and up["available"] and up["latest"]["ci"] == "success" and up["latest"]["ahead"] == 2, up)
+        ok([c["title"] for c in up["latest"]["commits"]][0] == "Panel: ochrona gniazdek i aktualizacje", "najnowsze zmiany na gorze")
+        st, s6 = await call("GET", "/api/state")
+        ok(s6["update"]["available"] and s6["flash"]["kind"] == "update", "powiadomienie o aktualizacji")
+        panel_demo.GITHUB["ci"] = "failure"
+        st, up = await call("POST", "/api/update/check", {})
+        ok(up["latest"]["ci"] == "failure", "czerwone testy")
+        panel_demo.GITHUB["ci"] = "pending"
+        st, up = await call("POST", "/api/update/check", {})
+        ok(up["latest"]["ci"] == "pending", "testy w toku")
+        panel_demo.GITHUB["ci"] = "success"
+        await call("POST", "/api/update/check", {})
+        st, res = await call("POST", "/api/update/install", {"sha": panel_demo.NEW_SHA})
+        ok(res["ok"] and (d / "update.request").read_text().strip() == panel_demo.NEW_SHA, res)
+        st, res = await call("POST", "/api/update/install", {})
+        ok(st == 409, "druga aktualizacja w trakcie -> 409")
+        st, up = await call("GET", "/api/update")
+        ok(up["runner"]["state"] == "queued", up["runner"])
+        (d / "update.request").unlink()
+        (d / "update.status").write_text(json.dumps({"state": "error", "msg": "Test x nie przeszedł", "ts": 1}))
+        st, up = await call("GET", "/api/update")
+        ok(up["runner"]["state"] == "error" and "nie przeszedł" in up["runner"]["msg"], up["runner"])
+        (d / "update.log").write_text("linia 1\nlinia 2\n")
+        st, lg = await call("GET", "/api/update/log")
+        ok(lg["lines"] == ["linia 1", "linia 2"], lg)
+        st, res = await call("PUT", "/api/update/settings", {"auto": True, "auto_time": "04:15"})
+        ok(res["ok"] and res["auto"] and res["auto_time"] == "04:15", res)
+        cfgt = tomllib.loads((d / "config.toml").read_text(encoding="utf-8"))
+        ok(cfgt["update"]["auto"] is True and cfgt["update"]["auto_time"] == "04:15", cfgt["update"])
+        st, res = await call("PUT", "/api/update/settings", {"auto_time": "4:15 rano"})
+        ok(st == 400, "zla godzina aktualizacji -> 400")
+        from datetime import datetime as _dt
+        u = h.updater
+        ok(u.in_auto_window(_dt(2026, 12, 12, 4, 20)) and u.in_auto_window(_dt(2026, 12, 12, 6, 10))
+           and not u.in_auto_window(_dt(2026, 12, 12, 6, 20)) and not u.in_auto_window(_dt(2026, 12, 12, 4, 10)),
+           "okno automatycznej aktualizacji 2 h")
+        u.current = ""
+        st, res = await call("POST", "/api/update/install", {})
+        ok(st == 409 and "REVISION" in res["error"], "bez REVISION nie aktualizuje")
+
         (d / "mascot").mkdir()
         (d / "mascot" / "idle.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
         st, ms = await call("GET", "/api/mascot")

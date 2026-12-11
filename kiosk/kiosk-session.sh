@@ -39,6 +39,6 @@ while true; do
     --disable-translate --disable-features=Translate,TranslateUI \
     --overscroll-history-navigation=0 --disable-pinch --touch-events=enabled \
     --autoplay-policy=no-user-gesture-required --password-store=basic \
-    --check-for-update-interval=31536000 --force-device-scale-factor=1
+    --check-for-update-interval=31536000 --force-device-scale-factor=1 --lang=pl
   sleep 2
 done

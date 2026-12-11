@@ -60,6 +60,7 @@ echo "Wersja: $rev"
 say "3/4 Instaluje (install.sh)"
 bash "$DEST/install.sh"
 echo "$rev" > /opt/domhub/VERSION
+git -C "$DEST" rev-parse HEAD > /opt/domhub/REVISION
 
 # --- 4. Podsumowanie ------------------------------------------------------------------
 say "4/4 Gotowe"

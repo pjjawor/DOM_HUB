@@ -24,6 +24,7 @@ from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
 import energy
 import intents
+import updater
 from speech import Speaker, VoiceListener
 
 log = logging.getLogger("domhub")
@@ -58,6 +59,7 @@ def load_config(path: Path) -> dict:
     else:
         log.warning("Brak pliku konfiguracji %s - uzywam wartosci domyslnych", path)
     cfg["energy"] = energy.merged_config(cfg.get("energy"))
+    cfg["update"] = dict(updater.UPDATE_DEFAULTS, **(cfg.get("update") or {}))
     return cfg
 
 
@@ -325,12 +327,17 @@ class DemoDevice:
         pass
 
 
+class Locked(Exception):
+    """Urzadzenie zablokowane w panelu (ustawienia urzadzen) - nie przelaczamy go wcale."""
+
+
 class DeviceManager:
     def __init__(self, cfg: dict):
         self.cfg = cfg
         self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="tuya")
         self.devices: dict[str, TuyaDevice | DemoDevice] = {}
         self.locks: dict[str, asyncio.Lock] = {}
+        self.locked: set[str] = set()      # encje zablokowane w panelu (Hub.apply_prefs)
         self.demo = False
         self.load()
 
@@ -383,6 +390,9 @@ class DeviceManager:
         dev = self.devices.get(entity_id.split(":", 1)[0])
         if dev is None:
             raise KeyError(entity_id)
+        if entity_id in self.locked:
+            name = next((e["name"] for e in dev.entities() if e["id"] == entity_id), entity_id)
+            raise Locked(f"{name} jest zablokowane w panelu")
         async with self.locks[dev.id]:
             values = dev.command(entity_id, on=on, brightness=brightness, temp=temp, color=color)
             if values:
@@ -612,6 +622,11 @@ class Hub:
         self.loop: asyncio.AbstractEventLoop | None = None
         self.ip = local_ip()
         self.timers = Timers(self)
+        self.state_dir = Path(cfg["update"]["state_dir"])
+        self.updater = updater.Updater(cfg["update"], notify=self.notify)
+        self.prefs_file = self.state_dir / "device_prefs.json"
+        self.prefs: dict[str, dict] = {}
+        self.load_prefs()
         self.cfg_path = Path(os.environ.get("DOMHUB_CONFIG", "/etc/domhub/config.toml"))
         self.flash: dict | None = None
         self.panel_file = Path(cfg["general"].get("panel_file") or "/var/lib/domhub/panel.json")
@@ -635,8 +650,45 @@ class Hub:
         return int(self.cfg["tuya"]["poll_seconds"])
 
     # --- stan i powiadomienia ----------------------------------------------
+    # --- ochrona urzadzen przed przypadkowym przelaczeniem -------------------
+    PROTECT = ("none", "confirm", "lock")
+
+    def protect_of(self, e: dict) -> str:
+        p = (self.prefs.get(e["id"]) or {}).get("protect")
+        if p in self.PROTECT:
+            return p
+        return "none" if e["kind"] == "bulb" else "confirm"   # gniazdka: domyslnie pytaj
+
+    def load_prefs(self):
+        try:
+            data = json.loads(self.prefs_file.read_text(encoding="utf-8"))
+            self.prefs = data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            self.prefs = {}
+        self.apply_prefs()
+
+    def apply_prefs(self):
+        self.devices.locked = {eid for eid, p in self.prefs.items() if isinstance(p, dict) and p.get("protect") == "lock"}
+
+    def save_prefs(self, changes: dict) -> dict:
+        known = {e["id"] for e in self.devices.entities()}
+        for eid, val in (changes or {}).items():
+            if eid not in known or not isinstance(val, dict):
+                continue
+            p = val.get("protect")
+            if p in self.PROTECT:
+                self.prefs.setdefault(eid, {})["protect"] = p
+        self.prefs_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.prefs_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.prefs, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(self.prefs_file)
+        self.apply_prefs()
+        return self.prefs
+
     def entities(self) -> list[dict]:
         ents = self.devices.entities()
+        for e in ents:
+            e["protect"] = self.protect_of(e)
         if self.energy:
             for e in ents:
                 lv = self.energy.live.get(f"tuya:{e['device']}")
@@ -648,6 +700,7 @@ class Hub:
         sc = self.cfg["screen"]
         return {"devices": self.entities(), "demo": self.devices.demo,
                 "timers": self.timers.list(), "flash": self.flash,
+                "version": self.updater.current[:7], "update": self.updater.brief(),
                 "weather": self.weather.data, "voice": self.voice,
                 "screen": {"idle_seconds": sc["idle_seconds"], "asleep": self.backlight.asleep},
                 "wake_words": self.cfg["voice"]["wake_words"] if self.listener else [],
@@ -703,6 +756,28 @@ class Hub:
                 "energy": {k: self.cfg["energy"][k] for k in ("poll_seconds", "sheet_resolution_minutes",
                                                               "send_minutes", "samples_keep_days")},
                 "config_file": str(self.cfg_path)}
+
+    def save_update_settings(self, body: dict) -> dict:
+        import re as _re
+        import sheet_setup
+        new = {}
+        if "auto" in body:
+            new["auto"] = bool(body["auto"])
+        if "auto_time" in body:
+            if not _re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(body["auto_time"])):
+                raise ValueError("auto_time: format GG:MM")
+            new["auto_time"] = str(body["auto_time"])
+        if new and self.cfg_path.exists():
+            text = self.cfg_path.read_text(encoding="utf-8")
+            for k, v in new.items():
+                text = sheet_setup.set_value(text, "update", k, v)
+            tomllib.loads(text)
+            tmp = self.cfg_path.with_suffix(".tmp")
+            tmp.write_text(text, encoding="utf-8")
+            os.chmod(tmp, self.cfg_path.stat().st_mode & 0o777)
+            tmp.replace(self.cfg_path)
+        self.cfg["update"].update(new)
+        return self.updater.status()
 
     def save_settings(self, body: dict) -> dict:
         import re as _re
@@ -793,7 +868,9 @@ class Hub:
             return self.weather.spoken()
         if kind == "lights" and intent["targets"]:
             ents = {e["id"]: e for e in self.devices.entities()}
-            targets = intent["targets"]
+            targets = [t for t in intent["targets"] if t not in self.devices.locked]
+            if not targets:
+                return "To urządzenie jest zablokowane w panelu."
             bri = intent.get("brightness")
             if intent.get("delta"):
                 errors = []
@@ -819,6 +896,7 @@ class Hub:
         dev_lines = "\n".join(
             f'- id="{e["id"]}" nazwa="{e["name"]}" pokój="{e["room"]}" '
             f'{"włączone" if e["on"] else "wyłączone"}'
+            + (" ZABLOKOWANE(nie zmieniaj)" if e["id"] in self.devices.locked else "")
             + (f' jasność={e["brightness"]}%' if e.get("brightness") else "") for e in ents)
         system = (
             "Jesteś asystentem głosowym domowego panelu sterowania. Odpowiadasz po polsku, "
@@ -913,6 +991,7 @@ class Hub:
                 log.exception("Kolektor pradu nie wystartowal")
                 self.energy = None
         app["tasks"] = [asyncio.create_task(self.timers.loop()), asyncio.create_task(self.poll_loop()),
+                        asyncio.create_task(self.updater.loop(self.session)),
                         asyncio.create_task(self.weather_loop())]
         if self.cfg["voice"]["enabled"]:
             self.listener = VoiceListener(self.cfg["voice"], self.voice_event)
@@ -965,6 +1044,62 @@ def make_app(hub: Hub) -> web.Application:
             hub.ws.discard(ws)
         return ws
 
+    @r.get("/api/devices/prefs")
+    async def prefs_get(_):
+        return web.json_response({"ok": True, "devices": [
+            {"id": e["id"], "name": e["name"], "kind": e["kind"], "room": e["room"], "protect": e["protect"]}
+            for e in hub.entities()]})
+
+    @r.put("/api/devices/prefs")
+    async def prefs_put(request):
+        try:
+            hub.save_prefs(await request.json())
+        except (ValueError, TypeError, OSError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        await hub.broadcast()
+        return web.json_response({"ok": True})
+
+    # --- aktualizacje z GitHuba ---------------------------------------------
+    @r.get("/api/update")
+    async def update_get(_):
+        return web.json_response(dict(hub.updater.status(), ok=True))
+
+    @r.post("/api/update/check")
+    async def update_check(_):
+        if hub.updater.session is None:
+            hub.updater.session = hub.session
+        st = await hub.updater.check()
+        await hub.broadcast()
+        return web.json_response(dict(st, ok=not st["error"]))
+
+    @r.post("/api/update/install")
+    async def update_install(request):
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        if not hub.updater.current:
+            return web.json_response({"ok": False, "error": "Ta instalacja nie pochodzi z GitHuba (brak /opt/domhub/REVISION). Uruchom raz: hubctl update"}, status=409)
+        res = hub.updater.request(str(body.get("sha") or ""))
+        await hub.broadcast()
+        return web.json_response(res, status=200 if res["ok"] else 409)
+
+    @r.put("/api/update/settings")
+    async def update_settings(request):
+        try:
+            st = hub.save_update_settings(await request.json())
+        except (ValueError, TypeError, OSError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        return web.json_response(dict(st, ok=True))
+
+    @r.get("/api/update/log")
+    async def update_log(_):
+        try:
+            lines = (hub.state_dir / "update.log").read_text(encoding="utf-8", errors="replace").splitlines()[-80:]
+        except OSError:
+            lines = []
+        return web.json_response({"ok": True, "lines": lines})
+
     @r.post("/api/device/{eid}")
     async def device(request):
         body = await request.json()
@@ -977,6 +1112,8 @@ def make_app(hub: Hub) -> web.Application:
             ok, err = True, ""
         except KeyError:
             return web.json_response({"ok": False, "error": "nieznane urządzenie"}, status=404)
+        except Locked as exc:
+            return web.json_response({"ok": False, "error": str(exc), "locked": True}, status=423)
         except Exception as exc:  # noqa: BLE001
             ok, err = False, str(exc)
         await hub.broadcast()
@@ -988,7 +1125,8 @@ def make_app(hub: Hub) -> web.Application:
         # domyslnie tylko swiatla: "zgas wszystko" nie moze wylaczyc lodowki ani komputera
         kind = body.get("kind") or "bulb"
         ids = body.get("ids") if isinstance(body.get("ids"), list) else \
-            [e["id"] for e in hub.devices.entities() if kind == "any" or e["kind"] == kind]
+            [e["id"] for e in hub.devices.entities()
+             if (kind == "any" or e["kind"] == kind) and e["id"] not in hub.devices.locked]
         color = body.get("color")
         if color is not None and not (isinstance(color, str) and len(color) == 7 and color.startswith("#")):
             return web.json_response({"ok": False, "error": "kolor w formacie #rrggbb"}, status=400)

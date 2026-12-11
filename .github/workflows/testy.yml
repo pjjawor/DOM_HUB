@@ -35,6 +35,8 @@ jobs:
         run: python -I tests/test_panel.py
       - name: Panel w przegladarce (Chrome, klikanie i edytor siatki)
         run: CHROME=$(command -v google-chrome) python -I tests/test_panel_ui.py
+      - name: Aktualizacja z panelu (update-runner.sh na lokalnym repo, powrot do poprzedniej wersji)
+        run: sudo -E env "PATH=$PATH" python3 -I tests/test_update_runner.py
       - name: Prawdziwe urzadzenia (Gosund SP6 + zarowka, klucze podmienione)
         run: python -I tests/test_devices_sp6.py
       - name: Apps Script (odbior danych, kopia kluczy) na atrapie arkusza

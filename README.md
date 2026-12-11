@@ -55,11 +55,34 @@ hubctl import-devices /tmp/devices.json      # na Chromebooku
 
 ## Aktualizacja
 
+Z panelu, bez komend: gdy na GitHubie jest nowa wersja, u góry pojawia się przycisk **Aktualizacja** i powiadomienie. W oknie aktualizacji widać listę zmian i wynik testów; **Aktualizuj teraz** instaluje ją od razu. W tym samym oknie (albo ⚙ → Aktualizacje) włączasz **aktualizacje automatyczne** o wybranej godzinie, domyślnie 03:30.
+
+Jak to działa:
+1. Usługa co 6 h pyta GitHub o najnowszą wersję i wynik testów w GitHub Actions.
+2. Automatycznie instalowana jest tylko wersja z zielonymi testami.
+3. Przed instalacją Chromebook uruchamia testy nowej wersji u siebie; czerwone testy = zostaje stara wersja.
+4. Po instalacji sprawdza, czy usługa wstała; jeśli nie, wraca do poprzedniej wersji.
+5. Panel odświeża się sam. Log: `hubctl update-log`.
+
+Ręcznie z konsoli (też gdy aktualizacja z panelu nie działa):
+
 ```bash
 hubctl update
 ```
 
 Komenda pobiera najnowszą wersję z GitHuba i instaluje ją ponownie. Konfiguracja, klucze i baza zostają.
+
+## Ochrona urządzeń
+
+Żeby nie wyłączyć niechcący lodówki albo komputera, każde urządzenie ma ochronę (⚙ → Urządzenia i ochrona albo przytrzymaj kafel urządzenia):
+
+| Ochrona | Działanie | Domyślnie |
+|---|---|---|
+| Bez ochrony | dotknięcie przełącza | żarówki |
+| Pytaj przed przełączeniem | okno „Wyłączyć LODÓWKA?” | gniazdka |
+| Zablokowane | z panelu i głosem nie da się przełączyć, widać tylko stan i moc (🔒) | — |
+
+„Zgaś światła” i tryby nigdy nie ruszają gniazdek. Zablokowane urządzenia pomija też „wszystkie”.
 
 ## Panel i edytor
 
@@ -76,7 +99,7 @@ Edycja: dotknij ✎ w prawym górnym rogu.
 | Zegar, Pogoda | godzina i data; pogoda teraz i na 4 dni |
 | Światło | żarówka: włącz, jasność, barwa bieli, kolory, szybkie tryby |
 | Kolory, Szybkie tryby | kolor, barwa i tryby (Jasno, Ciepłe, Relaks, Film, Noc…) dla jednej lampy albo wszystkich |
-| Urządzenia, Przełącznik | lista albo jedno urządzenie z mocą w W |
+| Urządzenia, Przełącznik | wybrane urządzenia albo wszystkie, z mocą w W; przytrzymanie kafla = szybkie ustawienia (jasność, kolor, ochrona, zużycie) |
 | Przycisk | dowolna akcja: zgaś światła, przełącz, tryb, strona, minutnik, mowa |
 | Wartość, Kilka wartości | moc teraz, kWh dziś i w miesiącu, stałe zużycie, temperatura… |
 | Prąd teraz, Prąd: urządzenia, Wykres | podsumowanie, ranking i wykres mocy (1 h–30 dni) |
@@ -106,7 +129,7 @@ Repozytorium jest publiczne, więc nie ma w nim żadnych haseł ani kluczy. Kluc
 
 ## Testy
 
-Przy każdym pushu GitHub Actions uruchamia testy kolektora (`tests/test_energy.py`), całej usługi z udawanymi gniazdkami (`tests/test_hub.py`), panelu przez API (`tests/test_panel.py`) i w prawdziwym Chrome (`tests/test_panel_ui.py`: klikanie, przesuwanie stron, edytor), Apps Script na atrapie arkusza oraz składni skryptów.
+Przy każdym pushu GitHub Actions uruchamia testy kolektora (`tests/test_energy.py`), całej usługi z udawanymi gniazdkami (`tests/test_hub.py`), panelu przez API (`tests/test_panel.py`), aktualizacji z powrotem do poprzedniej wersji (`tests/test_update_runner.py`) i w prawdziwym Chrome (`tests/test_panel_ui.py`: klikanie, przesuwanie stron, edytor), Apps Script na atrapie arkusza oraz składni skryptów.
 
 Podgląd panelu bez Chromebooka: `python -I tests/panel_demo.py`, potem http://127.0.0.1:18600 (udawane urządzenia i 7 dni historii prądu).
 
@@ -114,6 +137,7 @@ Na prawdziwym sprzęcie **jeszcze niesprawdzone**:
 - instalator;
 - nowy panel na ekranie dotykowym Chromebooka (sprawdzony w Chrome 1366×768 z symulowanym dotykiem);
 - sterowanie kolorem i barwą żarówki ROOM LED;
+- aktualizacja z panelu na Chromebooku (jednostki systemd i prawdziwy GitHub; sama logika sprawdzona testem);
 - gniazdka Gosund SP6 (protokół Tuya 3.5);
 - dźwięk;
 - Shelly.

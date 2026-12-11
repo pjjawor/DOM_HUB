@@ -15,7 +15,7 @@ const pad = (n) => String(n).padStart(2, '0');
 const S = {
   state: null, panel: null, draft: null, page: 0, edit: false, connected: false,
   summary: null, hold: null, holdUntil: 0, pending: new Map(), sw: {}, chart: {}, chartRange: {},
-  mascotFiles: [], happyUntil: 0, lastFlash: 0, stateAt: Date.now(), asleep: false, idleTimer: null,
+  mascotFiles: [], popup: null, longPress: false, version: '', lastRunner: '', happyUntil: 0, lastFlash: 0, stateAt: Date.now(), asleep: false, idleTimer: null,
 };
 
 async function api(path, body, method) {
@@ -67,6 +67,7 @@ function devStatus(e) {
   }
   return e.power_w !== null && e.power_w !== undefined ? fmt(e.power_w, e.power_w < 10 ? 1 : 0) + ' W' : 'włączone';
 }
+const lockMark = (e) => (e.protect === 'lock' ? '🔒 ' : '');
 
 async function setDevice(id, body) {
   const res = await api('/api/device/' + encodeURIComponent(id), body);
@@ -79,9 +80,18 @@ async function setLights(target, body) {
   const res = await api('/api/all', Object.assign({kind: 'bulb'}, ids ? {ids} : {}, body));
   if (!res.ok) toast('Nie wszystkie światła odpowiedziały', 'err');
 }
-async function toggle(id) {
+const PROTECT = [['none', 'Bez ochrony (jedno dotknięcie)'], ['confirm', 'Pytaj przed przełączeniem'], ['lock', 'Zablokowane (tylko podgląd)']];
+function toggle(id) {
   const e = resolve(id);
   if (!e || !e.online) return;
+  if (e.protect === 'lock') return toast('🔒 ' + e.name + ' jest zablokowane. Zmienisz to w ⚙ → Urządzenia i ochrona.', 'err');
+  if (e.protect === 'confirm') {
+    const verb = e.on ? 'Wyłączyć' : 'Włączyć';
+    return confirmBox(verb + ' ' + e.name + '?', () => doToggle(e), e.on ? 'Wyłącz' : 'Włącz');
+  }
+  return doToggle(e);
+}
+async function doToggle(e) {
   const on = !e.on;
   S.pending.set(e.id, {on, until: Date.now() + 4000});
   e.on = on;
@@ -221,23 +231,27 @@ const MODULES = {
   },
   devices: {
     n: 'Urządzenia', e: '🏠', desc: 'Lista urządzeń z przełącznikami i mocą', size: [5, 4], min: [3, 2],
-    fields: [F.text('title', 'Tytuł'), F.sel('kind', 'Pokaż', [['all', 'Wszystkie'], ['bulb', 'Światła'], ['switch', 'Gniazdka i przełączniki']]),
-      F.text('room', 'Tylko pokój (opcjonalnie)'), F.num('cols', 'Kolumny (0 = auto)', 0, 4)],
-    def: {title: 'Urządzenia', kind: 'all', room: '', cols: 0},
+    fields: [F.text('title', 'Tytuł'),
+      F.multi('ids', 'Wybrane urządzenia', () => ents().map((e) => [e.id, e.name])),
+      F.sel('kind', 'Gdy nic nie wybrano, pokaż', [['all', 'Wszystkie'], ['bulb', 'Światła'], ['switch', 'Gniazdka i przełączniki']]),
+      F.text('room', 'Tylko pokój (opcjonalnie)'), F.check('power', 'Pokaż moc gniazdek'), F.num('cols', 'Kolumny (0 = auto)', 0, 4),
+      F.head('Dotknięcie przełącza, przytrzymanie otwiera szybkie ustawienia urządzenia. Ochronę przed przypadkowym wyłączeniem ustawisz w ⚙ → Urządzenia i ochrona.')],
+    def: {title: 'Urządzenia', ids: [], kind: 'all', room: '', power: true, cols: 0},
     render: (m, c) => {
-      let list = byKind(m.config.kind || 'all');
-      if (m.config.room) list = list.filter((e) => (e.room || '').toLowerCase() === m.config.room.toLowerCase());
+      const picked = Array.isArray(m.config.ids) ? m.config.ids : [];
+      let list = picked.length ? picked.map((id) => ents().find((e) => e.id === id)).filter(Boolean) : byKind(m.config.kind || 'all');
+      if (m.config.room && !picked.length) list = list.filter((e) => (e.room || '').toLowerCase() === m.config.room.toLowerCase());
       const on = list.filter((e) => e.on).length;
       let h = '<h3>' + esc(m.config.title || 'Urządzenia') + '<span class="r">' + (list.length ? on + ' z ' + list.length + ' włączonych' : '') + '</span></h3>';
       if (!list.length) return h + '<div class="empty">Brak urządzeń.<br>Dodaj je poleceniem <b>hubctl import-devices</b>.</div>';
       const cols = Number(m.config.cols) || (c.pw > 640 ? 3 : c.pw > 300 ? 2 : 1);
       return h + '<div class="dev-list" style="--dc:' + cols + '">' + list.map((e) => {
         const plug = e.kind !== 'bulb';
-        const pw = plug && e.power_w !== null && e.power_w !== undefined ? '<span class="pw">' + fmt(e.power_w, e.power_w < 10 ? 1 : 0) + ' W</span>' : '';
+        const pw = plug && m.config.power !== false && e.power_w !== null && e.power_w !== undefined ? '<span class="pw">' + fmt(e.power_w, e.power_w < 10 ? 1 : 0) + ' W</span>' : '';
         return '<div class="dev-tile' + (e.on ? ' on' : '') + (plug ? ' plug' : '') + (e.online ? '' : ' offline') +
           '" data-a="toggle" data-id="' + esc(e.id) + '"><div class="dev-ico' + (plug ? ' plug' : '') + (e.on ? ' on' : '') + '">' +
           (plug ? I.plug : I.bulb) + '</div><div class="dev-text"><div class="dev-name">' + esc(e.name) + '</div><div class="dev-st">' +
-          esc(plug ? (e.online ? (e.on ? 'włączone' : 'wyłączone') : 'niedostępne') : devStatus(e)) + '</div></div>' + pw + '</div>';
+          lockMark(e) + esc(plug ? (e.online ? (e.on ? 'włączone' : 'wyłączone') : 'niedostępne') : devStatus(e)) + '</div></div>' + pw + '</div>';
       }).join('') + '</div>';
     },
   },
@@ -251,7 +265,7 @@ const MODULES = {
       const plug = e.kind !== 'bulb';
       return '<div class="dev-head' + (e.online ? '' : ' offline') + '" style="margin:auto 0"><div class="dev-ico' + (plug ? ' plug' : '') + (e.on ? ' on' : '') + '">' +
         (plug ? I.plug : I.bulb) + '</div><div class="dev-text"><div class="dev-name">' + esc(m.config.name || e.name) +
-        '</div><div class="dev-st">' + esc(devStatus(e)) + '</div></div><button class="switch' + (plug ? ' teal' : '') + (e.on ? ' on' : '') +
+        '</div><div class="dev-st">' + lockMark(e) + esc(devStatus(e)) + '</div></div><button class="switch' + (plug ? ' teal' : '') + (e.on ? ' on' : '') +
         '" data-a="toggle" data-id="' + esc(e.id) + '" aria-label="Przełącz"></button></div>';
     },
   },
@@ -439,7 +453,8 @@ const MODULES = {
           !e.sheet_set ? 'warn-t' : e.sheet_ok ? 'ok-t' : 'bad-t') : '') +
         (e && e.disk_low ? row('Dysk', 'mało miejsca', 'bad-t') : '') +
         row('Głos', s.voice ? ({off: 'wyłączony', idle: 'gotowy'}[s.voice.state] || s.voice.state) : '–') +
-        row('Gemini', s.gemini ? 'tak' : 'nie') + '</div>';
+        row('Gemini', s.gemini ? 'tak' : 'nie') +
+        row('Wersja', (s.version || 'nieznana') + (s.update && s.update.available ? ' · jest nowsza' : ''), s.update && s.update.available ? 'warn-t' : '') + '</div>';
     },
   },
 };
@@ -545,6 +560,10 @@ function alerts() {
   if (e && e.sheet_set === false) out.push(['warn-t', 'Arkusz Google', 'nieustawiony: hubctl sheet-setup']);
   if (e && e.sheet_set && !e.sheet_ok) out.push(['bad-t', 'Arkusz Google', 'błąd wysyłki']);
   if (e && e.disk_low) out.push(['bad-t', 'Dysk', 'mało miejsca']);
+  const u = s.update || {};
+  if (u.runner === 'running' || u.runner === 'queued') out.push(['warn-t', 'Aktualizacja', 'trwa…']);
+  else if (u.runner === 'error') out.push(['bad-t', 'Aktualizacja', 'nieudana: ⚙ → Aktualizacje']);
+  else if (u.available) out.push(['warn-t', 'Aktualizacja', 'dostępna: ' + u.latest]);
   for (const t of s.timers || []) out.push(['warn-t', t.label, 'zostało ' + mmss(t.remaining - (t.paused ? 0 : (Date.now() - S.stateAt) / 1000))]);
   const h = new Date().getHours(), lit = byKind('bulb').filter((x) => x.on);
   if ((h >= 1 && h < 6) && lit.length) out.push(['warn-t', 'Światło w nocy', lit.map((x) => x.name).join(', ')]);
@@ -737,8 +756,9 @@ async function onSlider(el) {
 }
 
 const grid = $('grid');
-grid.addEventListener('click', async (ev) => {
+async function onAction(ev) {
   if (S.edit) return;
+  if (S.longPress) { S.longPress = false; ev.preventDefault(); return; }
   const t = ev.target.closest('[data-a]');
   if (!t || t.tagName === 'INPUT') return;
   const a = t.dataset.a;
@@ -773,17 +793,78 @@ grid.addEventListener('click', async (ev) => {
     renderBodies(true);
     setTimeout(() => { mochiLine = ''; renderBodies(); }, 2400);
   }
-});
-grid.addEventListener('input', (ev) => {
+}
+function onInput(ev) {
   const el = ev.target;
   if (el.type !== 'range') return;
   const mod = el.closest('.mod');
-  S.hold = mod && mod.dataset.mid; S.holdUntil = Date.now() + 10000;
+  S.hold = mod ? mod.dataset.mid : 'popup'; S.holdUntil = Date.now() + 10000;
   el.style.setProperty('--v', el.value + '%');
   const out = el.nextElementSibling;
   if (out) out.textContent = el.value + (el.dataset.a === 'bri' ? '%' : '');
+}
+async function onChange(ev) {
+  const el = ev.target;
+  if (el.type === 'range') return onSlider(el);
+  if (el.dataset.a === 'protect') {
+    const res = await api('/api/devices/prefs', {[el.dataset.id]: {protect: el.value}}, 'PUT');
+    toast(res.ok ? 'Zapisano ochronę' : 'Błąd zapisu', res.ok ? '' : 'err');
+    refresh();
+  }
+}
+grid.addEventListener('click', onAction);
+grid.addEventListener('input', onInput);
+grid.addEventListener('change', onChange);
+$('modal-body').addEventListener('click', onAction);
+$('modal-body').addEventListener('input', onInput);
+$('modal-body').addEventListener('change', onChange);
+
+/* --- przytrzymanie kafla: szybkie ustawienia urzadzenia --------------------- */
+let lpTimer = null, lpPos = null;
+grid.addEventListener('pointerdown', (ev) => {
+  if (S.edit) return;
+  const tile = ev.target.closest('.dev-tile, .dev-head');
+  if (!tile) return;
+  const idEl = tile.dataset.id ? tile : tile.querySelector('[data-id]');
+  if (!idEl) return;
+  lpPos = [ev.clientX, ev.clientY];
+  clearTimeout(lpTimer);
+  lpTimer = setTimeout(() => { S.longPress = true; openDevice(idEl.dataset.id); }, 550);
 });
-grid.addEventListener('change', (ev) => { if (ev.target.type === 'range') onSlider(ev.target); });
+grid.addEventListener('pointermove', (ev) => {
+  if (lpTimer && lpPos && Math.hypot(ev.clientX - lpPos[0], ev.clientY - lpPos[1]) > 12) { clearTimeout(lpTimer); lpTimer = null; }
+});
+['pointerup', 'pointercancel'].forEach((n) => document.addEventListener(n, () => {
+  clearTimeout(lpTimer); lpTimer = null;
+  if (S.longPress) setTimeout(() => { S.longPress = false; }, 60);  // klik po przytrzymaniu nie przelacza
+}));
+grid.addEventListener('contextmenu', (ev) => ev.preventDefault());
+
+function deviceHtml(id) {
+  const e = resolve(id);
+  if (!e) return '<div class="empty">Urządzenie zniknęło</div>';
+  let h = '';
+  if (e.kind === 'bulb') {
+    h += lightHtml({id: 'popup', config: {id: e.id, temp: true, presets: true, colors: true, list: PRESETS.map((p) => p.id)}}, {pw: 760, ph: 330});
+  } else {
+    const d = (S.summary && S.summary.devices || []).find((x) => x.id === 'tuya:' + e.device);
+    h += '<div class="dev-head"><div class="dev-ico plug' + (e.on ? ' on' : '') + '">' + I.plug + '</div><div class="dev-text"><div class="dev-name">' +
+      esc(e.name) + '</div><div class="dev-st">' + lockMark(e) + esc(e.online ? (e.on ? 'włączone' : 'wyłączone') : 'niedostępne') +
+      '</div></div><button class="switch teal' + (e.on ? ' on' : '') + '" data-a="toggle" data-id="' + esc(e.id) + '" aria-label="Przełącz"></button></div>';
+    h += '<div class="vals" style="--vc:3;margin-top:14px"><div><div class="n">' + fmt(e.power_w, e.power_w < 10 ? 1 : 0) + '<span class="u">W</span></div><div class="l">moc teraz</div></div>' +
+      '<div><div class="n">' + fmt(d && d.today_kwh, 2) + '<span class="u">kWh</span></div><div class="l">dziś</div></div>' +
+      '<div><div class="n">' + fmt(d && d.baseline_w, 1) + '<span class="u">W</span></div><div class="l">stałe zużycie</div></div></div>';
+  }
+  h += '<div class="form" style="margin-top:18px"><label>Ochrona</label><select data-a="protect" data-id="' + esc(e.id) + '">' +
+    PROTECT.map(([k, l]) => '<option value="' + k + '"' + (k === e.protect ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select></div>';
+  return h;
+}
+function openDevice(id) {
+  const e = resolve(id);
+  if (!e) return;
+  S.popup = e.id;
+  showModal(e.name + (e.room ? ' · ' + e.room : ''), deviceHtml(e.id), '');
+}
 
 /* --- strony i przesuwanie palcem ------------------------------------------- */
 function goPage(i) {
@@ -939,11 +1020,12 @@ function showModal(title, body, foot) {
   $('modal-body').onclick = null;
   $('modal').hidden = false;
 }
-function closeModal() { $('modal').hidden = true; $('modal-body').onclick = null; }
+function closeModal() { $('modal').hidden = true; $('modal-body').onclick = null; S.popup = null; }
 $('modal').addEventListener('click', (ev) => { if (ev.target.id === 'modal' || ev.target.closest('[data-close]')) closeModal(); });
-function confirmBox(text, yes) {
-  showModal('Potwierdź', '<p style="font-size:18px">' + esc(text) + '</p>',
-    '<button class="btn" data-close>Anuluj</button><button class="btn primary" id="cf-yes">Tak</button>');
+function confirmBox(text, yes, yesLabel) {
+  S.popup = null;
+  showModal('Potwierdź', '<p style="font-size:22px;margin:8px 0 4px">' + esc(text) + '</p>',
+    '<button class="btn big" data-close>Anuluj</button><button class="btn primary big" id="cf-yes">' + esc(yesLabel || 'Tak') + '</button>');
   $('cf-yes').onclick = () => { closeModal(); yes(); };
 }
 function openForm(title, fields, values, onOk, extraFoot) {
@@ -988,33 +1070,112 @@ function openForm(title, fields, values, onOk, extraFoot) {
 }
 
 /* --- ustawienia ------------------------------------------------------------ */
-$('btn-settings').addEventListener('click', async () => {
+$('btn-settings').addEventListener('click', () => {
+  const u = (S.state && S.state.update) || {};
+  showModal('Ustawienia', '<div class="menu">' +
+    '<button data-m="screen"><span class="e">🖥️</span><b>Ekran</b><span>jasność, noc, wygaszanie</span></button>' +
+    '<button data-m="devices"><span class="e">🔒</span><b>Urządzenia i ochrona</b><span>co pyta, co zablokowane</span></button>' +
+    '<button data-m="update"><span class="e">⬆️</span><b>Aktualizacje</b><span>' + (u.available ? 'dostępna nowa wersja' : 'wersja ' + esc(S.state && S.state.version || '?')) + '</span></button>' +
+    '<button data-m="reload"><span class="e">🔄</span><b>Odśwież urządzenia</b><span>ponownie wczytaj devices.json</span></button>' +
+    '<button data-m="reset"><span class="e">↩️</span><b>Domyślny panel</b><span>usuwa Twój układ</span></button></div>', '');
+  $('modal-body').onclick = async (ev) => {
+    const b = ev.target.closest('[data-m]');
+    if (!b) return;
+    const m = b.dataset.m;
+    if (m === 'screen') return openScreen();
+    if (m === 'devices') return openProtect();
+    if (m === 'update') return openUpdates();
+    if (m === 'reload') { closeModal(); await api('/api/reload', {}); return toast('Wczytano urządzenia ponownie'); }
+    if (m === 'reset') return confirmBox('Przywrócić domyślny panel? Twój układ zostanie usunięty.', async () => {
+      const res = await api('/api/panel/reset', {});
+      if (res.ok) { S.panel = res.panel; S.page = 0; if (S.edit) exitEdit(false); else renderPage(); toast('Przywrócono domyślny panel'); }
+    }, 'Przywróć');
+  };
+});
+async function openProtect() {
+  const res = await api('/api/devices/prefs');
+  if (!res.ok) return toast('Nie można wczytać urządzeń', 'err');
+  const fields = res.devices.map((d) => F.sel(d.id, (d.kind === 'bulb' ? '💡 ' : '🔌 ') + d.name, PROTECT));
+  const vals = {}; res.devices.forEach((d) => { vals[d.id] = d.protect; });
+  openForm('Urządzenia i ochrona', [F.head('Pytaj = okno potwierdzenia, zablokowane = nie da się przełączyć z panelu ani głosem')].concat(fields), vals, async (v) => {
+    const body = {}; res.devices.forEach((d) => { body[d.id] = {protect: v[d.id]}; });
+    const r = await api('/api/devices/prefs', body, 'PUT');
+    toast(r.ok ? 'Zapisano ochronę urządzeń' : 'Błąd zapisu', r.ok ? '' : 'err');
+    refresh();
+  });
+}
+async function openUpdates(fresh) {
+  const st = fresh || await api('/api/update');
+  if (!st.ok && !st.runner) return toast('Nie można wczytać stanu aktualizacji', 'err');
+  const L = st.latest, r = st.runner || {};
+  const ci = {success: ['ok-t', 'testy na GitHubie przeszły'], failure: ['bad-t', 'testy na GitHubie NIE przeszły'],
+    pending: ['warn-t', 'testy na GitHubie jeszcze trwają'], none: ['warn-t', 'brak wyniku testów']}[L && L.ci] || ['', ''];
+  const when = (iso) => iso ? new Date(iso).toLocaleString('pl-PL', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}) : '';
+  const runTxt = {running: 'Trwa: ' + (r.msg || ''), queued: 'Zlecono, za chwilę start…', ok: (r.msg || 'Zaktualizowano') + (r.version ? ' (' + r.version + ')' : ''),
+    error: 'Błąd: ' + (r.msg || ''), stuck: 'Zlecenie czeka, ale usługa aktualizacji nie działa. Uruchom raz w konsoli: hubctl update'}[r.state] || '';
+  let h = '<div class="stat">' +
+    '<div><span>Zainstalowana wersja</span><b>' + esc(st.current_text || st.current || 'nieznana') + '</b></div>' +
+    (L ? '<div><span>Najnowsza na GitHubie</span><b class="' + (st.available ? 'warn-t' : 'ok-t') + '">' + esc(L.short + ' · ' + when(L.date)) + (st.available ? '' : ' · masz ją') + '</b></div>' +
+      '<div><span>Testy</span><b class="' + ci[0] + '">' + ci[1] + '</b></div>' : '') +
+    (st.checked_at ? '<div><span>Sprawdzono</span><b>' + new Date(st.checked_at * 1000).toLocaleString('pl-PL') + '</b></div>' : '') +
+    (runTxt ? '<div><span>Ostatnia aktualizacja</span><b class="' + (r.state === 'error' || r.state === 'stuck' ? 'bad-t' : r.state === 'ok' ? 'ok-t' : 'warn-t') + '">' + esc(runTxt) + '</b></div>' : '') +
+    (st.error ? '<div><span>Problem</span><b class="bad-t">' + esc(st.error) + '</b></div>' : '') + '</div>';
+  if (st.available && L) {
+    h += '<h4 class="sub">Co nowego (' + (L.ahead || L.commits.length || 1) + ')</h4><ul class="changes">' +
+      (L.commits.length ? L.commits : [{short: L.short, title: L.title, date: L.date}]).map((c) => '<li><b>' + esc(c.title) + '</b><span>' + esc(c.short + ' · ' + when(c.date)) + '</span></li>').join('') + '</ul>';
+  }
+  h += '<div class="form" style="margin-top:16px"><label for="up-auto">Aktualizuj automatycznie</label><input type="checkbox" id="up-auto"' + (st.auto ? ' checked' : '') + '>' +
+    '<label for="up-time">O godzinie</label><input type="time" id="up-time" value="' + esc(st.auto_time || '03:30') + '">' +
+    '<div class="help">Tylko wersje z zielonymi testami na GitHubie; przed instalacją testy jeszcze raz na Chromebooku, a gdy usługa nie wstanie, powrót do poprzedniej wersji.</div></div>';
+  const busy = r.state === 'running' || r.state === 'queued';
+  showModal('Aktualizacje', h, '<button class="btn" id="up-log">Log</button><button class="btn" id="up-check">Sprawdź teraz</button><span style="flex:1"></span>' +
+    '<button class="btn" id="up-save">Zapisz ustawienia</button><button class="btn primary" id="up-go"' + (st.available && !busy ? '' : ' disabled') + '>' + (busy ? 'Aktualizuję…' : 'Aktualizuj teraz') + '</button>');
+  $('up-check').onclick = async () => { $('up-check').textContent = 'Sprawdzam…'; openUpdates(await api('/api/update/check', {})); };
+  $('up-save').onclick = async () => {
+    const res = await api('/api/update/settings', {auto: $('up-auto').checked, auto_time: $('up-time').value}, 'PUT');
+    toast(res.ok ? (res.auto ? 'Automatyczne aktualizacje o ' + res.auto_time : 'Aktualizacje tylko na klik') : 'Błąd: ' + (res.error || ''), res.ok ? '' : 'err');
+  };
+  $('up-log').onclick = async () => {
+    const res = await api('/api/update/log');
+    showModal('Log aktualizacji', '<pre class="log">' + esc((res.lines || []).join('\n') || 'Brak wpisów') + '</pre>', '<button class="btn" id="up-back">Wróć</button>');
+    $('up-back').onclick = () => openUpdates();
+  };
+  $('up-go').onclick = () => {
+    const go = async () => {
+      const res = await api('/api/update/install', {sha: L.sha});
+      if (!res.ok) return toast(res.error || 'Nie udało się zlecić aktualizacji', 'err');
+      toast('Aktualizacja rozpoczęta. Panel odświeży się sam po instalacji (kilka minut).', 'update', true);
+      openUpdates();
+    };
+    if (L.ci !== 'success') return confirmBox('Testy tej wersji na GitHubie nie przeszły albo jeszcze trwają. Zainstalować mimo to? (Chromebook i tak uruchomi testy przed instalacją.)', go, 'Instaluj');
+    go();
+  };
+}
+async function openScreen() {
   const st = await api('/api/settings');
   if (!st.screen) return toast('Nie można wczytać ustawień', 'err');
   const fields = [F.head('Ekran'), F.num('brightness_day', 'Jasność w dzień [%]', 5, 100), F.num('brightness_night', 'Jasność w nocy [%]', 0, 100),
     {k: 'night_start', l: 'Noc od', t: 'time'}, {k: 'night_end', l: 'Noc do', t: 'time'},
     F.num('idle_seconds', 'Wygaszanie po [s]', 0, 3600, '0 = nigdy; dotyk budzi ekran')];
-  openForm('Ustawienia', fields, st.screen, async (v) => {
+  openForm('Ekran', fields, st.screen, async (v) => {
     const res = await api('/api/settings', {screen: v}, 'PUT');
     toast(res.ok ? 'Zapisano ustawienia' : 'Błąd: ' + (res.error || ''), res.ok ? '' : 'err');
     refresh();
-  }, '<button class="btn" id="st-reload">Odśwież urządzenia</button><button class="btn danger" id="st-reset">Domyślny panel</button><span style="flex:1"></span>');
-  $('st-reload').onclick = async () => { await api('/api/reload', {}); toast('Wczytano urządzenia ponownie'); };
-  $('st-reset').onclick = () => confirmBox('Przywrócić domyślny panel? Twój układ zostanie usunięty.', async () => {
-    const res = await api('/api/panel/reset', {});
-    if (res.ok) { S.panel = res.panel; S.page = 0; if (S.edit) exitEdit(false); else renderPage(); toast('Przywrócono domyślny panel'); }
   });
-});
+}
+$('btn-update').addEventListener('click', () => openUpdates());
 
 /* --- powiadomienia --------------------------------------------------------- */
 let toastTimer = null;
-function toast(text, kind, sticky) {
+function toast(text, kind, sticky, action) {
   const t = $('toast');
   t.className = 'toast show' + (kind ? ' ' + kind : '');
-  t.innerHTML = '<span>' + esc(text) + '</span>' + (sticky ? '<button class="btn primary" id="toast-ok">OK</button>' : '');
+  t.innerHTML = '<span>' + esc(text) + '</span>' + (action ? '<button class="btn" id="toast-act">' + esc(action[0]) + '</button>' : '') +
+    (sticky ? '<button class="btn primary" id="toast-ok">OK</button>' : '');
   clearTimeout(toastTimer);
   const hide = () => { t.className = 'toast'; };
   if (sticky) $('toast-ok').onclick = hide;
+  if (action) $('toast-act').onclick = () => { hide(); action[1](); };
   toastTimer = setTimeout(hide, sticky ? 60000 : 3200);
 }
 
@@ -1041,8 +1202,24 @@ function onState(s) {
   if (s.flash && s.flash.ts > S.lastFlash) {
     const fresh = Date.now() / 1000 - s.flash.ts < 90;
     S.lastFlash = s.flash.ts;
-    if (fresh) { if (S.asleep) wake(); toast(s.flash.text, s.flash.kind, s.flash.kind === 'timer'); }
+    if (fresh) {
+      if (S.asleep && s.flash.kind === 'timer') wake();
+      if (s.flash.kind === 'update') toast(s.flash.text, 'update', true, ['Zobacz', () => openUpdates()]);
+      else toast(s.flash.text, s.flash.kind, s.flash.kind === 'timer');
+    }
   }
+  if (s.version) {
+    if (S.version && S.version !== s.version) { toast('Zaktualizowano do ' + s.version + ', odświeżam panel…', 'update'); setTimeout(() => location.reload(), 1500); }
+    S.version = s.version;
+  }
+  const u = s.update || {};
+  const ub = $('btn-update');
+  ub.hidden = !(u.available || u.runner === 'running' || u.runner === 'queued' || u.runner === 'error');
+  ub.textContent = u.runner === 'running' || u.runner === 'queued' ? 'Aktualizuję…' : u.runner === 'error' ? 'Aktualizacja: błąd' : 'Aktualizacja';
+  ub.classList.toggle('bad', u.runner === 'error');
+  if (S.lastRunner === 'running' && u.runner === 'error') toast('Aktualizacja nieudana, działa poprzednia wersja', 'err', true, ['Szczegóły', () => openUpdates()]);
+  S.lastRunner = u.runner || '';
+  if (S.popup && !$('modal').hidden && Date.now() > S.holdUntil) $('modal-body').innerHTML = deviceHtml(S.popup);
   const v = s.voice && s.voice.state;
   if (S.asleep && (v === 'listening' || v === 'speaking')) wake(false);
   renderBodies();

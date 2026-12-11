@@ -64,6 +64,7 @@ hubctl - DomHub
   Aktualizacja
     hubctl update            pobierz najnowsza wersje z GitHuba i zainstaluj
     hubctl version           zainstalowana wersja
+    hubctl update-log        log aktualizacji z panelu (testy, instalacja, ewentualny powrot)
 
   Konfiguracja
     hubctl edit              edycja config.toml, potem restart uslugi
@@ -158,6 +159,8 @@ print("IP:", s["ip"])' ;;
   update)
     [ -f /opt/domhub/src/bootstrap.sh ] || { echo "Brak /opt/domhub/src - zainstaluj komenda z README"; exit 1; }
     sudo bash /opt/domhub/src/bootstrap.sh ;;
+  update-log) tail -n "${1:-80}" /var/lib/domhub/update.log 2>/dev/null || echo "Brak logu (nie bylo aktualizacji z panelu)"
+    cat /var/lib/domhub/update.status 2>/dev/null; echo ;;
   version) cat /opt/domhub/VERSION 2>/dev/null || echo "nieznana (instalacja spoza GitHuba)" ;;
   tuya-scan) cd /etc/domhub && "$PY" -m tinytuya scan ;;
   devices)
@@ -231,6 +234,9 @@ EOF
     out="/tmp/domhub-diag.txt"
     {
       sec "System"; grep PRETTY_NAME /etc/os-release; uname -r; echo "DomHub: $(cat /opt/domhub/VERSION 2>/dev/null)"
+      sec "Aktualizacje"; cat /var/lib/domhub/update.status 2>/dev/null; echo
+      systemctl is-enabled domhub-update.path 2>&1 | sed 's/^/domhub-update.path: /'
+      tail -n 15 /var/lib/domhub/update.log 2>/dev/null
       cat /sys/class/dmi/id/product_name 2>/dev/null; grep -m1 'model name' /proc/cpuinfo
       free -h | sed -n 1,3p; df -h / | tail -1; uptime
       sec "Siec"; ip -4 -br addr | grep -v '^lo'

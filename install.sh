@@ -187,9 +187,37 @@ TimeoutStopSec=20
 WantedBy=default.target
 EOF
 ln -sf "$unit_dir/domhub.service" "$unit_dir/default.target.wants/domhub.service"
+
+# Aktualizacje z panelu: usluga (uzytkownik) zapisuje /var/lib/domhub/update.request,
+# systemowa jednostka (root) widzi plik i uruchamia update-runner.sh (testy -> instalacja -> kontrola).
+echo "$HUB_USER" > /etc/domhub/hub_user
+install -m 755 "$SRC/update-runner.sh" /opt/domhub/update-runner.sh
+cat > /etc/systemd/system/domhub-update.path <<'EOF'
+[Unit]
+Description=DomHub - aktualizacja zlecona z panelu
+
+[Path]
+PathExists=/var/lib/domhub/update.request
+
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > /etc/systemd/system/domhub-update.service <<'EOF'
+[Unit]
+Description=DomHub - aktualizacja z GitHuba (testy, instalacja, kontrola)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/domhub/update-runner.sh
+Nice=10
+TimeoutStartSec=45min
+EOF
 chown -R "$HUB_USER:$HUB_USER" "$HUB_HOME/.config/systemd"
 loginctl enable-linger "$HUB_USER"
 systemctl daemon-reload
+systemctl enable --now domhub-update.path >/dev/null 2>&1 || warn "Nie wlaczono aktualizacji z panelu (domhub-update.path)"
 if [ -S "/run/user/$HUB_UID/bus" ]; then
   as_user() { sudo -u "$HUB_USER" XDG_RUNTIME_DIR="/run/user/$HUB_UID" \
               DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$HUB_UID/bus" "$@"; }

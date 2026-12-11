@@ -12,7 +12,8 @@ Domowe centrum dowodzenia na starym Chromebooku (Lenovo ThinkPad Yoga 11e, Debia
 ### 1. Pendrive z Debianem (na komputerze z Windows)
 
 1. Pobierz **amd64 netinst** ze strony https://www.debian.org/distrib/netinst (np. `debian-13.8.0-amd64-netinst.iso`).
-2. Nagraj obraz programem [Rufus](https://rufus.ie). Gdy Rufus zapyta o tryb, wybierz **DD**.
+2. Nagraj obraz programem [Rufus](https://rufus.ie). Gdy Rufus zapyta o tryb, wybierz **ISO** (sprawdzone na tym Chromebooku; w trybie DD instalator zgłosił „Ustalenie nazwy kodowej wydania nie powiodło się”).
+3. **Ważne dla tego Chromebooka (Braswell):** przy starcie instalatora zaznacz *Install*, naciśnij **e**, na końcu linii `linux …` za `---` dopisz `sdhci.debug_quirks2=4` i uruchom **Ctrl+X**. Bez tego dysk eMMC zawiesza się w trakcie instalacji („mmc0: Timeout waiting for hardware interrupt”, „debootstrap zakończył się błędem 1”). Parametr trafia też do zainstalowanego systemu.
 
 ### 2. Instalacja Debiana na Chromebooku (ok. 20-30 min, kasuje cały dysk)
 

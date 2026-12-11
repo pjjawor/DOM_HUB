@@ -1,0 +1,11 @@
+# DomHub - zasady pracy w tym repo
+
+- Repo jest PUBLICZNE. Nigdy nie commituj sekretow: devices.json (klucze Tuya), config.toml, hasel Wi-Fi,
+  klucza Gemini, sheet_secret. Sekrety zyja tylko na Chromebooku w /etc/domhub. Pilnuje tego .gitignore i CI.
+- Stan projektu, decyzje i architektura: plik 00-ustalenia-projektu.md w projekcie claude.ai
+  "DomHub - Chromebook i zuzycie pradu". Kontrakt paczki do Apps Script: KOLEKTOR.md.
+- Zasady: Chromebook mierzy (parametry fizyczne), arkusz Google interpretuje (zlotowki). Bez dodatkowego serwera.
+- Przed commitem: python -I tests/test_energy.py && python -I tests/test_hub.py ; bash -n na skryptach.
+  Te same testy uruchamia GitHub Actions (.github/workflows/testy.yml) przy kazdym pushu.
+- Komunikaty i komentarze po polsku bez ogonkow w kodzie (konsola Chromebooka), interfejs panelu z ogonkami.
+- Mow wprost, co jest przetestowane, a co nie (prawdziwy sprzet: Chromebook Lenovo Yoga 11e, gniazdka Gosund SP6 Tuya 3.5).

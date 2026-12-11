@@ -1,0 +1,20 @@
+# --- SEKRETY: nigdy do repozytorium (repo jest publiczne) ---
+devices.json
+tinytuya.json
+tuya-raw.json
+snapshot.json
+config.toml
+*.key
+*.pem
+.env
+secrets*
+# --- dane i smieci ---
+*.db
+*.db-wal
+*.db-shm
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.zip
+.DS_Store

@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+# hubctl - obsluga i diagnostyka DomHub. Uruchamiaj jako zwykly uzytkownik (takze przez SSH).
+set -u
+CFG=/etc/domhub/config.toml
+PY=/opt/domhub/venv/bin/python
+PORT="$(grep -E '^\s*port\s*=' "$CFG" 2>/dev/null | head -1 | grep -oE '[0-9]+' || true)"
+API="http://127.0.0.1:${PORT:-8080}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+
+post() {
+  curl -s -m 600 -X POST "$API$1" -H 'Content-Type: application/json' -d "$2" | "$PY" -c '
+import json,sys
+raw=sys.stdin.read()
+try: print(json.dumps(json.loads(raw), ensure_ascii=False))
+except Exception: print(raw or "Usluga nie odpowiada")'
+}
+json_text() { "$PY" -c 'import json,sys; print(json.dumps({"text": sys.argv[1], "speak": sys.argv[2]=="1"}))' "$1" "$2"; }
+sec() { echo; echo "===== $* ====="; }
+
+energy_status() {
+  curl -s -m 10 "$API/api/energy/status" | "$PY" -c '
+import json,sys
+try: s=json.load(sys.stdin)
+except Exception: print("Usluga nie odpowiada"); sys.exit(1)
+if not s.get("ok"): print(s.get("error")); sys.exit(1)
+print("Baza: %s%s" % (s["db"], "  [SYMULACJA]" if s["simulate"] else ""))
+print("Odczyt co %d s, przedzialy %d min, wysylka co %d min, probki: %s" % (
+    s["poll_seconds"], s["resolution_min"], s["send_minutes"],
+    "bez limitu" if not s["samples_keep_days"] else "%d dni" % s["samples_keep_days"]))
+print("Zrodla:", ", ".join(s["sources"]), (" | Shelly: " + ", ".join(s["shelly_hosts"])) if s["shelly_hosts"] else "")
+d=s["disk"]; print("Dysk: wolne %s MB, baza %s MB%s" % (d["free_mb"], d["db_mb"], "  [MALO MIEJSCA]" if d["low"] else ""))
+sh=s["sheet"]
+if not sh["configured"]: print("Arkusz: nie skonfigurowany (sheet_url w hubctl edit)")
+else:
+    import datetime as dt
+    last = dt.datetime.fromtimestamp(sh["last_ok"]).strftime("%Y-%m-%d %H:%M") if sh["last_ok"] else "jeszcze nie"
+    print("Arkusz: ostatnia udana wysylka %s, do wyslania %d wierszy%s" % (
+        last, sh["pending"], ("\n  BLAD: " + sh["last_error"]) if sh["last_error"] else ""))
+print()
+print("%-44s %-22s %-7s %9s  %s" % ("ID", "NAZWA", "ZRODLO", "MOC", "OSTATNIA PROBKA"))
+for x in s["devices"]:
+    lv = x.get("live") or {}
+    p = ("%.1f W" % lv["power_w"]) if lv.get("ok") and lv.get("power_w") is not None else ("BRAK" if lv else "-")
+    print("%-44s %-22s %-7s %9s  %s" % (x["id"], x["name"][:22], x["source"], p, x["last_sample"]))'
+}
+
+usage() {
+cat <<'EOF'
+hubctl - DomHub
+
+  Stan i logi
+    hubctl status            stan uslugi i krotkie podsumowanie
+    hubctl logs [-f]         logi uslugi (-f = na zywo)
+    hubctl diag              pelna diagnostyka do wklejenia (klucze sa ukryte)
+    hubctl restart           restart uslugi
+    hubctl kiosk-restart     restart ekranu (X + Chromium)
+
+  Aktualizacja
+    hubctl update            pobierz najnowsza wersje z GitHuba i zainstaluj
+    hubctl version           zainstalowana wersja
+
+  Konfiguracja
+    hubctl edit              edycja config.toml, potem restart uslugi
+    hubctl rotate TRYB       obrot ekranu: normal | inverted | left | right
+    hubctl keyboard on|off   wlacz / wylacz wbudowana klawiature w panelu
+
+  Swiatla i gniazdka (Tuya)
+    hubctl import-devices P  wgraj devices.json (klucze) przyniesiony z komputera, np. /tmp/devices.json
+    hubctl tuya-wizard       pobranie kluczy lokalnych z konta Tuya (tworzy devices.json)
+    hubctl tuya-scan         skan sieci w poszukiwaniu urzadzen Tuya
+    hubctl devices           lista urzadzen widzianych przez panel
+    hubctl reload            ponowne wczytanie devices.json
+
+  Zuzycie pradu
+    hubctl energy            urzadzenia z pomiarem, moc teraz, stan bazy i arkusza
+    hubctl energy-send       wyslij zalegle dane do arkusza teraz
+    hubctl sheet-rebuild     odbuduj arkusz z danych na Chromebooku (np. po zmianie rozdzielczosci)
+
+  Glos i dzwiek
+    hubctl audio-setup       sterowniki dzwieku Chromebooka (jednorazowo; wybierz: sst)
+    hubctl mics              lista mikrofonow i glosnikow
+    hubctl mic-test          nagraj 4 s i odtworz
+    hubctl say "tekst"       powiedz tekst przez glosnik
+    hubctl cmd "polecenie"   wykonaj polecenie tak, jakby zostalo wypowiedziane
+    hubctl ask "pytanie"     to samo, ale odpowiedz tylko tekstem (test Gemini)
+    hubctl bt                parowanie glosnika Bluetooth
+
+  Sprzet
+    hubctl battery           stan baterii i ewentualny limit ladowania
+EOF
+}
+
+cmd="${1:-help}"; shift || true
+case "$cmd" in
+  status)
+    systemctl --user --no-pager status domhub.service | head -12
+    echo; curl -s -m 5 "$API/api/state" | "$PY" -c '
+import json,sys
+try: s=json.load(sys.stdin)
+except Exception: print("Usluga nie odpowiada na", "'"$API"'"); sys.exit(1)
+d=s["devices"]
+print("Urzadzenia: %d (online %d)%s" % (len(d), sum(e["online"] for e in d), "  [TRYB DEMO]" if s["demo"] else ""))
+print("Glos:", s["voice"]["state"], ("- "+s["voice"]["error"]) if s["voice"].get("error") else "")
+print("Gemini:", "klucz ustawiony" if s["gemini"] else "brak klucza")
+print("Pogoda:", "OK" if s["weather"] else "brak danych")
+e=s.get("energy")
+print("Prad:", ("%d urzadzen z pomiarem, razem %.1f W, do wyslania %d%s" % (e["devices"], e["power_w"], e["pending"],
+      "" if e["sheet_ok"] else ", BLAD WYSYLKI")) if e else "kolektor wylaczony")
+print("IP:", s["ip"])' ;;
+  logs)    journalctl --user -u domhub.service --no-pager ${1:+-f} -n 120 ;;
+  restart) systemctl --user restart domhub.service && echo "Usluga zrestartowana" ;;
+  stop)    systemctl --user stop domhub.service ;;
+  start)   systemctl --user start domhub.service ;;
+  kiosk-restart)
+    pkill -u "$(id -u)" -x Xorg && echo "Ekran uruchomi sie ponownie za kilka sekund" \
+      || echo "X nie dziala. Sprawdz: cat ~/.local/share/domhub-x.log" ;;
+  edit)
+    "${EDITOR:-nano}" "$CFG" && "$PY" -c 'import tomllib,sys; tomllib.load(open(sys.argv[1],"rb"))' "$CFG" \
+      && systemctl --user restart domhub.service && echo "Zapisano, usluga zrestartowana" \
+      || echo "BLAD skladni w config.toml - usluga NIE zostala zrestartowana. Popraw: hubctl edit" ;;
+  rotate)
+    case "${1:-}" in normal|inverted|left|right) ;; *) echo "Uzycie: hubctl rotate normal|inverted|left|right"; exit 1;; esac
+    sed -i "s/^ROTATE=.*/ROTATE=$1/" /etc/domhub/kiosk.env && "$0" kiosk-restart ;;
+  keyboard)
+    case "${1:-}" in on) v=0;; off) v=1;; *) echo "Uzycie: hubctl keyboard on|off"; exit 1;; esac
+    sed -i "s/^DISABLE_KEYBOARD=.*/DISABLE_KEYBOARD=$v/" /etc/domhub/kiosk.env && "$0" kiosk-restart ;;
+  tuya-wizard)
+    cd /etc/domhub || exit 1
+    echo "Przygotuj z platformy iot.tuya.com: Access ID, Access Secret, region (eu), ID dowolnego urzadzenia."
+    "$PY" -m tinytuya wizard
+    chmod 600 tinytuya.json tuya-raw.json devices.json 2>/dev/null
+    [ -f devices.json ] && post /api/reload '{}' ;;
+  import-devices)
+    f="${1:-}"; [ -f "$f" ] || { echo "Uzycie: hubctl import-devices /sciezka/devices.json"; exit 1; }
+    "$PY" -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); assert isinstance(d,list) and all("id" in x and "key" in x for x in d); print("Urzadzen w pliku:", len(d))' "$f" \
+      || { echo "To nie wyglada na devices.json z tinytuya wizard"; exit 1; }
+    install -m 600 "$f" /etc/domhub/devices.json && rm -f "$f" && echo "Zapisano /etc/domhub/devices.json (kopie w $f usunieto)"
+    post /api/reload '{}' ;;
+  update)
+    [ -f /opt/domhub/src/bootstrap.sh ] || { echo "Brak /opt/domhub/src - zainstaluj komenda z README"; exit 1; }
+    sudo bash /opt/domhub/src/bootstrap.sh ;;
+  version) cat /opt/domhub/VERSION 2>/dev/null || echo "nieznana (instalacja spoza GitHuba)" ;;
+  tuya-scan) cd /etc/domhub && "$PY" -m tinytuya scan ;;
+  devices)
+    curl -s -m 5 "$API/api/state" | "$PY" -c '
+import json,sys
+for e in json.load(sys.stdin)["devices"]:
+    print("%-26s %-22s %-10s %-7s %-8s %s" % (e["id"], e["name"][:22], e["room"][:10], e["kind"],
+          "online" if e["online"] else "OFFLINE", "ON" if e["on"] else "off"))' ;;
+  reload)  post /api/reload '{}' ;;
+  energy)  energy_status ;;
+  energy-send) echo "Wysylam..."; post /api/energy/send '{}' ;;
+  sheet-rebuild)
+    echo "Odbudowa: arkusz dostanie od nowa wszystkie przedzialy z Chromebooka (zakladki Godziny i 5 minut)."
+    read -r -p "Kontynuowac? [t/N] " a; [ "$a" = "t" ] || [ "$a" = "T" ] || exit 0
+    post /api/energy/rebuild '{}' ;;
+  audio-setup)
+    cd "$HOME" || exit 1
+    [ -d chromebook-linux-audio ] || git clone --depth 1 https://github.com/WeirdTreeThing/chromebook-linux-audio
+    cd chromebook-linux-audio && git pull -q; ./setup-audio
+    echo; echo "Teraz: sudo reboot, a potem: hubctl mic-test" ;;
+  mics)
+    sec "Karty (ALSA)"; aplay -l 2>&1 | grep -E '^card|^karta' ; arecord -l 2>&1 | grep -E '^card|^karta'
+    sec "PipeWire"; wpctl status 2>&1 | sed -n '/Audio/,/Video/p'
+    sec "Urzadzenia wejsciowe widziane przez panel (numer -> input_device)"
+    "$PY" -c 'import sounddevice as sd; [print(i, d["name"]) for i, d in enumerate(sd.query_devices()) if d["max_input_channels"] > 0]' 2>&1 ;;
+  mic-test)
+    f="$(mktemp --suffix=.wav)"; echo "Mow przez 4 sekundy..."
+    arecord -q -f S16_LE -r 16000 -c 1 -d 4 "$f" && echo "Odtwarzam..." && { pw-play "$f" 2>/dev/null || aplay -q "$f"; }
+    rm -f "$f" ;;
+  say)  post /api/say "$(json_text "${1:-test}" 1)" ;;
+  cmd)  post /api/command "$(json_text "${1:-}" 1)" ;;
+  ask)  post /api/command "$(json_text "${1:-}" 0)" ;;
+  bt)
+    cat <<'EOF'
+Wlacz w glosniku tryb parowania, potem wpisz po kolei w bluetoothctl:
+  power on
+  scan on            (poczekaj, az pojawi sie glosnik i jego adres XX:XX:...)
+  pair XX:XX:XX:XX:XX:XX
+  trust XX:XX:XX:XX:XX:XX
+  connect XX:XX:XX:XX:XX:XX
+  scan off
+  quit
+Potem: hubctl say "test glosnika"
+EOF
+    bluetoothctl ;;
+  battery)
+    for b in /sys/class/power_supply/BAT* /sys/class/power_supply/*bat*; do
+      [ -d "$b" ] || continue
+      echo "$b: $(cat "$b/status" 2>/dev/null), $(cat "$b/capacity" 2>/dev/null)%"
+      for f in charge_control_end_threshold charge_control_start_threshold; do
+        [ -f "$b/$f" ] && echo "  $f = $(cat "$b/$f")  (limit ladowania dostepny)"
+      done
+    done
+    ls /sys/class/power_supply/ 2>/dev/null ;;
+  diag)
+    out="/tmp/domhub-diag.txt"
+    {
+      sec "System"; grep PRETTY_NAME /etc/os-release; uname -r; echo "DomHub: $(cat /opt/domhub/VERSION 2>/dev/null)"
+      cat /sys/class/dmi/id/product_name 2>/dev/null; grep -m1 'model name' /proc/cpuinfo
+      free -h | sed -n 1,3p; df -h / | tail -1; uptime
+      sec "Siec"; ip -4 -br addr | grep -v '^lo'
+      sec "Usluga"; systemctl --user --no-pager status domhub.service 2>&1 | head -8
+      sec "Stan panelu"; curl -s -m 5 "$API/api/state" | "$PY" -c '
+import json,sys
+try:
+    s=json.load(sys.stdin); s.pop("weather",None)
+    print(json.dumps(s, ensure_ascii=False, indent=1))
+except Exception as e: print("brak odpowiedzi uslugi:", e)'
+      sec "Prad (kolektor)"; energy_status 2>&1
+      sec "Logi uslugi (ostatnie 60)"; journalctl --user -u domhub.service --no-pager -n 60 2>&1
+      sec "Log X (ostatnie 25)"; tail -n 25 "$HOME/.local/share/domhub-x.log" 2>&1
+      sec "Dzwiek"; aplay -l 2>&1 | head -8; arecord -l 2>&1 | head -8
+      wpctl status 2>&1 | sed -n '/Audio/,/Video/p' | head -30
+      sec "Jadro: dzwiek / dotyk"; sudo -n dmesg 2>/dev/null | grep -i -E 'sst|sof|snd|max98090|rt56|elan|atmel|touch' | tail -20 \
+        || echo "(dmesg wymaga sudo - pominieto)"
+      sec "Bluetooth"; bluetoothctl devices 2>&1 | head -8
+      sec "Podswietlenie"; for b in /sys/class/backlight/*; do echo "$b $(cat "$b/brightness")/$(cat "$b/max_brightness") $(ls -l "$b/brightness" | cut -d' ' -f1,3,4)"; done 2>&1
+      sec "Grupy"; id
+      sec "kiosk.env"; cat /etc/domhub/kiosk.env 2>&1
+      sec "config.toml (klucze ukryte)"; sed -E -e 's/^(\s*api_key\s*=\s*").+(")/\1***\2/' \
+        -e 's/^(\s*sheet_secret\s*=\s*").+(")/\1***\2/' -e 's#^(\s*sheet_url\s*=\s*").+(")#\1***\2#' "$CFG" 2>&1
+      sec "devices.json (klucze ukryte)"; "$PY" -c '
+import json
+try:
+    for d in json.load(open("/etc/domhub/devices.json")):
+        print({k: ("***" if k in ("key","uuid","mac","sn") else v) for k, v in d.items() if k in ("name","id","key","ip","version","category","product_name","product_id","sub")})
+except Exception as e: print("brak lub blad:", e)'
+    } > "$out" 2>&1
+    cat "$out"; echo; echo "Zapisano tez w $out" ;;
+  help|-h|--help|*) usage ;;
+esac

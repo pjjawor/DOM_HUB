@@ -1,0 +1,197 @@
+"""Mowa: nasluch (Vosk) i synteza (Piper, zapasowo espeak-ng)."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import math
+import os
+import queue
+import shutil
+import struct
+import tempfile
+import threading
+import time
+import wave
+from pathlib import Path
+
+log = logging.getLogger("domhub.speech")
+RATE = 16000
+
+
+def _player() -> list[str] | None:
+    if shutil.which("pw-play"):
+        return ["pw-play"]
+    if shutil.which("aplay"):
+        return ["aplay", "-q"]
+    return None
+
+
+class Speaker:
+    def __init__(self, cfg: dict):
+        self.mode = cfg.get("tts", "piper")
+        self.voice_path = Path(cfg.get("piper_voice", ""))
+        self._voice = None
+        self._lock = asyncio.Lock()
+        self._tmp = Path(tempfile.gettempdir()) / f"domhub-{os.getuid()}"
+        self._tmp.mkdir(exist_ok=True)
+        self._beep = self._tmp / "beep.wav"
+        self._make_beep()
+        if self.mode == "piper" and not self.voice_path.exists():
+            log.warning("Brak glosu Piper (%s) - uzywam espeak-ng", self.voice_path)
+            self.mode = "espeak"
+
+    def _make_beep(self):
+        with wave.open(str(self._beep), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(22050)
+            n = int(22050 * 0.12)
+            frames = b"".join(
+                struct.pack("<h", int(9000 * math.sin(2 * math.pi * 880 * i / 22050)
+                                      * min(1, i / 300, (n - i) / 300)))
+                for i in range(n))
+            w.writeframes(frames)
+
+    async def _play(self, path: Path):
+        cmd = _player()
+        if not cmd:
+            log.warning("Brak odtwarzacza (pw-play/aplay)")
+            return
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, str(path), stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL)
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=60)
+        except asyncio.TimeoutError:
+            proc.kill()
+
+    async def beep(self):
+        await self._play(self._beep)
+
+    def _synth_piper(self, text: str, out: Path):
+        from piper import PiperVoice
+        if self._voice is None:
+            self._voice = PiperVoice.load(str(self.voice_path))
+        with wave.open(str(out), "wb") as wav:
+            self._voice.synthesize_wav(text, wav)
+
+    async def say(self, text: str):
+        if self.mode == "off" or not text:
+            return
+        async with self._lock:
+            out = self._tmp / "say.wav"
+            try:
+                if self.mode == "piper":
+                    await asyncio.get_running_loop().run_in_executor(
+                        None, self._synth_piper, text, out)
+                    await self._play(out)
+                    return
+            except Exception as exc:  # noqa: BLE001
+                log.error("Piper: %s - przechodze na espeak-ng", exc)
+                self.mode = "espeak"
+            if shutil.which("espeak-ng"):
+                proc = await asyncio.create_subprocess_exec(
+                    "espeak-ng", "-v", "pl", "-s", "150", "-w", str(out), text,
+                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+                await proc.wait()
+                await self._play(out)
+            else:
+                log.warning("Brak espeak-ng - nie moge mowic")
+
+
+class VoiceListener(threading.Thread):
+    """Ciagly nasluch: slowo-klucz (gramatyka Vosk) -> polecenie (pelny slownik)."""
+
+    def __init__(self, cfg: dict, callback):
+        super().__init__(daemon=True, name="voice")
+        self.cfg = cfg
+        self.callback = callback
+        self.wake_words = [w.lower().strip() for w in cfg.get("wake_words", []) if w.strip()]
+        self.muted = False
+        self.problem = ""
+        self._halt = threading.Event()
+        self._ptt = threading.Event()
+
+    def available(self) -> bool:
+        if not Path(self.cfg["model_dir"]).is_dir():
+            self.problem = f"brak modelu Vosk w {self.cfg['model_dir']}"
+            return False
+        try:
+            import sounddevice  # noqa: F401
+            import vosk  # noqa: F401
+        except Exception as exc:  # noqa: BLE001
+            self.problem = f"brak bibliotek glosu: {exc}"
+            return False
+        return True
+
+    def push_to_talk(self):
+        self._ptt.set()
+
+    def stop(self):
+        self._halt.set()
+
+    def run(self):
+        while not self._halt.is_set():
+            try:
+                self._listen()
+            except Exception as exc:  # noqa: BLE001
+                log.error("Nasluch przerwany: %s - ponawiam za 15 s", exc)
+                self.callback("error", f"mikrofon: {exc}")
+                time.sleep(15)
+
+    def _listen(self):
+        import sounddevice as sd
+        import vosk
+        vosk.SetLogLevel(-1)
+        model = vosk.Model(self.cfg["model_dir"])
+        grammar = json.dumps(self.wake_words + ["[unk]"], ensure_ascii=False)
+        wake = vosk.KaldiRecognizer(model, RATE, grammar)
+        audio: queue.Queue[bytes] = queue.Queue(maxsize=200)
+
+        def on_audio(indata, frames, t, status):  # noqa: ARG001
+            try:
+                audio.put_nowait(bytes(indata))
+            except queue.Full:
+                pass
+
+        device = self.cfg.get("input_device") or None
+        if isinstance(device, str) and device.isdigit():
+            device = int(device)
+        with sd.RawInputStream(samplerate=RATE, blocksize=4000, dtype="int16", channels=1,
+                               device=device, callback=on_audio):
+            log.info("Nasluch aktywny, slowa-klucze: %s", ", ".join(self.wake_words))
+            self.callback("ready")
+            cmd, deadline = None, 0.0
+            while not self._halt.is_set():
+                try:
+                    data = audio.get(timeout=1)
+                except queue.Empty:
+                    continue
+                if self.muted:
+                    continue
+                if cmd is None:
+                    if wake.AcceptWaveform(data):
+                        heard = json.loads(wake.Result()).get("text", "")
+                    else:
+                        heard = json.loads(wake.PartialResult()).get("partial", "")
+                    if self._ptt.is_set() or any(w in heard for w in self.wake_words):
+                        self._ptt.clear()
+                        wake.Reset()
+                        self.callback("wake")
+                        time.sleep(0.25)  # nie nagrywaj wlasnego sygnalu
+                        while not audio.empty():
+                            audio.get_nowait()
+                        cmd = vosk.KaldiRecognizer(model, RATE)
+                        deadline = time.time() + float(self.cfg.get("listen_seconds", 7))
+                else:
+                    text = None
+                    if cmd.AcceptWaveform(data):
+                        text = json.loads(cmd.Result()).get("text", "")
+                        if not text and time.time() < deadline:
+                            continue  # sama cisza - sluchaj dalej
+                    elif time.time() > deadline:
+                        text = json.loads(cmd.FinalResult()).get("text", "")
+                    if text is not None:
+                        cmd = None
+                        self.callback("command", text)

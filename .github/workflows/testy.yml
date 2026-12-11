@@ -1,0 +1,33 @@
+name: testy
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  testy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"   # jak w Debianie 13
+      - name: Biblioteki
+        run: pip install "aiohttp>=3.9" "tinytuya>=1.17" "zeroconf>=0.130"
+      - name: Skladnia Pythona
+        run: python -m py_compile app/*.py tests/*.py
+      - name: Skladnia skryptow
+        run: for f in bootstrap.sh install.sh hubctl kiosk/*.sh; do bash -n "$f" && echo "OK $f"; done
+      - name: ShellCheck (tylko bledy)
+        run: shellcheck -S error bootstrap.sh install.sh hubctl kiosk/*.sh
+      - name: Konfiguracja przykladowa sie wczytuje
+        run: python -c "import tomllib; tomllib.load(open('config.example.toml','rb')); print('OK')"
+      - name: Brak sekretow w repo
+        run: |
+          ! git ls-files | grep -E '(^|/)(devices\.json|tinytuya\.json|config\.toml|snapshot\.json)$'
+      - name: Testy kolektora pradu
+        run: python -I tests/test_energy.py
+      - name: Test calej uslugi
+        run: python -I tests/test_hub.py

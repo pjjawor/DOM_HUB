@@ -1,0 +1,66 @@
+# DomHub - konfiguracja. Edycja: hubctl edit   (zapis + restart uslugi)
+
+[general]
+port = 8080
+bind = "127.0.0.1"          # panel dostepny tylko lokalnie; z komputera uzyj tunelu SSH
+city = "Poznań"
+latitude = 52.4064
+longitude = 16.9252
+
+[screen]
+idle_seconds = 180          # po ilu sekundach bez dotyku zgasic ekran (0 = nigdy)
+brightness_day = 80         # jasnosc w dzien, procent
+brightness_night = 15       # jasnosc w nocy, procent
+night_start = "22:30"
+night_end = "06:30"
+
+[voice]
+enabled = true
+wake_words = ["hej domu", "komputer"]   # slowa musza byc zwyklymi polskimi wyrazami
+listen_seconds = 7          # ile sekund czekac na polecenie po slowie-kluczu
+input_device = ""           # puste = domyslny mikrofon; numer lub nazwa z: hubctl mics
+tts = "piper"               # piper (ladny glos) | espeak (szybki, robotyczny) | off
+piper_voice = "/var/lib/domhub/piper/pl_PL-gosia-medium.onnx"
+
+[gemini]
+api_key = ""                # klucz z https://aistudio.google.com/apikey ; puste = bez rozmowy
+model = "gemini-3.1-flash-lite"
+
+[tuya]
+devices_file = "/etc/domhub/devices.json"   # tworzy go: hubctl tuya-wizard
+updatedps = true            # prosba o swiezy pomiar mocy przed odczytem (czesc gniazdek tego wymaga)
+
+# Zuzycie pradu. Kazde urzadzenie z pomiarem mocy jest zliczane automatycznie od pierwszego odczytu.
+[energy]
+enabled = true
+poll_seconds = 20               # co ile sekund odczyt wszystkich urzadzen (panel i pomiar)
+sheet_resolution_minutes = 5    # zakladka "5 minut" w arkuszu: 1,2,3,4,5,6,10,12,15,20,30 lub 60
+                                # po zmianie: hubctl sheet-rebuild (przelicza historie z probek)
+send_minutes = 5                # co ile minut wysylac aktualizacje do arkusza
+samples_keep_days = 0           # ile dni trzymac probki na Chromebooku; 0 = bez limitu (~0,5 GB/rok)
+                                # kasowane sa tylko probki, ktorych przedzialy arkusz potwierdzil
+min_free_mb = 500               # ostrzezenie, gdy na dysku zostanie mniej
+sheet_url = ""                  # adres Web App z Apps Script (konczy sie na /exec); puste = bez wysylki
+sheet_secret = ""               # tajny klucz, ten sam co w Apps Script
+on_threshold_w = 2.0            # od ilu W liczyc "czas pracy" urzadzenia
+ignore = []                     # urzadzenia do pominiecia, np. ["tuya:bf123..."] (id z: hubctl energy)
+simulate = false                # true = udawane urzadzenia do testu arkusza (osobna baza energy-sim.db)
+
+[energy.shelly]                 # gniazdka Shelly (lokalne HTTP)
+enabled = true
+discover = true                 # wykrywanie w sieci (mDNS)
+hosts = []                      # albo recznie adresy, np. ["192.168.1.50"]
+
+# Wlasne nazwy i pokoje. Identyfikatory urzadzen pokaze: hubctl devices
+# [devices."bf1234567890abcdefghij"]
+# name = "Lampa sufitowa"
+# room = "Pokój"
+# type = "bulb"             # bulb | switch (tylko gdy wykrylo zle)
+# hidden = false
+# Pomiar mocy Tuya - tylko gdy automatyka (devices.json) wykryje zle:
+# power_dps = "19"          # ktory DPS to moc
+# power_scale = 10          # przez ile podzielic, zeby dostac W
+# voltage_dps = "20"
+# voltage_scale = 10
+# current_dps = "18"
+# current_scale = 1000      # mA -> A

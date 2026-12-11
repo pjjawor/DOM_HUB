@@ -1,0 +1,831 @@
+#!/usr/bin/env python3
+"""DomHub - domowe centrum dowodzenia.
+
+Jedna usluga: serwuje panel dotykowy, steruje urzadzeniami Tuya po sieci
+lokalnej, pobiera pogode, obsluguje glos (Vosk), rozmowe (Gemini API) i mowe
+(Piper / espeak-ng), podswietlenie ekranu oraz kolektor zuzycia pradu (energy.py).
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import socket
+import sys
+import time
+import tomllib
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from pathlib import Path
+
+from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
+
+import energy
+import intents
+from speech import Speaker, VoiceListener
+
+log = logging.getLogger("domhub")
+HERE = Path(__file__).resolve().parent
+
+DEFAULTS = {
+    "general": {"port": 8080, "bind": "127.0.0.1", "city": "Poznań",
+                "latitude": 52.4064, "longitude": 16.9252},
+    "screen": {"idle_seconds": 180, "brightness_day": 80, "brightness_night": 15,
+               "night_start": "22:30", "night_end": "06:30"},
+    "voice": {"enabled": True, "wake_words": ["hej domu", "komputer"],
+              "listen_seconds": 7, "input_device": "",
+              "model_dir": "/var/lib/domhub/vosk/vosk-model-small-pl-0.22",
+              "tts": "piper", "piper_voice": "/var/lib/domhub/piper/pl_PL-gosia-medium.onnx"},
+    "gemini": {"api_key": "", "model": "gemini-3.1-flash-lite"},
+    "tuya": {"devices_file": "/etc/domhub/devices.json", "poll_seconds": 20, "updatedps": True},
+    "energy": {},
+    "devices": {},
+}
+
+
+def load_config(path: Path) -> dict:
+    cfg = json.loads(json.dumps(DEFAULTS))
+    if path.exists():
+        with open(path, "rb") as fh:
+            user = tomllib.load(fh)
+        for section, values in user.items():
+            if isinstance(values, dict) and isinstance(cfg.get(section), dict):
+                cfg[section].update(values)
+            else:
+                cfg[section] = values
+    else:
+        log.warning("Brak pliku konfiguracji %s - uzywam wartosci domyslnych", path)
+    cfg["energy"] = energy.merged_config(cfg.get("energy"))
+    return cfg
+
+
+# --------------------------------------------------------------------------
+# Urzadzenia Tuya
+# --------------------------------------------------------------------------
+BULB_CATEGORIES = {"dj", "dd", "fwd", "dc", "xdd", "tgq", "tgkg"}
+PLUG_CATEGORIES = {"cz", "pc"}   # gniazdka i listwy - moga miec pomiar mocy
+
+
+class TuyaDevice:
+    """Jedno fizyczne urzadzenie. Moze wystawiac kilka encji (np. listwa)."""
+
+    def __init__(self, raw: dict, override: dict, updatedps: bool = True):
+        self.id = raw["id"]
+        self.key = raw.get("key", "")
+        self.name = override.get("name") or raw.get("name") or self.id
+        self.room = override.get("room", "")
+        self.hidden = bool(override.get("hidden", False))
+        self.category = raw.get("category", "")
+        self.forced_kind = override.get("type", "")
+        self.ip = raw.get("ip") or None
+        self.mapping = raw.get("mapping") if isinstance(raw.get("mapping"), dict) else {}
+        try:
+            self.version = float(raw.get("version") or 3.3)
+        except (TypeError, ValueError):
+            self.version = 3.3
+        self.dps: dict = {}
+        self.online = False
+        self.kind = self.forced_kind or ("bulb" if self.category in BULB_CATEGORIES else "switch")
+        self.bulb_type = "B"
+        self._dev = None
+        # DPS pomiaru (moc, napiecie, prad) - do prosby o swiezy odczyt przed status()
+        dm = energy.TuyaSource.dps_map(self.mapping, override)
+        self.meter_dps = [int(d) for d, _ in dm.values() if str(d).isdigit()]
+        self.power_dps = dm["power"][0]
+        self.updatedps = updatedps
+
+    def _device(self):
+        import tinytuya
+        if self._dev is None:
+            if self.ip:
+                dev = tinytuya.Device(self.id, self.ip, self.key, version=self.version)
+            else:  # brak IP w devices.json - tinytuya znajdzie urzadzenie w sieci
+                dev = tinytuya.Device(self.id, None, self.key)
+            dev.set_socketTimeout(3)
+            dev.set_socketRetryLimit(1)
+            dev.set_socketPersistent(False)
+            self._dev = dev
+        return self._dev
+
+    def _maybe_meter(self) -> bool:
+        return self.power_dps in self.dps or (not self.dps and self.category in PLUG_CATEGORIES)
+
+    # --- wywolania blokujace, uruchamiane w puli watkow -------------------
+    def poll(self):
+        try:
+            dev = self._device()
+            if self.updatedps and self.meter_dps and self._maybe_meter():
+                try:  # czesc gniazdek odswieza moc dopiero na prosbe
+                    dev.updatedps(self.meter_dps, nowait=True)
+                except Exception:  # noqa: BLE001
+                    pass
+            res = dev.status()
+        except Exception as exc:  # noqa: BLE001
+            res = {"Error": str(exc)}
+        if isinstance(res, dict) and isinstance(res.get("dps"), dict):
+            self.dps.update({str(k): v for k, v in res["dps"].items()})
+            self.online = True
+            self._classify()
+        else:
+            self.online = False
+            self._dev = None
+            log.debug("Tuya %s: brak odpowiedzi: %s", self.name, res)
+
+    def _classify(self):
+        if self.forced_kind:
+            self.kind = self.forced_kind
+        elif self.category in PLUG_CATEGORIES:
+            self.kind = "switch"
+        elif "20" in self.dps and isinstance(self.dps.get("20"), bool):
+            self.kind = "bulb"
+        elif self.category in BULB_CATEGORIES:
+            self.kind = "bulb"
+        else:
+            self.kind = "switch"
+        if self.kind == "bulb":
+            self.bulb_type = "B" if "20" in self.dps else "A"
+
+    def write(self, values: dict):
+        try:
+            dev = self._device()
+            if len(values) == 1:
+                (k, v), = values.items()
+                res = dev.set_value(k, v)
+            else:
+                res = dev.set_multiple_values(values)
+            if isinstance(res, dict) and res.get("Error"):
+                raise RuntimeError(res["Error"])
+            self.dps.update({str(k): v for k, v in values.items()})
+            self.online = True
+        except Exception as exc:  # noqa: BLE001
+            self.online = False
+            self._dev = None
+            raise RuntimeError(f"{self.name}: {exc}") from exc
+
+    # --- mapowanie na encje panelu ----------------------------------------
+    def _bulb_map(self):
+        if self.bulb_type == "B":
+            return {"sw": "20", "bri": "22", "lo": 10, "hi": 1000, "mode": "21"}
+        return {"sw": "1", "bri": "2" if isinstance(self.dps.get("2"), int) else "3",
+                "lo": 25, "hi": 255, "mode": None}
+
+    def entities(self) -> list[dict]:
+        if self.hidden:
+            return []
+        base = {"device": self.id, "room": self.room, "online": self.online}
+        if self.kind == "bulb":
+            m = self._bulb_map()
+            raw = self.dps.get(m["bri"])
+            bri = None
+            if isinstance(raw, int):
+                bri = round((raw - m["lo"]) * 100 / (m["hi"] - m["lo"]))
+                bri = max(1, min(100, bri))
+            return [dict(base, id=self.id, name=self.name, kind="bulb",
+                         on=bool(self.dps.get(m["sw"], False)), brightness=bri)]
+        gangs = [k for k in ("1", "2", "3", "4", "5", "6", "7", "8")
+                 if isinstance(self.dps.get(k), bool)] or ["1"]
+        out = []
+        for g in gangs:
+            name = self.name if len(gangs) == 1 else f"{self.name} {g}"
+            out.append(dict(base, id=f"{self.id}:{g}" if len(gangs) > 1 else self.id,
+                            name=name, kind="switch", on=bool(self.dps.get(g, False)),
+                            brightness=None))
+        return out
+
+    def command(self, entity_id: str, on=None, brightness=None) -> dict:
+        values: dict = {}
+        if self.kind == "bulb":
+            m = self._bulb_map()
+            if brightness is not None:
+                pct = max(1, min(100, int(brightness)))
+                values[m["bri"]] = round(m["lo"] + pct * (m["hi"] - m["lo"]) / 100)
+                if m["mode"] and self.dps.get(m["mode"]) not in (None, "white"):
+                    values[m["mode"]] = "white"
+                if on is None:
+                    on = True
+            if on is not None:
+                values[m["sw"]] = bool(on)
+        else:
+            gang = entity_id.split(":", 1)[1] if ":" in entity_id else "1"
+            if on is not None:
+                values[gang] = bool(on)
+        return values
+
+
+class DemoDevice:
+    """Udawane urzadzenie - panel dziala, zanim podlaczysz prawdziwe swiatla."""
+
+    def __init__(self, dev_id, name, room, kind):
+        self.id, self.name, self.room, self.kind = dev_id, name, room, kind
+        self.on, self.bri, self.online, self.hidden = False, 70, True, False
+
+    def poll(self):
+        pass
+
+    def entities(self):
+        return [{"device": self.id, "id": self.id, "name": self.name, "room": self.room,
+                 "kind": self.kind, "online": True, "on": self.on,
+                 "brightness": self.bri if self.kind == "bulb" else None}]
+
+    def command(self, entity_id, on=None, brightness=None):
+        if brightness is not None and self.kind == "bulb":
+            self.bri = max(1, min(100, int(brightness)))
+            on = True if on is None else on
+        if on is not None:
+            self.on = bool(on)
+        return {}
+
+    def write(self, values):
+        pass
+
+
+class DeviceManager:
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+        self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="tuya")
+        self.devices: dict[str, TuyaDevice | DemoDevice] = {}
+        self.locks: dict[str, asyncio.Lock] = {}
+        self.demo = False
+        self.load()
+
+    def load(self):
+        path = Path(self.cfg["tuya"]["devices_file"])
+        overrides = self.cfg.get("devices", {})
+        self.devices.clear()
+        raw_list = []
+        if path.exists():
+            try:
+                raw_list = json.loads(path.read_text(encoding="utf-8"))
+            except Exception as exc:  # noqa: BLE001
+                log.error("Nie moge wczytac %s: %s", path, exc)
+        for raw in raw_list:
+            if not isinstance(raw, dict) or not raw.get("id") or not raw.get("key"):
+                continue
+            if raw.get("sub"):  # urzadzenia Zigbee za bramka - nieobslugiwane lokalnie
+                continue
+            dev = TuyaDevice(raw, overrides.get(raw["id"], {}),
+                             updatedps=bool(self.cfg["tuya"].get("updatedps", True)))
+            self.devices[dev.id] = dev
+        self.demo = not self.devices
+        if self.demo:
+            log.warning("Brak urzadzen w %s - tryb demo", path)
+            for d in (DemoDevice("demo1", "Lampa sufitowa", "Pokój", "bulb"),
+                      DemoDevice("demo2", "Lampka biurko", "Pokój", "bulb"),
+                      DemoDevice("demo3", "Kinkiet", "Sypialnia", "bulb"),
+                      DemoDevice("demo4", "Gniazdko", "Kuchnia", "switch")):
+                self.devices[d.id] = d
+        self.locks = {i: asyncio.Lock() for i in self.devices}
+        log.info("Urzadzenia: %d%s", len(self.devices), " (demo)" if self.demo else "")
+
+    def entities(self) -> list[dict]:
+        out = []
+        for dev in self.devices.values():
+            out.extend(dev.entities())
+        return out
+
+    async def _run(self, fn, *args):
+        return await asyncio.get_running_loop().run_in_executor(self.pool, fn, *args)
+
+    async def poll_all(self):
+        async def one(dev):
+            async with self.locks[dev.id]:
+                await self._run(dev.poll)
+        await asyncio.gather(*(one(d) for d in list(self.devices.values())))
+
+    async def set(self, entity_id: str, on=None, brightness=None):
+        dev = self.devices.get(entity_id.split(":", 1)[0])
+        if dev is None:
+            raise KeyError(entity_id)
+        async with self.locks[dev.id]:
+            values = dev.command(entity_id, on=on, brightness=brightness)
+            if values:
+                await self._run(dev.write, values)
+
+    async def set_many(self, entity_ids, on=None, brightness=None) -> list[str]:
+        results = await asyncio.gather(
+            *(self.set(e, on=on, brightness=brightness) for e in entity_ids),
+            return_exceptions=True)
+        return [str(r) for r in results if isinstance(r, Exception)]
+
+
+# --------------------------------------------------------------------------
+# Pogoda (Open-Meteo, bez klucza)
+# --------------------------------------------------------------------------
+WMO = {0: ("Bezchmurnie", "☀️"), 1: ("Prawie bezchmurnie", "🌤️"), 2: ("Częściowe zachmurzenie", "⛅"),
+       3: ("Pochmurno", "☁️"), 45: ("Mgła", "🌫️"), 48: ("Mgła osadzająca szadź", "🌫️"),
+       51: ("Lekka mżawka", "🌦️"), 53: ("Mżawka", "🌦️"), 55: ("Gęsta mżawka", "🌧️"),
+       56: ("Marznąca mżawka", "🌧️"), 57: ("Marznąca mżawka", "🌧️"),
+       61: ("Lekki deszcz", "🌦️"), 63: ("Deszcz", "🌧️"), 65: ("Ulewny deszcz", "🌧️"),
+       66: ("Marznący deszcz", "🌧️"), 67: ("Marznący deszcz", "🌧️"),
+       71: ("Lekki śnieg", "🌨️"), 73: ("Śnieg", "🌨️"), 75: ("Intensywny śnieg", "❄️"),
+       77: ("Ziarnisty śnieg", "🌨️"), 80: ("Przelotny deszcz", "🌦️"), 81: ("Przelotny deszcz", "🌧️"),
+       82: ("Gwałtowne ulewy", "⛈️"), 85: ("Przelotny śnieg", "🌨️"), 86: ("Śnieżyca", "❄️"),
+       95: ("Burza", "⛈️"), 96: ("Burza z gradem", "⛈️"), 99: ("Burza z gradem", "⛈️")}
+DAYS = ["pon.", "wt.", "śr.", "czw.", "pt.", "sob.", "niedz."]
+
+
+class Weather:
+    def __init__(self, cfg):
+        self.cfg = cfg["general"]
+        self.data: dict | None = None
+        self.fetched = 0.0
+
+    async def refresh(self, session: ClientSession):
+        params = {
+            "latitude": self.cfg["latitude"], "longitude": self.cfg["longitude"],
+            "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,relative_humidity_2m",
+            "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+            "timezone": "auto", "forecast_days": 5}
+        try:
+            async with session.get("https://api.open-meteo.com/v1/forecast", params=params) as resp:
+                resp.raise_for_status()
+                raw = await resp.json()
+            cur, daily = raw["current"], raw["daily"]
+            desc, icon = WMO.get(cur["weather_code"], ("", "🌡️"))
+            days = []
+            for i, date in enumerate(daily["time"]):
+                d_desc, d_icon = WMO.get(daily["weather_code"][i], ("", "🌡️"))
+                wd = datetime.strptime(date, "%Y-%m-%d").weekday()
+                days.append({"day": "dziś" if i == 0 else DAYS[wd], "icon": d_icon, "desc": d_desc,
+                             "max": round(daily["temperature_2m_max"][i]),
+                             "min": round(daily["temperature_2m_min"][i]),
+                             "rain": daily["precipitation_probability_max"][i]})
+            self.data = {"city": self.cfg["city"], "temp": round(cur["temperature_2m"]),
+                         "feels": round(cur["apparent_temperature"]), "desc": desc, "icon": icon,
+                         "wind": round(cur["wind_speed_10m"]), "humidity": cur["relative_humidity_2m"],
+                         "days": days}
+            self.fetched = time.time()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Pogoda: %s", exc)
+
+    def spoken(self) -> str:
+        w = self.data
+        if not w:
+            return "Nie mam teraz danych o pogodzie."
+        text = f"{w['city']}: {w['temp']} stopni, odczuwalna {w['feels']}. {w['desc']}."
+        if len(w["days"]) > 1:
+            t = w["days"][1]
+            text += f" Jutro od {t['min']} do {t['max']} stopni, {t['desc'].lower()}."
+        return text
+
+
+# --------------------------------------------------------------------------
+# Podswietlenie ekranu
+# --------------------------------------------------------------------------
+class Backlight:
+    def __init__(self):
+        self.dir = None
+        base = Path("/sys/class/backlight")
+        if base.exists():
+            cands = sorted(base.iterdir(), key=lambda p: 0 if "intel" in p.name else 1)
+            self.dir = cands[0] if cands else None
+        self.max = 0
+        if self.dir:
+            try:
+                self.max = int((self.dir / "max_brightness").read_text())
+            except OSError:
+                self.dir = None
+        self.asleep = False
+
+    def set_percent(self, pct: int):
+        if not self.dir or not self.max:
+            return
+        value = 0 if pct <= 0 else max(1, round(self.max * pct / 100))
+        try:
+            (self.dir / "brightness").write_text(str(value))
+        except OSError as exc:
+            log.warning("Podswietlenie: %s (czy uzytkownik jest w grupie video?)", exc)
+
+
+def in_night(now: datetime, start: str, end: str) -> bool:
+    cur = now.hour * 60 + now.minute
+    s = int(start[:2]) * 60 + int(start[3:])
+    e = int(end[:2]) * 60 + int(end[3:])
+    return (s <= cur or cur < e) if s > e else (s <= cur < e)
+
+
+def local_ip() -> str:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))
+            return s.getsockname()[0]
+    except OSError:
+        return ""
+
+
+# --------------------------------------------------------------------------
+# Aplikacja
+# --------------------------------------------------------------------------
+class Hub:
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+        self.devices = DeviceManager(cfg)
+        self.weather = Weather(cfg)
+        self.backlight = Backlight()
+        self.speaker = Speaker(cfg["voice"])
+        self.listener: VoiceListener | None = None
+        self.ws: set[web.WebSocketResponse] = set()
+        self.voice = {"state": "off", "heard": "", "said": "", "error": ""}
+        self.history: list[dict] = []
+        self.session: ClientSession | None = None
+        self.loop: asyncio.AbstractEventLoop | None = None
+        self.ip = local_ip()
+        self.energy: energy.EnergyCollector | None = None
+        ecfg = cfg["energy"]
+        if ecfg.get("enabled", True):
+            errors = energy.check_config(ecfg)
+            if errors:
+                for e in errors:
+                    log.error("Konfiguracja [energy]: %s", e)
+                log.error("Kolektor pradu WYLACZONY do czasu poprawy config.toml (hubctl edit)")
+            else:
+                self.energy = energy.EnergyCollector(
+                    ecfg, get_tuya_devices=lambda: self.devices.devices.values(),
+                    tuya_overrides=cfg.get("devices", {}))
+
+    def poll_seconds(self) -> int:
+        if self.energy:
+            return self.energy.poll
+        return int(self.cfg["tuya"]["poll_seconds"])
+
+    # --- stan i powiadomienia ----------------------------------------------
+    def state(self) -> dict:
+        sc = self.cfg["screen"]
+        return {"devices": self.devices.entities(), "demo": self.devices.demo,
+                "weather": self.weather.data, "voice": self.voice,
+                "screen": {"idle_seconds": sc["idle_seconds"], "asleep": self.backlight.asleep},
+                "wake_words": self.cfg["voice"]["wake_words"] if self.listener else [],
+                "gemini": bool(self.cfg["gemini"]["api_key"]), "ip": self.ip,
+                "energy": self.energy.brief() if self.energy else None,
+                "ts": int(time.time())}
+
+    async def broadcast(self):
+        if not self.ws:
+            return
+        msg = json.dumps(self.state(), ensure_ascii=False)
+        for ws in list(self.ws):
+            try:
+                await ws.send_str(msg)
+            except Exception:  # noqa: BLE001
+                self.ws.discard(ws)
+
+    async def set_voice(self, **kw):
+        self.voice.update(kw)
+        await self.broadcast()
+
+    # --- ekran --------------------------------------------------------------
+    def screen_wake(self):
+        sc = self.cfg["screen"]
+        night = in_night(datetime.now(), sc["night_start"], sc["night_end"])
+        self.backlight.set_percent(sc["brightness_night"] if night else sc["brightness_day"])
+        self.backlight.asleep = False
+
+    def screen_sleep(self):
+        self.backlight.set_percent(0)
+        self.backlight.asleep = True
+
+    # --- polecenia ----------------------------------------------------------
+    async def say(self, text: str):
+        if not text:
+            return
+        await self.set_voice(state="speaking", said=text)
+        if self.listener:
+            self.listener.muted = True
+        try:
+            await self.speaker.say(text)
+        finally:
+            if self.listener:
+                await asyncio.sleep(0.3)
+                self.listener.muted = False
+            await self.set_voice(state="idle" if self.listener else "off")
+
+    async def handle_text(self, text: str, speak: bool = True) -> str:
+        """Glowna sciezka: tekst polecenia -> akcja -> odpowiedz."""
+        text = (text or "").strip()
+        log.info("Polecenie: %r", text)
+        await self.set_voice(state="thinking", heard=text)
+        reply = ""
+        try:
+            if not text:
+                reply = ""
+            else:
+                intent = intents.parse(text, self.devices.entities())
+                reply = await self.run_intent(intent, text)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("Blad obslugi polecenia")
+            reply = f"Wystąpił błąd: {exc}"
+        await self.broadcast()
+        if speak and reply:
+            await self.say(reply)
+        else:
+            await self.set_voice(state="idle" if self.listener else "off", said=reply)
+        return reply
+
+    async def run_intent(self, intent: dict, text: str) -> str:
+        kind = intent["kind"]
+        if kind == "silent":
+            return ""
+        if kind == "time":
+            now = datetime.now()
+            return f"Jest {now.hour}:{now.minute:02d}."
+        if kind == "weather":
+            return self.weather.spoken()
+        if kind == "lights" and intent["targets"]:
+            ents = {e["id"]: e for e in self.devices.entities()}
+            targets = intent["targets"]
+            bri = intent.get("brightness")
+            if intent.get("delta"):
+                errors = []
+                for t in targets:
+                    cur = ents[t].get("brightness") or 50
+                    errors += await self.devices.set_many(
+                        [t], brightness=max(1, min(100, cur + intent["delta"])))
+            else:
+                errors = await self.devices.set_many(targets, on=intent.get("on"), brightness=bri)
+            if errors:
+                log.warning("Bledy urzadzen: %s", errors)
+                return "Część urządzeń nie odpowiada."
+            return "Gotowe."
+        if self.cfg["gemini"]["api_key"]:
+            return await self.ask_gemini(text)
+        if kind == "lights":
+            return "Nie znalazłem takiego urządzenia."
+        return "Nie zrozumiałem polecenia."
+
+    async def ask_gemini(self, text: str) -> str:
+        g = self.cfg["gemini"]
+        ents = self.devices.entities()
+        dev_lines = "\n".join(
+            f'- id="{e["id"]}" nazwa="{e["name"]}" pokój="{e["room"]}" '
+            f'{"włączone" if e["on"] else "wyłączone"}'
+            + (f' jasność={e["brightness"]}%' if e.get("brightness") else "") for e in ents)
+        system = (
+            "Jesteś asystentem głosowym domowego panelu sterowania. Odpowiadasz po polsku, "
+            "krótko (1-3 zdania), bez formatowania, bo odpowiedź zostanie przeczytana na głos. "
+            "Zwracasz WYŁĄCZNIE obiekt JSON: {\"say\": \"tekst do powiedzenia\", \"actions\": "
+            "[{\"id\": \"id urządzenia\", \"on\": true lub false, \"brightness\": 1-100}]}. "
+            "Pole actions jest opcjonalne; pola on i brightness w akcji też. Używaj tylko id z listy.\n"
+            f"Teraz jest {datetime.now():%Y-%m-%d %H:%M}. Pogoda: {self.weather.spoken()}\n"
+            f"Urządzenia:\n{dev_lines}")
+        contents = self.history[-8:] + [{"role": "user", "parts": [{"text": text}]}]
+        body = {"system_instruction": {"parts": [{"text": system}]}, "contents": contents,
+                "generationConfig": {"responseMimeType": "application/json", "temperature": 0.4}}
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{g['model']}:generateContent"
+        try:
+            async with self.session.post(url, json=body, headers={"x-goog-api-key": g["api_key"]},
+                                         timeout=ClientTimeout(total=25)) as resp:
+                raw = await resp.text()
+                if resp.status != 200:
+                    log.error("Gemini HTTP %s: %s", resp.status, raw[:600])
+                    return "Gemini zwróciło błąd. Szczegóły są w logach."
+            data = json.loads(raw)
+            parts = data["candidates"][0]["content"]["parts"]
+            out = "".join(p.get("text", "") for p in parts).strip()
+        except Exception as exc:  # noqa: BLE001
+            log.error("Gemini: %s", exc)
+            return "Nie udało się połączyć z Gemini."
+        say, actions = intents.parse_model_json(out)
+        valid = {e["id"] for e in ents}
+        for act in actions:
+            if act.get("id") in valid:
+                err = await self.devices.set_many([act["id"]], on=act.get("on"),
+                                                  brightness=act.get("brightness"))
+                if err:
+                    log.warning("Gemini akcja: %s", err)
+        self.history += [{"role": "user", "parts": [{"text": text}]},
+                         {"role": "model", "parts": [{"text": out}]}]
+        self.history = self.history[-8:]
+        return say
+
+    # --- glos ---------------------------------------------------------------
+    def voice_event(self, event: str, text: str = ""):
+        """Wywolywane z watku nasluchu."""
+        async def run():
+            if event == "wake":
+                self.screen_wake()
+                await self.speaker.beep()
+                await self.set_voice(state="listening", heard="", said="")
+            elif event == "command":
+                await self.handle_text(text)
+            elif event == "ready":
+                await self.set_voice(state="idle", error="")
+            elif event == "error":
+                await self.set_voice(state="off", error=text)
+        asyncio.run_coroutine_threadsafe(run(), self.loop)
+
+    # --- petle w tle --------------------------------------------------------
+    async def poll_loop(self):
+        """Jeden odczyt wszystkich urzadzen co poll_seconds: panel i kolektor pradu
+        korzystaja z tego samego odczytu (bez drugiego polaczenia z gniazdkiem)."""
+        period = self.poll_seconds()
+        nxt = time.monotonic()
+        while True:
+            ts = time.time()
+            try:
+                await self.devices.poll_all()
+                if self.energy:
+                    await self.energy.tick(ts)
+                await self.broadcast()
+            except Exception:  # noqa: BLE001
+                log.exception("poll_loop")
+            nxt += period
+            delay = nxt - time.monotonic()
+            if delay < 0:   # odczyt trwal dluzej niz okres - nie nadrabiaj seriami
+                nxt = time.monotonic()
+                delay = 0
+            await asyncio.sleep(delay)
+
+    async def weather_loop(self):
+        while True:
+            await self.weather.refresh(self.session)
+            await self.broadcast()
+            await asyncio.sleep(900 if self.weather.data else 60)
+
+    async def on_startup(self, app):
+        self.loop = asyncio.get_running_loop()
+        self.session = ClientSession(timeout=ClientTimeout(total=15))
+        self.screen_wake()
+        if self.energy:
+            try:
+                await self.energy.start(self.session)
+            except Exception:  # noqa: BLE001
+                log.exception("Kolektor pradu nie wystartowal")
+                self.energy = None
+        app["tasks"] = [asyncio.create_task(self.poll_loop()),
+                        asyncio.create_task(self.weather_loop())]
+        if self.cfg["voice"]["enabled"]:
+            self.listener = VoiceListener(self.cfg["voice"], self.voice_event)
+            if self.listener.available():
+                self.listener.start()
+                self.voice["state"] = "idle"
+            else:
+                self.voice["error"] = self.listener.problem
+                log.warning("Glos wylaczony: %s", self.listener.problem)
+                self.listener = None
+
+    async def on_cleanup(self, app):
+        for t in app["tasks"]:
+            t.cancel()
+        if self.listener:
+            self.listener.stop()
+        if self.energy:
+            await self.energy.stop()
+        await self.session.close()
+
+
+def make_app(hub: Hub) -> web.Application:
+    app = web.Application()
+    app.on_startup.append(hub.on_startup)
+    app.on_cleanup.append(hub.on_cleanup)
+    r = web.RouteTableDef()
+
+    @r.get("/")
+    async def index(_):
+        return web.FileResponse(HERE / "web" / "index.html",
+                                headers={"Cache-Control": "no-store"})
+
+    @r.get("/api/state")
+    async def state(_):
+        return web.json_response(hub.state())
+
+    @r.get("/ws")
+    async def ws_handler(request):
+        ws = web.WebSocketResponse(heartbeat=30)
+        await ws.prepare(request)
+        hub.ws.add(ws)
+        await ws.send_str(json.dumps(hub.state(), ensure_ascii=False))
+        try:
+            async for msg in ws:
+                if msg.type == WSMsgType.ERROR:
+                    break
+        finally:
+            hub.ws.discard(ws)
+        return ws
+
+    @r.post("/api/device/{eid}")
+    async def device(request):
+        body = await request.json()
+        try:
+            await hub.devices.set(request.match_info["eid"], on=body.get("on"),
+                                  brightness=body.get("brightness"))
+            ok, err = True, ""
+        except KeyError:
+            return web.json_response({"ok": False, "error": "nieznane urządzenie"}, status=404)
+        except Exception as exc:  # noqa: BLE001
+            ok, err = False, str(exc)
+        await hub.broadcast()
+        return web.json_response({"ok": ok, "error": err})
+
+    @r.post("/api/all")
+    async def all_devices(request):
+        body = await request.json()
+        ids = [e["id"] for e in hub.devices.entities()
+               if not body.get("kind") or e["kind"] == body["kind"]]
+        errors = await hub.devices.set_many(ids, on=bool(body.get("on")))
+        await hub.broadcast()
+        return web.json_response({"ok": not errors, "errors": errors})
+
+    @r.post("/api/command")
+    async def command(request):
+        body = await request.json()
+        reply = await hub.handle_text(body.get("text", ""), speak=bool(body.get("speak", True)))
+        return web.json_response({"reply": reply})
+
+    @r.post("/api/say")
+    async def say(request):
+        body = await request.json()
+        asyncio.create_task(hub.say(body.get("text", "")))
+        return web.json_response({"ok": True})
+
+    @r.post("/api/voice/listen")
+    async def listen(_):
+        if not hub.listener:
+            return web.json_response({"ok": False, "error": hub.voice.get("error") or "głos wyłączony"})
+        hub.listener.push_to_talk()
+        return web.json_response({"ok": True})
+
+    @r.post("/api/screen")
+    async def screen(request):
+        body = await request.json()
+        if body.get("action") == "sleep":
+            hub.screen_sleep()
+        else:
+            hub.screen_wake()
+        if "brightness" in body:
+            hub.backlight.set_percent(int(body["brightness"]))
+        return web.json_response({"ok": True, "asleep": hub.backlight.asleep})
+
+    @r.post("/api/reload")
+    async def reload(_):
+        hub.devices.load()
+        await hub.devices.poll_all()
+        await hub.broadcast()
+        return web.json_response({"ok": True, "devices": len(hub.devices.devices),
+                                  "demo": hub.devices.demo})
+
+    # --- kolektor pradu -------------------------------------------------------
+    def no_energy():
+        return web.json_response({"ok": False, "error": "kolektor pradu wylaczony (sprawdz [energy] i logi)"},
+                                 status=503)
+
+    @r.get("/api/energy/status")
+    async def energy_status(_):
+        if not hub.energy:
+            return no_energy()
+        return web.json_response(dict(await hub.energy.status(), ok=True))
+
+    @r.post("/api/energy/send")
+    async def energy_send(_):
+        if not hub.energy:
+            return no_energy()
+        return web.json_response(dict(await hub.energy.sync(), ok=True))
+
+    @r.post("/api/energy/rebuild")
+    async def energy_rebuild(_):
+        if not hub.energy:
+            return no_energy()
+        return web.json_response(dict(await hub.energy.rebuild(), ok=True))
+
+    def range_args(request):
+        q = request.query
+        now = int(time.time())
+        return q.get("id", ""), int(q.get("from", now - 3600)), int(q.get("to", now + 1))
+
+    @r.get("/api/energy/samples")
+    async def energy_samples(request):
+        if not hub.energy:
+            return no_energy()
+        uid, frm, to = range_args(request)
+        rows = await hub.energy.samples(uid, frm, to)
+        return web.json_response({"ok": True, "id": uid, "columns": ["ts", "ok", "p", "v", "sw"],
+                                  "rows": rows})
+
+    @r.get("/api/energy/buckets")
+    async def energy_buckets(request):
+        if not hub.energy:
+            return no_energy()
+        uid, frm, to = range_args(request)
+        kind = "h" if request.query.get("kind") == "h" else "m"
+        rows = await hub.energy.buckets(kind, uid, frm, to)
+        return web.json_response({"ok": True, "id": uid, "kind": kind,
+                                  "columns": ["start", "wh", "avg_w", "max_w", "on_s", "cover_s"],
+                                  "rows": rows})
+
+    app.add_routes(r)
+    return app
+
+
+def main():
+    logging.basicConfig(level=os.environ.get("DOMHUB_LOG", "INFO"),
+                        format="%(levelname)s %(name)s: %(message)s", stream=sys.stdout)
+    cfg_path = Path(os.environ.get("DOMHUB_CONFIG", "/etc/domhub/config.toml"))
+    cfg = load_config(cfg_path)
+    hub = Hub(cfg)
+    web.run_app(make_app(hub), access_log=None, host=cfg["general"]["bind"], port=cfg["general"]["port"],
+                print=lambda *a: log.info("Panel: http://%s:%s", cfg["general"]["bind"],
+                                          cfg["general"]["port"]))
+
+
+if __name__ == "__main__":
+    main()

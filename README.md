@@ -1,0 +1,85 @@
+# DomHub
+
+Domowe centrum dowodzenia na starym Chromebooku (Lenovo ThinkPad Yoga 11e, Debian 13, bez pulpitu).
+
+- **Panel dotykowy** na całym ekranie: zegar, pogoda, światła i gniazdka Tuya sterowane lokalnie (bez chmury).
+- **Pomiar prądu**: co 20 s moc ze wszystkich gniazdek z pomiarem, baza SQLite na Chromebooku, przedziały 5 min i godzinowe wysyłane do Arkusza Google ([KOLEKTOR.md](KOLEKTOR.md)).
+- **Głos** (opcjonalnie): „hej domu…”, komendy po polsku (Vosk), mowa (Piper), rozmowa przez Gemini.
+- **`hubctl`**: obsługa i diagnostyka z konsoli lub przez SSH.
+
+## Instalacja
+
+### 1. Pendrive z Debianem (na komputerze z Windows)
+
+1. Pobierz **amd64 netinst** ze strony https://www.debian.org/distrib/netinst (np. `debian-13.8.0-amd64-netinst.iso`).
+2. Nagraj obraz programem [Rufus](https://rufus.ie). Gdy Rufus zapyta o tryb, wybierz **DD**.
+
+### 2. Instalacja Debiana na Chromebooku (ok. 20-30 min, kasuje cały dysk)
+
+1. Podłącz pendrive i zasilacz. Włącz Chromebooka i przy logo naciśnij **Esc**. W menu startowym wybierz pendrive.
+2. Wybierz **Install**. Język, kraj i klawiatura: polskie.
+3. Sieć: wybierz kartę Wi-Fi (`wlp…`), swoją sieć 2,4 GHz, WPA i wpisz hasło. To jedyne miejsce, gdzie podajesz hasło Wi-Fi.
+4. Nazwa komputera: `domhub`. Domena: pusta.
+5. **Hasło roota: zostaw puste** (dwa razy Enter). Wtedy Twoje konto dostaje `sudo`. Utwórz użytkownika, np. `piotr`, i nadaj mu hasło.
+6. Partycjonowanie: **Guided - use entire disk** → dysk eMMC (`mmcblk0`) → **All files in one partition** → zatwierdź zapis zmian.
+7. Mirror: Polska, `deb.debian.org`. Ankieta popularności: nie.
+8. Wybór oprogramowania: **odznacz** „Debian desktop environment” i GNOME. **Zaznacz** „SSH server” i „standard system utilities”.
+9. GRUB na `mmcblk0`. Na koniec wyjmij pendrive i uruchom ponownie.
+
+### 3. Jedna komenda
+
+Zaloguj się na Chromebooku, albo przez SSH z komputera, co przydaje się przy uszkodzonej klawiaturze: `ssh piotr@ADRES`. Adres pokaże komenda `ip -br a` albo router. Potem wpisz:
+
+```bash
+sudo bash -c "$(wget -qO- https://raw.githubusercontent.com/pjjawor/DOM_HUB/main/bootstrap.sh)"
+```
+
+Skrypt:
+1. sprawdzi internet;
+2. pobierze kod z GitHuba do `/opt/domhub/src`;
+3. zainstaluje pakiety, usługę i kiosk;
+4. wyłączy usypianie, reakcję na zamknięcie klapy i oszczędzanie energii Wi-Fi;
+5. włączy automatyczne poprawki bezpieczeństwa.
+
+Na końcu: `sudo reboot`. Po restarcie Chromebook sam pokaże panel.
+
+### 4. Klucze Tuya
+
+Pobierz `devices.json` przez `py -m tinytuya wizard` na komputerze, a potem:
+
+```bash
+scp devices.json piotr@ADRES:/tmp/          # na komputerze
+hubctl import-devices /tmp/devices.json      # na Chromebooku
+```
+
+## Aktualizacja
+
+```bash
+hubctl update
+```
+
+Komenda pobiera najnowszą wersję z GitHuba i instaluje ją ponownie. Konfiguracja, klucze i baza zostają.
+
+## Sekrety
+
+Repozytorium jest publiczne, więc nie ma w nim żadnych haseł ani kluczy. Klucze Tuya, `config.toml` (Gemini, adres i klucz arkusza) oraz bazy leżą tylko na Chromebooku w `/etc/domhub` i `/var/lib/domhub`. Pilnują tego `.gitignore` i test w GitHub Actions.
+
+## Najważniejsze polecenia
+
+| Polecenie | Co robi |
+|---|---|
+| `hubctl status` | stan usługi, urządzeń, prądu |
+| `hubctl energy` | urządzenia z pomiarem, moc teraz, stan arkusza |
+| `hubctl edit` | edycja ustawień (`/etc/domhub/config.toml`) i restart |
+| `hubctl diag` | pełna diagnostyka do wklejenia (klucze ukryte) |
+| `hubctl update` / `hubctl version` | aktualizacja / wersja |
+
+## Testy
+
+Przy każdym pushu GitHub Actions uruchamia testy kolektora (`tests/test_energy.py`), całej usługi z udawanymi gniazdkami (`tests/test_hub.py`) i składni skryptów.
+
+Na prawdziwym sprzęcie **jeszcze niesprawdzone**:
+- instalator;
+- gniazdka Gosund SP6 (protokół Tuya 3.5);
+- dźwięk;
+- Shelly.

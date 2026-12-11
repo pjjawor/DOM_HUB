@@ -1,0 +1,145 @@
+"""Panel na udawanym sprzecie: 7 urzadzen z fixtures (zarowka v2 + 6 gniazdek SP6), historia zuzycia
+z 7 dni i stala pogoda. Do podgladu panelu i testow w przegladarce (tests/test_panel_ui.py).
+
+Uruchom:  python -I tests/panel_demo.py [port]   ->  http://127.0.0.1:18600
+"""
+import asyncio, json, math, random, sys, tempfile, time, types
+from pathlib import Path
+
+APP = Path(__file__).resolve().parents[1] / "app"
+sys.path.insert(0, str(APP))
+speech = types.ModuleType("speech")
+
+
+class Speaker:
+    def __init__(self, cfg): pass
+    async def say(self, t): pass
+    async def beep(self): pass
+
+
+speech.Speaker, speech.VoiceListener = Speaker, object
+sys.modules["speech"] = speech
+
+import tinytuya  # noqa: E402
+
+FIX = json.loads((Path(__file__).parent / "fixtures" / "devices.sample.json").read_text(encoding="utf-8"))
+BASE_W = {"bf_test_lodowka": 85, "bf_test_komputer": 140, "bf_test_mikrofala": 2.1, "bf_test_odkurzacz": 0.4,
+          "bf_test_piekarnik": 0.0, "bf_test_kacik_kuchenny": 6.5}
+STATE = {}
+for d in FIX:
+    if d.get("category") == "dj":
+        STATE[d["id"]] = {"20": True, "21": "white", "22": 700, "23": 300, "24": "001e03e803e8"}
+    else:
+        STATE[d["id"]] = {"1": d["id"] not in ("bf_test_piekarnik", "bf_test_odkurzacz"), "7": False,
+                          "17": 0, "18": 400, "19": int(BASE_W.get(d["id"], 1) * 10), "20": 2318}
+
+
+class FakeDevice:
+    def __init__(self, dev_id, ip, key, version=3.5):
+        self.id = dev_id
+    def set_socketTimeout(self, *a): pass
+    def set_socketRetryLimit(self, *a): pass
+    def set_socketPersistent(self, *a): pass
+    def updatedps(self, idx, nowait=False): pass
+    def status(self):
+        st = STATE[self.id]
+        if "19" in st:
+            base = BASE_W.get(self.id, 1)
+            st["19"] = int((base * (1 + random.uniform(-.08, .08)) if st["1"] else 0) * 10)
+        return {"dps": dict(st)}
+    def set_value(self, k, v):
+        STATE[self.id][str(k)] = v
+        return {"dps": {str(k): v}}
+    def set_multiple_values(self, values):
+        STATE[self.id].update({str(k): v for k, v in values.items()})
+        return {"dps": values}
+
+
+tinytuya.Device = FakeDevice
+import energy  # noqa: E402
+import hub  # noqa: E402
+
+WEATHER = {"city": "Poznań", "temp": 3, "feels": -1, "desc": "zachmurzenie umiarkowane", "icon": "⛅", "wind": 14,
+           "humidity": 81, "days": [{"day": "dziś", "icon": "⛅", "desc": "", "max": 4, "min": -1},
+                                    {"day": "pt", "icon": "🌧️", "desc": "", "max": 5, "min": 1},
+                                    {"day": "sob", "icon": "🌥️", "desc": "", "max": 3, "min": -2},
+                                    {"day": "nd", "icon": "❄️", "desc": "", "max": 0, "min": -4},
+                                    {"day": "pon", "icon": "☀️", "desc": "", "max": 2, "min": -5}]}
+
+
+def profile(dev, ts):
+    """Wiarygodny profil mocy: lodowka cyklicznie, komputer wieczorem, piekarnik czasem, mikrofala w poludnie."""
+    h = time.localtime(ts).tm_hour + time.localtime(ts).tm_min / 60
+    day = int(ts // 86400)
+    rnd = random.Random(hash((dev, int(ts // 120))))
+    if dev == "bf_test_lodowka":
+        return 90 if (ts // 900) % 3 else 2.5
+    if dev == "bf_test_komputer":
+        return 150 + rnd.uniform(-30, 60) if 17 <= h < 23.5 or (day % 7 in (5, 6) and 10 <= h < 14) else 3.2
+    if dev == "bf_test_piekarnik":
+        return 2100 * (0.5 + 0.5 * math.sin(ts / 60)) if day % 3 == 0 and 18 <= h < 19 else 0.0
+    if dev == "bf_test_mikrofala":
+        return 1150 if 13 <= h < 13.08 or 19.5 <= h < 19.55 else 2.1
+    if dev == "bf_test_kacik_kuchenny":
+        return 40 + rnd.uniform(0, 10) if 7 <= h < 8 or 18 <= h < 21 else 6.5
+    return 0.4
+
+
+async def start(port=18600, days=7):
+    d = Path(tempfile.mkdtemp(prefix="domhub-demo-"))
+    (d / "devices.json").write_text(json.dumps(FIX, ensure_ascii=False), encoding="utf-8")
+    (d / "config.toml").write_text(f'''
+[general]
+port = {port}
+panel_file = "{d / 'panel.json'}"
+mascot_dir = "{d / 'mascot'}"
+[voice]
+enabled = false
+[screen]
+idle_seconds = 0
+[tuya]
+devices_file = "{d / 'devices.json'}"
+[energy]
+poll_seconds = 5
+send_minutes = 60
+max_gap_seconds = 300
+db_file = "{d / 'energy.db'}"
+[energy.shelly]
+enabled = false
+''', encoding="utf-8")
+    import os
+    os.environ["DOMHUB_CONFIG"] = str(d / "config.toml")
+    cfg = hub.load_config(d / "config.toml")
+    h = hub.Hub(cfg)
+    h.cfg_path = d / "config.toml"
+
+    async def no_weather(session):
+        h.weather.data = WEATHER
+    h.weather.refresh = no_weather
+    h.weather.data = WEATHER
+    app = hub.make_app(h)
+    from aiohttp import web
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "127.0.0.1", port).start()
+    await asyncio.sleep(1)
+    names = {x["id"]: x["name"] for x in FIX if x.get("category") != "dj"}
+    now = int(time.time())
+    for ts in range(now - days * 86400, now - 30, 120):
+        rows = [energy.Reading(f"tuya:{i}", n, "tuya", ok=True, power_w=round(profile(i, ts), 1), voltage_v=231.8,
+                               on=profile(i, ts) > 2) for i, n in names.items()]
+        await h.energy.db(h.energy.store.add_samples, ts, rows)
+    await h.energy.summary()
+    return h, runner, d
+
+
+async def main():
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 18600
+    h, runner, d = await start(port)
+    print(f"DEMO: http://127.0.0.1:{port}  (katalog {d})", flush=True)
+    while True:
+        await asyncio.sleep(3600)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

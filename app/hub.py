@@ -173,9 +173,19 @@ class TuyaDevice:
     # --- mapowanie na encje panelu ----------------------------------------
     def _bulb_map(self):
         if self.bulb_type == "B":
-            return {"sw": "20", "bri": "22", "lo": 10, "hi": 1000, "mode": "21"}
+            return {"sw": "20", "bri": "22", "lo": 10, "hi": 1000, "mode": "21",
+                    "temp": "23", "color": "24"}
         return {"sw": "1", "bri": "2" if isinstance(self.dps.get("2"), int) else "3",
-                "lo": 25, "hi": 255, "mode": None}
+                "lo": 25, "hi": 255, "mode": None, "temp": None, "color": None}
+
+    def _caps(self, m) -> list[str]:
+        codes = {v.get("code") for v in self.mapping.values() if isinstance(v, dict)}
+        caps = ["brightness"]
+        if m["temp"] and ("temp_value_v2" in codes or m["temp"] in self.dps):
+            caps.append("temp")
+        if m["color"] and ("colour_data_v2" in codes or m["color"] in self.dps):
+            caps.append("color")
+        return caps
 
     def entities(self) -> list[dict]:
         if self.hidden:
@@ -188,8 +198,16 @@ class TuyaDevice:
             if isinstance(raw, int):
                 bri = round((raw - m["lo"]) * 100 / (m["hi"] - m["lo"]))
                 bri = max(1, min(100, bri))
+            mode = self.dps.get(m["mode"]) if m["mode"] else "white"
+            hsv = hsv_parse(self.dps.get(m["color"])) if m["color"] else None
+            if mode == "colour" and hsv:
+                bri = max(1, min(100, round(hsv[2] / 10)))
+            temp = self.dps.get(m["temp"]) if m["temp"] else None
             return [dict(base, id=self.id, name=self.name, kind="bulb",
-                         on=bool(self.dps.get(m["sw"], False)), brightness=bri)]
+                         on=bool(self.dps.get(m["sw"], False)), brightness=bri,
+                         mode=mode or "white", caps=self._caps(m),
+                         temp=round(temp / 10) if isinstance(temp, int) else None,
+                         color=hsv_to_hex(hsv[0], hsv[1]) if hsv else None)]
         gangs = self.gang_dps or [k for k in ("1", "2", "3", "4", "5", "6", "7", "8")
                                   if isinstance(self.dps.get(k), bool)] or ["1"]
         out = []
@@ -200,17 +218,37 @@ class TuyaDevice:
                             brightness=None))
         return out
 
-    def command(self, entity_id: str, on=None, brightness=None) -> dict:
+    def command(self, entity_id: str, on=None, brightness=None, temp=None, color=None) -> dict:
+        """Polecenie panelu -> wartosci DPS. temp: 0 (cieple) - 100 (zimne); color: "#rrggbb"."""
         values: dict = {}
         if self.kind == "bulb":
             m = self._bulb_map()
-            if brightness is not None:
-                pct = max(1, min(100, int(brightness)))
-                values[m["bri"]] = round(m["lo"] + pct * (m["hi"] - m["lo"]) / 100)
-                if m["mode"] and self.dps.get(m["mode"]) not in (None, "white"):
+            cur_mode = self.dps.get(m["mode"]) if m["mode"] else "white"
+            if color is not None and m["color"]:
+                h, s, _v = hex_to_hsv(color)
+                old = hsv_parse(self.dps.get(m["color"]))
+                v = (old[2] if old and cur_mode == "colour" else 1000)
+                if brightness is not None:
+                    v = max(10, min(1000, int(brightness) * 10))
+                values[m["mode"]] = "colour"
+                values[m["color"]] = hsv_format(h, s, v)
+                on = True if on is None else on
+            else:
+                if temp is not None and m["temp"]:
+                    values[m["temp"]] = max(0, min(1000, int(temp) * 10))
                     values[m["mode"]] = "white"
-                if on is None:
-                    on = True
+                    on = True if on is None else on
+                if brightness is not None:
+                    pct = max(1, min(100, int(brightness)))
+                    if cur_mode == "colour" and m["color"] and temp is None:
+                        old = hsv_parse(self.dps.get(m["color"])) or (0, 0, 1000)
+                        values[m["color"]] = hsv_format(old[0], old[1], pct * 10)
+                    else:
+                        values[m["bri"]] = round(m["lo"] + pct * (m["hi"] - m["lo"]) / 100)
+                        if m["mode"] and cur_mode not in (None, "white"):
+                            values[m["mode"]] = "white"
+                    if on is None:
+                        on = True
             if on is not None:
                 values[m["sw"]] = bool(on)
         else:
@@ -220,25 +258,65 @@ class TuyaDevice:
         return values
 
 
+def hsv_parse(raw) -> tuple[int, int, int] | None:
+    """Tuya colour_data_v2: 12 znakow hex hhhhssssvvvv (h 0-360, s i v 0-1000)."""
+    if not isinstance(raw, str) or len(raw) != 12:
+        return None
+    try:
+        return int(raw[0:4], 16), int(raw[4:8], 16), int(raw[8:12], 16)
+    except ValueError:
+        return None
+
+
+def hsv_format(h: int, s: int, v: int) -> str:
+    return f"{int(h) % 361:04x}{max(0, min(1000, int(s))):04x}{max(0, min(1000, int(v))):04x}"
+
+
+def hex_to_hsv(color: str) -> tuple[int, int, int]:
+    import colorsys
+    c = color.lstrip("#")
+    r, g, b = (int(c[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    h, s, v = colorsys.rgb_to_hsv(r, g, b)
+    return round(h * 360), round(s * 1000), round(v * 1000)
+
+
+def hsv_to_hex(h: int, s: int) -> str:
+    import colorsys
+    r, g, b = colorsys.hsv_to_rgb((h % 360) / 360, max(0, min(1000, s)) / 1000, 1.0)
+    return "#%02x%02x%02x" % (round(r * 255), round(g * 255), round(b * 255))
+
+
 class DemoDevice:
     """Udawane urzadzenie - panel dziala, zanim podlaczysz prawdziwe swiatla."""
 
     def __init__(self, dev_id, name, room, kind):
         self.id, self.name, self.room, self.kind = dev_id, name, room, kind
         self.on, self.bri, self.online, self.hidden = False, 70, True, False
+        self.temp, self.color, self.mode = 30, "#ff9a3c", "white"
 
     def poll(self):
         pass
 
     def entities(self):
-        return [{"device": self.id, "id": self.id, "name": self.name, "room": self.room,
-                 "kind": self.kind, "online": True, "on": self.on,
-                 "brightness": self.bri if self.kind == "bulb" else None}]
+        e = {"device": self.id, "id": self.id, "name": self.name, "room": self.room,
+             "kind": self.kind, "online": True, "on": self.on,
+             "brightness": self.bri if self.kind == "bulb" else None}
+        if self.kind == "bulb":
+            e.update(mode=self.mode, caps=["brightness", "temp", "color"], temp=self.temp,
+                     color=self.color)
+        return [e]
 
-    def command(self, entity_id, on=None, brightness=None):
-        if brightness is not None and self.kind == "bulb":
-            self.bri = max(1, min(100, int(brightness)))
-            on = True if on is None else on
+    def command(self, entity_id, on=None, brightness=None, temp=None, color=None):
+        if self.kind == "bulb":
+            if color is not None:
+                self.color, self.mode = color, "colour"
+                on = True if on is None else on
+            if temp is not None:
+                self.temp, self.mode = max(0, min(100, int(temp))), "white"
+                on = True if on is None else on
+            if brightness is not None:
+                self.bri = max(1, min(100, int(brightness)))
+                on = True if on is None else on
         if on is not None:
             self.on = bool(on)
         return {}
@@ -279,8 +357,9 @@ class DeviceManager:
             log.warning("Brak urzadzen w %s - tryb demo", path)
             for d in (DemoDevice("demo1", "Lampa sufitowa", "Pokój", "bulb"),
                       DemoDevice("demo2", "Lampka biurko", "Pokój", "bulb"),
-                      DemoDevice("demo3", "Kinkiet", "Sypialnia", "bulb"),
-                      DemoDevice("demo4", "Gniazdko", "Kuchnia", "switch")):
+                      DemoDevice("demo3", "Lodówka", "Kuchnia", "switch"),
+                      DemoDevice("demo4", "Komputer", "Pokój", "switch"),
+                      DemoDevice("demo5", "Mikrofala", "Kuchnia", "switch")):
                 self.devices[d.id] = d
         self.locks = {i: asyncio.Lock() for i in self.devices}
         log.info("Urzadzenia: %d%s", len(self.devices), " (demo)" if self.demo else "")
@@ -300,21 +379,20 @@ class DeviceManager:
                 await self._run(dev.poll)
         await asyncio.gather(*(one(d) for d in list(self.devices.values())))
 
-    async def set(self, entity_id: str, on=None, brightness=None):
+    async def set(self, entity_id: str, on=None, brightness=None, temp=None, color=None):
         dev = self.devices.get(entity_id.split(":", 1)[0])
         if dev is None:
             raise KeyError(entity_id)
         async with self.locks[dev.id]:
-            values = dev.command(entity_id, on=on, brightness=brightness)
+            values = dev.command(entity_id, on=on, brightness=brightness, temp=temp, color=color)
             if values:
                 await self._run(dev.write, values)
 
-    async def set_many(self, entity_ids, on=None, brightness=None) -> list[str]:
+    async def set_many(self, entity_ids, on=None, brightness=None, temp=None, color=None) -> list[str]:
         results = await asyncio.gather(
-            *(self.set(e, on=on, brightness=brightness) for e in entity_ids),
+            *(self.set(e, on=on, brightness=brightness, temp=temp, color=color) for e in entity_ids),
             return_exceptions=True)
         return [str(r) for r in results if isinstance(r, Exception)]
-
 
 # --------------------------------------------------------------------------
 # Pogoda (Open-Meteo, bez klucza)
@@ -422,6 +500,101 @@ def local_ip() -> str:
 
 
 # --------------------------------------------------------------------------
+# Minutniki (po stronie uslugi - dzialaja tez po przeladowaniu panelu)
+# --------------------------------------------------------------------------
+class Timers:
+    def __init__(self, hub: "Hub"):
+        self.hub = hub
+        self.items: dict[str, dict] = {}
+        self.seq = 0
+
+    def list(self) -> list[dict]:
+        now = time.time()
+        out = []
+        for t in self.items.values():
+            left = t["left"] if t["paused"] else max(0.0, t["end"] - now)
+            out.append({"id": t["id"], "label": t["label"], "duration": t["duration"],
+                        "remaining": round(left), "paused": t["paused"], "action": t.get("action")})
+        return sorted(out, key=lambda x: x["remaining"])
+
+    def add(self, seconds: int, label: str = "", action: dict | None = None) -> dict:
+        seconds = max(1, min(24 * 3600, int(seconds)))
+        self.seq += 1
+        tid = f"t{self.seq}"
+        self.items[tid] = {"id": tid, "label": (label or "Minutnik")[:40], "duration": seconds,
+                           "end": time.time() + seconds, "paused": False, "left": seconds,
+                           "action": action if isinstance(action, dict) else None}
+        return self.items[tid]
+
+    def pause(self, tid: str):
+        t = self.items[tid]
+        if not t["paused"]:
+            t["left"], t["paused"] = max(0.0, t["end"] - time.time()), True
+
+    def resume(self, tid: str):
+        t = self.items[tid]
+        if t["paused"]:
+            t["end"], t["paused"] = time.time() + t["left"], False
+
+    def cancel(self, tid: str):
+        self.items.pop(tid, None)
+
+    async def loop(self):
+        while True:
+            await asyncio.sleep(1)
+            now = time.time()
+            due = [t for t in self.items.values() if not t["paused"] and t["end"] <= now]
+            for t in due:
+                self.items.pop(t["id"], None)
+                await self.hub.timer_done(t)
+            if self.items or due:
+                await self.hub.broadcast()
+
+
+PANEL_LIMITS = {"cols": 12, "rows": 8, "pages": 12, "modules": 80}
+
+
+def validate_panel(data) -> dict:
+    """Sprawdza uklad panelu przyslany z edytora. Zwraca poprawiony uklad albo rzuca ValueError."""
+    if not isinstance(data, dict) or not isinstance(data.get("pages"), list):
+        raise ValueError("uklad musi miec liste pages")
+    pages = data["pages"][:PANEL_LIMITS["pages"]]
+    if not pages:
+        raise ValueError("uklad musi miec co najmniej jedna strone")
+    out_pages = []
+    total = 0
+    for p in pages:
+        if not isinstance(p, dict):
+            raise ValueError("zla strona")
+        mods = []
+        for m in (p.get("modules") or []):
+            if not isinstance(m, dict) or not isinstance(m.get("type"), str):
+                continue
+            x, y = int(m.get("x", 0)), int(m.get("y", 0))
+            w, h = max(1, int(m.get("w", 2))), max(1, int(m.get("h", 2)))
+            x = max(0, min(PANEL_LIMITS["cols"] - 1, x))
+            y = max(0, min(PANEL_LIMITS["rows"] - 1, y))
+            w = min(w, PANEL_LIMITS["cols"] - x)
+            h = min(h, PANEL_LIMITS["rows"] - y)
+            cfg = m.get("config") if isinstance(m.get("config"), dict) else {}
+            mods.append({"id": str(m.get("id") or f"m{total}")[:40], "type": m["type"][:30],
+                         "x": x, "y": y, "w": w, "h": h, "config": cfg})
+            total += 1
+            if total > PANEL_LIMITS["modules"]:
+                raise ValueError("za duzo modulow")
+        out_pages.append({"id": str(p.get("id") or f"p{len(out_pages)}")[:40],
+                          "title": str(p.get("title") or "Strona")[:30], "modules": mods})
+    theme = data.get("theme") if isinstance(data.get("theme"), dict) else {}
+    out = {"version": 1, "pages": out_pages, "theme": theme}
+    if len(json.dumps(out)) > 400_000:
+        raise ValueError("uklad za duzy")
+    return out
+
+
+SETTINGS_SCREEN = {"idle_seconds": (0, 3600), "brightness_day": (5, 100), "brightness_night": (0, 100)}
+
+
+# --------------------------------------------------------------------------
 # Aplikacja
 # --------------------------------------------------------------------------
 class Hub:
@@ -438,6 +611,11 @@ class Hub:
         self.session: ClientSession | None = None
         self.loop: asyncio.AbstractEventLoop | None = None
         self.ip = local_ip()
+        self.timers = Timers(self)
+        self.cfg_path = Path(os.environ.get("DOMHUB_CONFIG", "/etc/domhub/config.toml"))
+        self.flash: dict | None = None
+        self.panel_file = Path(cfg["general"].get("panel_file") or "/var/lib/domhub/panel.json")
+        self.mascot_dir = Path(cfg["general"].get("mascot_dir") or "/var/lib/domhub/mascot")
         self.energy: energy.EnergyCollector | None = None
         ecfg = cfg["energy"]
         if ecfg.get("enabled", True):
@@ -457,9 +635,19 @@ class Hub:
         return int(self.cfg["tuya"]["poll_seconds"])
 
     # --- stan i powiadomienia ----------------------------------------------
+    def entities(self) -> list[dict]:
+        ents = self.devices.entities()
+        if self.energy:
+            for e in ents:
+                lv = self.energy.live.get(f"tuya:{e['device']}")
+                if lv:
+                    e["power_w"] = lv["power_w"] if lv["ok"] else None
+        return ents
+
     def state(self) -> dict:
         sc = self.cfg["screen"]
-        return {"devices": self.devices.entities(), "demo": self.devices.demo,
+        return {"devices": self.entities(), "demo": self.devices.demo,
+                "timers": self.timers.list(), "flash": self.flash,
                 "weather": self.weather.data, "voice": self.voice,
                 "screen": {"idle_seconds": sc["idle_seconds"], "asleep": self.backlight.asleep},
                 "wake_words": self.cfg["voice"]["wake_words"] if self.listener else [],
@@ -476,6 +664,71 @@ class Hub:
                 await ws.send_str(msg)
             except Exception:  # noqa: BLE001
                 self.ws.discard(ws)
+
+    async def notify(self, text: str, kind: str = "info"):
+        self.flash = {"text": text, "kind": kind, "ts": time.time()}
+        await self.broadcast()
+
+    async def timer_done(self, t: dict):
+        act = t.get("action") or {}
+        msg = f"{t['label']}: koniec."
+        if act.get("type") == "device" and act.get("id"):
+            err = await self.devices.set_many([act["id"]], on=bool(act.get("on", False)))
+            name = next((e["name"] for e in self.devices.entities() if e["id"] == act["id"]), act["id"])
+            msg += f" {name} {'włączone' if act.get('on') else 'wyłączone'}." if not err else f" Nie udało się przełączyć: {name}."
+        log.info("Minutnik %s zakonczony", t["label"])
+        await self.notify(msg, "timer")
+        asyncio.create_task(self.speaker.beep())
+
+    def load_panel(self) -> dict:
+        for path in (self.panel_file, HERE / "web" / "default_panel.json"):
+            try:
+                return json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+        return {"version": 1, "pages": [{"id": "dom", "title": "Dom", "modules": []}]}
+
+    def save_panel(self, data) -> dict:
+        panel = validate_panel(data)
+        self.panel_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.panel_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(panel, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(self.panel_file)
+        return panel
+
+    def settings(self) -> dict:
+        sc = self.cfg["screen"]
+        return {"screen": {k: sc[k] for k in ("idle_seconds", "brightness_day", "brightness_night",
+                                                "night_start", "night_end")},
+                "energy": {k: self.cfg["energy"][k] for k in ("poll_seconds", "sheet_resolution_minutes",
+                                                              "send_minutes", "samples_keep_days")},
+                "config_file": str(self.cfg_path)}
+
+    def save_settings(self, body: dict) -> dict:
+        import re as _re
+        import sheet_setup
+        new = {}
+        for k, v in (body.get("screen") or {}).items():
+            if k in SETTINGS_SCREEN:
+                lo, hi = SETTINGS_SCREEN[k]
+                new[k] = max(lo, min(hi, int(v)))
+            elif k in ("night_start", "night_end"):
+                if not _re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(v)):
+                    raise ValueError(f"{k}: format GG:MM")
+                new[k] = str(v)
+        if new and self.cfg_path.exists():
+            text = self.cfg_path.read_text(encoding="utf-8")
+            for k, v in new.items():
+                text = sheet_setup.set_value(text, "screen", k, v)
+            tomllib.loads(text)
+            tmp = self.cfg_path.with_suffix(".tmp")
+            tmp.write_text(text, encoding="utf-8")
+            os.chmod(tmp, self.cfg_path.stat().st_mode & 0o777)  # config ma sekrety: zostaje 640
+            tmp.replace(self.cfg_path)
+        self.cfg["screen"].update(new)
+        if not self.backlight.asleep:
+            self.screen_wake()
+        return self.settings()
 
     async def set_voice(self, **kw):
         self.voice.update(kw)
@@ -659,7 +912,7 @@ class Hub:
             except Exception:  # noqa: BLE001
                 log.exception("Kolektor pradu nie wystartowal")
                 self.energy = None
-        app["tasks"] = [asyncio.create_task(self.poll_loop()),
+        app["tasks"] = [asyncio.create_task(self.timers.loop()), asyncio.create_task(self.poll_loop()),
                         asyncio.create_task(self.weather_loop())]
         if self.cfg["voice"]["enabled"]:
             self.listener = VoiceListener(self.cfg["voice"], self.voice_event)
@@ -689,8 +942,10 @@ def make_app(hub: Hub) -> web.Application:
 
     @r.get("/")
     async def index(_):
-        return web.FileResponse(HERE / "web" / "index.html",
-                                headers={"Cache-Control": "no-store"})
+        web_dir = HERE / "web"
+        ver = str(int(max((web_dir / f).stat().st_mtime for f in ("panel.js", "panel.css"))))
+        html = (web_dir / "index.html").read_text(encoding="utf-8").replace("__V__", ver)
+        return web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-store"})
 
     @r.get("/api/state")
     async def state(_):
@@ -714,8 +969,11 @@ def make_app(hub: Hub) -> web.Application:
     async def device(request):
         body = await request.json()
         try:
+            color = body.get("color")
+            if color is not None and not (isinstance(color, str) and len(color) == 7 and color.startswith("#")):
+                return web.json_response({"ok": False, "error": "kolor w formacie #rrggbb"}, status=400)
             await hub.devices.set(request.match_info["eid"], on=body.get("on"),
-                                  brightness=body.get("brightness"))
+                                  brightness=body.get("brightness"), temp=body.get("temp"), color=color)
             ok, err = True, ""
         except KeyError:
             return web.json_response({"ok": False, "error": "nieznane urządzenie"}, status=404)
@@ -729,8 +987,15 @@ def make_app(hub: Hub) -> web.Application:
         body = await request.json()
         # domyslnie tylko swiatla: "zgas wszystko" nie moze wylaczyc lodowki ani komputera
         kind = body.get("kind") or "bulb"
-        ids = [e["id"] for e in hub.devices.entities() if kind == "any" or e["kind"] == kind]
-        errors = await hub.devices.set_many(ids, on=bool(body.get("on")))
+        ids = body.get("ids") if isinstance(body.get("ids"), list) else \
+            [e["id"] for e in hub.devices.entities() if kind == "any" or e["kind"] == kind]
+        color = body.get("color")
+        if color is not None and not (isinstance(color, str) and len(color) == 7 and color.startswith("#")):
+            return web.json_response({"ok": False, "error": "kolor w formacie #rrggbb"}, status=400)
+        on = body.get("on")
+        errors = await hub.devices.set_many(ids, on=None if on is None else bool(on),
+                                            brightness=body.get("brightness"), temp=body.get("temp"),
+                                            color=color)
         await hub.broadcast()
         return web.json_response({"ok": not errors, "errors": errors})
 
@@ -820,6 +1085,82 @@ def make_app(hub: Hub) -> web.Application:
                                   "columns": ["start", "wh", "avg_w", "max_w", "on_s", "cover_s"],
                                   "rows": rows})
 
+    # --- panel: uklad, ustawienia, minutniki ---------------------------------
+    @r.get("/api/panel")
+    async def panel_get(_):
+        return web.json_response(hub.load_panel(), headers={"Cache-Control": "no-store"})
+
+    @r.put("/api/panel")
+    async def panel_put(request):
+        try:
+            panel = hub.save_panel(await request.json())
+        except (ValueError, TypeError, OSError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        return web.json_response({"ok": True, "panel": panel})
+
+    @r.post("/api/panel/reset")
+    async def panel_reset(_):
+        hub.panel_file.unlink(missing_ok=True)
+        return web.json_response({"ok": True, "panel": hub.load_panel()})
+
+    @r.get("/api/settings")
+    async def settings_get(_):
+        return web.json_response(hub.settings())
+
+    @r.put("/api/settings")
+    async def settings_put(request):
+        try:
+            return web.json_response(dict(hub.save_settings(await request.json()), ok=True))
+        except (ValueError, TypeError, OSError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    @r.post("/api/timers")
+    async def timer_add(request):
+        body = await request.json()
+        t = hub.timers.add(int(body.get("seconds", 60)), str(body.get("label", "")), body.get("action"))
+        await hub.broadcast()
+        return web.json_response({"ok": True, "id": t["id"]})
+
+    @r.post("/api/timers/{tid}/{op}")
+    async def timer_op(request):
+        tid, op = request.match_info["tid"], request.match_info["op"]
+        if tid not in hub.timers.items:
+            return web.json_response({"ok": False, "error": "nie ma takiego minutnika"}, status=404)
+        {"pause": hub.timers.pause, "resume": hub.timers.resume, "cancel": hub.timers.cancel}.get(
+            op, lambda _t: None)(tid)
+        await hub.broadcast()
+        return web.json_response({"ok": True})
+
+    @r.get("/api/energy/summary")
+    async def energy_summary(_):
+        if not hub.energy:
+            return no_energy()
+        return web.json_response(dict(await hub.energy.summary(), ok=True))
+
+    @r.get("/api/energy/total")
+    async def energy_total(request):
+        if not hub.energy:
+            return no_energy()
+        _, frm, to = range_args(request)
+        kind = "h" if request.query.get("kind") == "h" else "m"
+        rows = await hub.energy.series_total(kind, frm, to)
+        return web.json_response({"ok": True, "kind": kind, "columns": ["start", "avg_w", "wh"], "rows": rows})
+
+    @r.get("/mascot/{name}")
+    async def mascot(request):
+        name = request.match_info["name"]
+        f = (hub.mascot_dir / name).resolve()
+        if hub.mascot_dir.resolve() not in f.parents or not f.is_file():
+            raise web.HTTPNotFound()
+        return web.FileResponse(f)
+
+    @r.get("/api/mascot")
+    async def mascot_list(_):
+        files = sorted(p.name for p in hub.mascot_dir.glob("*") if p.suffix.lower() in (".png", ".gif", ".webp", ".svg")) \
+            if hub.mascot_dir.is_dir() else []
+        return web.json_response({"ok": True, "files": files})
+
+    app.router.add_static("/static/", HERE / "web", show_index=False)
     app.add_routes(r)
     return app
 
@@ -830,6 +1171,7 @@ def main():
     cfg_path = Path(os.environ.get("DOMHUB_CONFIG", "/etc/domhub/config.toml"))
     cfg = load_config(cfg_path)
     hub = Hub(cfg)
+    hub.cfg_path = cfg_path
     web.run_app(make_app(hub), access_log=None, host=cfg["general"]["bind"], port=cfg["general"]["port"],
                 print=lambda *a: log.info("Panel: http://%s:%s", cfg["general"]["bind"],
                                           cfg["general"]["port"]))

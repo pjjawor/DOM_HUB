@@ -1,0 +1,118 @@
+"""Test panelu w prawdziwej przegladarce (Playwright + Chrome) na udawanym sprzecie z panel_demo.
+Klika jak palec: przelaczanie, tryby swiatla, minutnik, przesuwanie stron, edytor siatki i zapis ukladu.
+Bez Playwrighta albo Chrome test sie pomija (kod 0), zeby nie blokowac testow na Chromebooku."""
+import asyncio, json, os, shutil, sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+try:
+    from playwright.async_api import async_playwright
+except ImportError:
+    print("POMINIETO: brak modulu playwright (pip install playwright)")
+    sys.exit(0)
+CHROME = os.environ.get("CHROME") or shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
+if not CHROME:
+    print("POMINIETO: brak przegladarki Chrome/Chromium")
+    sys.exit(0)
+
+import panel_demo  # noqa: E402
+
+N = 0
+SHOTS = Path(os.environ.get("SHOTS", "")) if os.environ.get("SHOTS") else None
+
+
+def ok(cond, msg):
+    global N
+    if not cond:
+        raise AssertionError(msg)
+    N += 1
+
+
+async def main():
+    h, runner, d = await panel_demo.start(18620, days=3)
+    url = "http://127.0.0.1:18620/"
+    async with async_playwright() as p:
+        b = await p.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
+        pg = await b.new_page(viewport={"width": 1366, "height": 768}, has_touch=True)
+        errs = []
+        pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        await pg.goto(url)
+        await pg.wait_for_selector(".mod .dev-tile")
+        ok(await pg.locator("#pages button").count() == 3, "3 strony")
+        ok(await pg.locator(".mod").count() == 10, "10 modulow na stronie Dom")
+        ok(await pg.locator(".mochi").count() == 1, "Mochi")
+        ok("ROOM LED" in await pg.inner_text(".mod[data-mid=d-light]"), "modul swiatla znalazl zarowke (auto:bulb:0)")
+
+        await pg.click(".dev-tile[data-id=bf_test_odkurzacz]")
+        await pg.wait_for_timeout(600)
+        ok(panel_demo.STATE["bf_test_odkurzacz"]["1"] is True, "klik wlacza gniazdko")
+        await pg.click(".mod[data-mid=d-scenes] [data-p=film]")
+        await pg.wait_for_timeout(600)
+        led = panel_demo.STATE["bf_test_room_led"]
+        ok(led["21"] == "colour" and led["20"] is True, f"tryb Film: {led}")
+        await pg.click(".mod[data-mid=d-light] [data-p=cieple]")
+        await pg.wait_for_timeout(600)
+        ok(led["21"] == "white" and led["23"] == 0, f"tryb Cieple: {led}")
+        await pg.click(".mod[data-mid=d-timer] [data-min='5']")
+        await pg.wait_for_selector(".tm-item", timeout=3000)
+        ok("5 min" in await pg.inner_text(".mod[data-mid=d-timer]"), "minutnik na liscie")
+        if SHOTS:
+            await pg.screenshot(path=str(SHOTS / "ui-dom.png"))
+
+        # przesuniecie palcem w lewo -> strona Prad
+        await pg.mouse.move(700, 600)
+        await pg.mouse.down()
+        await pg.mouse.move(450, 605, steps=5)
+        await pg.mouse.up()
+        await pg.wait_for_timeout(1500)
+        ok(await pg.inner_text("#pages button.on") == "Prąd", "przesuniecie zmienia strone")
+        painted = await pg.evaluate("""() => { const c = document.querySelector('canvas[data-chart]');
+            const g = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+            let n = 0; for (let i = 0; i < g.length; i += 4) if (g[i + 1] > 150 && g[i] < 120) n++; return n; }""")
+        ok(painted > 200, f"wykres narysowany ({painted} px)")
+        ok("LODÓWKA" in await pg.inner_text(".mod[data-mid=p-list]"), "ranking urzadzen")
+        if SHOTS:
+            await pg.screenshot(path=str(SHOTS / "ui-prad.png"))
+
+        # edytor: usun przycisk, przesun minutnik o 3 kolumny, dodaj notatke, zapisz
+        await pg.click("#pages [data-page='0']")
+        await pg.click("#btn-edit")
+        await pg.wait_for_selector("body.editing")
+        await pg.click(".mod[data-mid=d-off] [data-tool=del]")
+        await pg.click("#cf-yes")
+        ok(await pg.locator(".mod[data-mid=d-off]").count() == 0, "usunieto modul")
+        box = await pg.locator(".mod[data-mid=d-timer]").bounding_box()
+        cell = (await pg.locator("#grid").bounding_box())["width"] / 12
+        await pg.mouse.move(box["x"] + 60, box["y"] + 40)
+        await pg.mouse.down()
+        await pg.mouse.move(box["x"] + 60 + cell * 3, box["y"] + 40, steps=8)
+        await pg.mouse.up()
+        await pg.click("[data-edit=add]")
+        await pg.click(".types [data-type=note]")
+        await pg.fill("#f_text", "Mleko, chleb")
+        await pg.click("#form-ok")
+        if SHOTS:
+            await pg.screenshot(path=str(SHOTS / "ui-edytor.png"))
+        await pg.click("[data-edit=save]")
+        await pg.wait_for_function("!document.body.classList.contains('editing')")
+        saved = json.loads((d / "panel.json").read_text(encoding="utf-8"))
+        mods = {m["id"]: m for m in saved["pages"][0]["modules"]}
+        ok("d-off" not in mods and mods["d-timer"]["x"] == 8, f"zapisany uklad: {mods.get('d-timer')}")
+        note = [m for m in mods.values() if m["type"] == "note"]
+        ok(note and note[0]["config"]["text"] == "Mleko, chleb" and (note[0]["x"], note[0]["y"]) == (5, 6), note)
+        ok("Mleko, chleb" in await pg.inner_text("#grid"), "notatka widoczna")
+
+        await pg.click("#btn-settings")
+        await pg.wait_for_selector("#f_idle_seconds")
+        await pg.fill("#f_idle_seconds", "240")
+        await pg.click("#form-ok")
+        await pg.wait_for_timeout(500)
+        ok("idle_seconds = 240" in (d / "config.toml").read_text(encoding="utf-8"), "ustawienia zapisane")
+        ok(not errs, f"bledy w konsoli: {errs}")
+        await b.close()
+    await runner.cleanup()
+
+
+asyncio.run(main())
+print(f"TEST PANELU W PRZEGLADARCE OK: {N} sprawdzen")

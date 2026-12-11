@@ -594,6 +594,27 @@ class Store:
                                "WHERE kind=? AND dev=? AND start>=? AND start<? ORDER BY start LIMIT ?",
                                (kind, n, frm, to, limit)).fetchall()
 
+    def summary(self, day_start: int, month_start: int, since_24h: int, res_min: int):
+        """kWh dzis i w tym miesiacu oraz stale zuzycie (min. sredniej 5-min z ostatniej doby)."""
+        out = {}
+        for n, today, month in self.db.execute(
+                "SELECT dev, SUM(CASE WHEN start>=? THEN wh ELSE 0 END), SUM(wh) FROM buckets "
+                "WHERE kind='h' AND start>=? GROUP BY dev", (day_start, month_start)):
+            out[n] = {"today_kwh": round((today or 0) / 1000, 3), "month_kwh": round((month or 0) / 1000, 3)}
+        min_cover = int(res_min * 60 * 0.8)
+        for n, base in self.db.execute(
+                "SELECT dev, MIN(avg_w) FROM buckets WHERE kind='m' AND start>=? AND cover_s>=? "
+                "AND avg_w IS NOT NULL GROUP BY dev", (since_24h, min_cover)):
+            out.setdefault(n, {"today_kwh": 0.0, "month_kwh": 0.0})["baseline_w"] = round(base, 1)
+        names = {n: (uid, self.names.get(uid, uid)) for uid, n in self.uid_n.items()}
+        return [dict(v, id=names[n][0], name=names[n][1]) for n, v in out.items() if n in names]
+
+    def series_total(self, kind: str, frm: int, to: int):
+        """Suma po urzadzeniach: [start, moc srednia W (suma), Wh]."""
+        return self.db.execute("SELECT start, ROUND(SUM(avg_w), 1), ROUND(SUM(wh), 3) FROM buckets "
+                               "WHERE kind=? AND start>=? AND start<? GROUP BY start ORDER BY start",
+                               (kind, frm, to)).fetchall()
+
     def close(self):
         try:
             self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -811,6 +832,7 @@ class EnergyCollector:
     def brief(self) -> dict:
         live = sorted(self.live.values(), key=lambda x: x["name"])
         return {"devices": len(live), "power_w": round(sum(x["power_w"] or 0 for x in live if x["ok"]), 1),
+                "sheet_set": bool(self.cfg.get("sheet_url")),
                 "sheet_ok": not self.sheet["last_error"], "pending": self.sheet["pending"],
                 "disk_low": self.disk["low"]}
 
@@ -829,6 +851,30 @@ class EnergyCollector:
                          "live": self.live.get(u)} for u, n, s, f, last in devices],
             "sheet": self.sheet, "disk": self.disk,
         }
+
+    async def summary(self) -> dict:
+        now = time.time()
+        lt = datetime.fromtimestamp(now, self.tz)
+        day = lt.replace(hour=0, minute=0, second=0, microsecond=0)
+        month = day.replace(day=1)
+        async with self.send_lock:
+            await self.db(self.store.aggregate, now, self.res, self.poll, self.max_gap, self.thr)
+        rows = await self.db(self.store.summary, int(day.timestamp()), int(month.timestamp()),
+                             int(now) - 86400, self.res)
+        for r in rows:
+            lv = self.live.get(r["id"]) or {}
+            r["power_w"] = lv.get("power_w") if lv.get("ok") else None
+            r["online"] = bool(lv.get("ok"))
+        rows.sort(key=lambda r: -(r.get("today_kwh") or 0))
+        live = [x for x in self.live.values() if x["ok"]]
+        return {"ts": int(now), "power_w": round(sum(x["power_w"] or 0 for x in live), 1),
+                "today_kwh": round(sum(r["today_kwh"] for r in rows), 3),
+                "month_kwh": round(sum(r["month_kwh"] for r in rows), 3),
+                "baseline_w": round(sum(r.get("baseline_w") or 0 for r in rows), 1),
+                "devices": rows}
+
+    async def series_total(self, kind: str, frm: int, to: int):
+        return await self.db(self.store.series_total, kind, frm, to)
 
     async def samples(self, uid: str, frm: int, to: int):
         return await self.db(self.store.samples_range, uid, frm, to)

@@ -71,7 +71,7 @@ install -m 755 "$SRC/hubctl" /usr/local/bin/hubctl
 
 # --------------------------------------------------------------------------
 step "4/9 Modele mowy (ok. 110 MB) i katalog danych"
-install -d -o "$HUB_USER" -g "$HUB_USER" /var/lib/domhub /var/lib/domhub/vosk /var/lib/domhub/piper
+install -d -o "$HUB_USER" -g "$HUB_USER" /var/lib/domhub /var/lib/domhub/vosk /var/lib/domhub/piper /var/lib/domhub/mascot
 if [ ! -d "/var/lib/domhub/vosk/$VOSK_MODEL" ]; then
   tmp="$(mktemp -d)"
   if curl -fL --retry 3 -o "$tmp/model.zip" "$VOSK_URL" && unzip -q "$tmp/model.zip" -d /var/lib/domhub/vosk; then

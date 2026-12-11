@@ -70,6 +70,10 @@ hubctl - DomHub
     hubctl rotate TRYB       obrot ekranu: normal | inverted | left | right
     hubctl keyboard on|off   wlacz / wylacz wbudowana klawiature w panelu
 
+  Panel
+    hubctl panel-reset       przywroc domyslny uklad panelu (Twoj uklad: kopia panel.json.bak)
+    hubctl mascot FOLDER     wgraj grafiki Mochi: idle, happy, listening, thinking, speaking, sleep (.png/.gif/.webp/.svg)
+
   Swiatla i gniazdka (Tuya)
     hubctl import-devices P  wgraj devices.json (klucze) przyniesiony z komputera, np. /tmp/devices.json
     hubctl tuya-wizard       pobranie kluczy lokalnych z konta Tuya (tworzy devices.json)
@@ -163,6 +167,18 @@ for e in json.load(sys.stdin)["devices"]:
     print("%-26s %-22s %-10s %-7s %-8s %s" % (e["id"], e["name"][:22], e["room"][:10], e["kind"],
           "online" if e["online"] else "OFFLINE", "ON" if e["on"] else "off"))' ;;
   reload)  post /api/reload '{}' ;;
+  panel-reset)
+    p=/var/lib/domhub/panel.json
+    [ -f "$p" ] && cp "$p" "$p.bak" && echo "Kopia ukladu: $p.bak"
+    post /api/panel/reset '{}' >/dev/null && echo "Przywrocono domyslny panel (odswiez ekran: hubctl kiosk-restart)" ;;
+  mascot)
+    src="${1:-}"; [ -d "$src" ] || { echo "Uzycie: hubctl mascot /sciezka/do/folderu_z_grafikami"; exit 1; }
+    dst=/var/lib/domhub/mascot; mkdir -p "$dst"; n=0
+    for f in "$src"/*; do
+      case "${f,,}" in *.png|*.gif|*.webp|*.svg) cp "$f" "$dst/$(basename "${f,,}")"; n=$((n+1)); echo "  $(basename "${f,,}")";; esac
+    done
+    echo "Wgrano $n plikow do $dst. Nazwy stanow: idle, happy, listening, thinking, speaking, sleep (wystarczy idle)."
+    echo "Odswiez ekran: hubctl kiosk-restart" ;;
   energy)  energy_status ;;
   energy-send) echo "Wysylam..."; post /api/energy/send '{}' ;;
   sheet-setup)

@@ -1,0 +1,1085 @@
+/* DomHub - panel dotykowy z edytorem siatki.
+   Uklad: /api/panel (plik /var/lib/domhub/panel.json, domyslny app/web/default_panel.json).
+   Stan: WebSocket /ws (urzadzenia, pogoda, glos, minutniki), energia: /api/energy/summary. */
+'use strict';
+
+const COLS = 12, ROWS = 8;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const uid = () => 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const fmt = (n, d = 0) => (n === null || n === undefined || Number.isNaN(n)) ? '–'
+  : Number(n).toLocaleString('pl-PL', {minimumFractionDigits: d, maximumFractionDigits: d});
+const pad = (n) => String(n).padStart(2, '0');
+
+const S = {
+  state: null, panel: null, draft: null, page: 0, edit: false, connected: false,
+  summary: null, hold: null, holdUntil: 0, pending: new Map(), sw: {}, chart: {}, chartRange: {},
+  mascotFiles: [], happyUntil: 0, lastFlash: 0, stateAt: Date.now(), asleep: false, idleTimer: null,
+};
+
+async function api(path, body, method) {
+  try {
+    const r = await fetch(path, {method: method || (body === undefined ? 'GET' : 'POST'),
+      headers: {'Content-Type': 'application/json'}, body: body === undefined ? undefined : JSON.stringify(body)});
+    return await r.json();
+  } catch (e) { return {ok: false, error: String(e)}; }
+}
+
+/* --- ikony ----------------------------------------------------------------- */
+const I = {
+  bulb: '<svg viewBox="0 0 24 24"><path d="M9 18h6"/><path d="M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1.1 2V17h5v-1.2c.1-.8.5-1.5 1.1-2A6 6 0 0 0 12 3z"/></svg>',
+  plug: '<svg viewBox="0 0 24 24"><path d="M9 2v6"/><path d="M15 2v6"/><path d="M6 8h12v4a6 6 0 0 1-12 0z"/><path d="M12 18v4"/></svg>',
+  mic: '<svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v4"/></svg>',
+  gear: '⚙', dup: '⧉', del: '✕',
+};
+
+/* --- urzadzenia ------------------------------------------------------------ */
+function ents() {
+  const list = (S.state && S.state.devices) || [];
+  for (const d of list) {
+    const p = S.pending.get(d.id);
+    if (p) { if (p.until < Date.now() || p.on === d.on) S.pending.delete(d.id); else d.on = p.on; }
+  }
+  return list;
+}
+function byKind(kind) {
+  return ents().filter((e) => kind === 'all' || e.kind === kind).sort((a, b) => a.name.localeCompare(b.name, 'pl'));
+}
+function resolve(id) {
+  if (!id) return null;
+  const m = /^auto:(bulb|switch):(\d+)$/.exec(id);
+  if (m) return byKind(m[1])[Number(m[2])] || null;
+  return ents().find((e) => e.id === id) || null;
+}
+function targetIds(target) {
+  if (!target || target === 'bulbs') return null;   // null = wszystkie swiatla
+  const e = resolve(target);
+  return e ? [e.id] : [];
+}
+function tempName(t) { return t === null || t === undefined ? '' : t < 30 ? 'ciepła' : t < 70 ? 'neutralna' : 'zimna'; }
+function devStatus(e) {
+  if (!e.online) return 'niedostępne';
+  if (!e.on) return 'wyłączone';
+  if (e.kind === 'bulb') {
+    const b = e.brightness ? e.brightness + '%' : 'włączone';
+    return e.mode === 'colour' ? b + ' · kolor' : b + (e.temp !== null && e.temp !== undefined ? ' · ' + tempName(e.temp) : '');
+  }
+  return e.power_w !== null && e.power_w !== undefined ? fmt(e.power_w, e.power_w < 10 ? 1 : 0) + ' W' : 'włączone';
+}
+
+async function setDevice(id, body) {
+  const res = await api('/api/device/' + encodeURIComponent(id), body);
+  if (!res.ok) toast(res.error || 'Nie udało się', 'err');
+  return res;
+}
+async function setLights(target, body) {
+  const ids = targetIds(target);
+  if (ids && !ids.length) { toast('Nie znaleziono urządzenia', 'err'); return; }
+  const res = await api('/api/all', Object.assign({kind: 'bulb'}, ids ? {ids} : {}, body));
+  if (!res.ok) toast('Nie wszystkie światła odpowiedziały', 'err');
+}
+async function toggle(id) {
+  const e = resolve(id);
+  if (!e || !e.online) return;
+  const on = !e.on;
+  S.pending.set(e.id, {on, until: Date.now() + 4000});
+  e.on = on;
+  renderBodies();
+  const res = await setDevice(e.id, {on});
+  if (!res.ok) { S.pending.delete(e.id); refresh(); }
+}
+
+const PRESETS = [
+  {id: 'jasno', n: 'Jasno', e: '☀️', c: '#ffe9b8', v: {on: true, brightness: 100, temp: 60}},
+  {id: 'dzien', n: 'Dzienne', e: '🌤️', c: '#d9e9ff', v: {on: true, brightness: 90, temp: 100}},
+  {id: 'cieple', n: 'Ciepłe', e: '🕯️', c: '#ffb36b', v: {on: true, brightness: 70, temp: 0}},
+  {id: 'czytanie', n: 'Czytanie', e: '📖', c: '#fff1d6', v: {on: true, brightness: 100, temp: 45}},
+  {id: 'relaks', n: 'Relaks', e: '🛋️', c: '#ff9d4d', v: {on: true, brightness: 35, temp: 10}},
+  {id: 'film', n: 'Film', e: '🎬', c: '#3a4dff', v: {on: true, brightness: 12, color: '#3a4dff'}},
+  {id: 'noc', n: 'Noc', e: '🌙', c: '#ff5a00', v: {on: true, brightness: 3, color: '#ff5a00'}},
+  {id: 'fiolet', n: 'Fiolet', e: '💜', c: '#b14dff', v: {on: true, brightness: 80, color: '#b14dff'}},
+  {id: 'czerwone', n: 'Czerwone', e: '❤️', c: '#ff2d2d', v: {on: true, brightness: 80, color: '#ff2d2d'}},
+  {id: 'zielone', n: 'Zielone', e: '🌿', c: '#2fd16b', v: {on: true, brightness: 80, color: '#2fd16b'}},
+  {id: 'off', n: 'Zgaś', e: '⏻', c: '#3a4352', v: {on: false}},
+];
+const SWATCHES = ['#ff3b30', '#ff8a00', '#ffcc00', '#9be15d', '#2fd16b', '#00c7be', '#0a84ff', '#3a4dff', '#7a5cff',
+  '#bf5af2', '#ff2d92', '#ffffff'];
+const presetById = (id) => PRESETS.find((p) => p.id === id);
+
+/* --- zrodla wartosci ------------------------------------------------------- */
+const sumDev = (uid) => (S.summary && S.summary.devices || []).find((d) => d.id === uid);
+const BASE_SOURCES = {
+  power_now: {l: 'Moc teraz', u: 'W', d: 0, g: () => S.state && S.state.energy ? S.state.energy.power_w : null},
+  today_kwh: {l: 'Energia dziś', u: 'kWh', d: 2, g: () => S.summary && S.summary.today_kwh},
+  month_kwh: {l: 'Ten miesiąc', u: 'kWh', d: 1, g: () => S.summary && S.summary.month_kwh},
+  baseline_w: {l: 'Stałe zużycie', u: 'W', d: 0, g: () => S.summary && S.summary.baseline_w},
+  temp: {l: 'Temperatura', u: '°C', d: 0, g: () => S.state && S.state.weather && S.state.weather.temp},
+  feels: {l: 'Odczuwalna', u: '°C', d: 0, g: () => S.state && S.state.weather && S.state.weather.feels},
+  humidity: {l: 'Wilgotność', u: '%', d: 0, g: () => S.state && S.state.weather && S.state.weather.humidity},
+  wind: {l: 'Wiatr', u: 'km/h', d: 0, g: () => S.state && S.state.weather && S.state.weather.wind},
+  lights_on: {l: 'Włączone światła', u: '', d: 0, g: () => S.state ? byKind('bulb').filter((e) => e.on).length : null},
+  devices_on: {l: 'Włączone urządzenia', u: '', d: 0, g: () => S.state ? ents().filter((e) => e.on).length : null},
+  timers: {l: 'Minutniki', u: '', d: 0, g: () => S.state ? (S.state.timers || []).length : null},
+};
+function source(key) {
+  if (BASE_SOURCES[key]) return BASE_SOURCES[key];
+  let m = /^epw:(.+)$/.exec(key || '');
+  if (m) { const k = m[1]; return {l: (sumDev(k) || {}).name || k, u: 'W', d: 0, g: () => (sumDev(k) || {}).power_w}; }
+  m = /^ekwh:(.+)$/.exec(key || '');
+  if (m) { const k = m[1]; return {l: ((sumDev(k) || {}).name || k) + ' dziś', u: 'kWh', d: 2, g: () => (sumDev(k) || {}).today_kwh}; }
+  return {l: '?', u: '', d: 0, g: () => null};
+}
+function sourceOptions() {
+  const out = Object.entries(BASE_SOURCES).map(([k, v]) => [k, v.l + (v.u ? ' [' + v.u + ']' : '')]);
+  for (const d of (S.summary && S.summary.devices) || []) {
+    out.push(['epw:' + d.id, d.name + ': moc teraz [W]']);
+    out.push(['ekwh:' + d.id, d.name + ': dziś [kWh]']);
+  }
+  return out;
+}
+function valueHtml(key, label, big) {
+  const s = source(key), v = s.g();
+  const d = s.d && v !== null && v !== undefined && Math.abs(v) >= 100 ? 0 : s.d;
+  return '<div class="n"' + (big ? '' : '') + '>' + fmt(v, d) + '<span class="u">' + esc(s.u) + '</span></div>' +
+    '<div class="l">' + esc(label || s.l) + '</div>';
+}
+
+/* --- opcje formularzy ------------------------------------------------------ */
+function deviceOptions(kind, withAll) {
+  const out = [];
+  if (withAll) out.push(['bulbs', 'Wszystkie światła']);
+  const kinds = kind === 'all' ? ['bulb', 'switch'] : [kind];
+  for (const k of kinds) {
+    const label = k === 'bulb' ? 'żarówka' : 'gniazdko/przełącznik';
+    for (let i = 0; i < 4; i++) out.push(['auto:' + k + ':' + i, 'Automatycznie: ' + (i + 1) + '. ' + label]);
+  }
+  for (const e of ents()) if (kind === 'all' || e.kind === kind) out.push([e.id, e.name + (e.room ? ' · ' + e.room : '')]);
+  return out;
+}
+const F = {
+  text: (k, l, help) => ({k, l, t: 'text', help}),
+  area: (k, l) => ({k, l, t: 'area'}),
+  num: (k, l, min, max, help) => ({k, l, t: 'num', min, max, help}),
+  sel: (k, l, opts, help) => ({k, l, t: 'sel', opts, help}),
+  check: (k, l) => ({k, l, t: 'check'}),
+  multi: (k, l, opts) => ({k, l, t: 'multi', opts}),
+  head: (l) => ({t: 'head', l}),
+};
+const RANGES = [['1h', '1 godzina'], ['6h', '6 godzin'], ['24h', 'Doba'], ['7d', '7 dni'], ['30d', '30 dni']];
+
+/* --- moduly ---------------------------------------------------------------- */
+const MODULES = {
+  clock: {
+    n: 'Zegar', e: '🕐', desc: 'Godzina i data', size: [4, 2], min: [2, 1],
+    fields: [F.check('seconds', 'Sekundy'), F.check('date', 'Data')],
+    def: {seconds: true, date: true}, flat: true,
+    render: (m, c) => {
+      const fs = Math.max(34, Math.min(c.ph * (m.config.date === false ? 0.85 : 0.62), c.pw / 3.4));
+      return '<div class="clock" style="--fs:' + Math.round(fs) + 'px"><div class="t js-clock" data-sec="' +
+        (m.config.seconds !== false ? 1 : 0) + '">' + clockHtml(m.config.seconds !== false) + '</div>' +
+        (m.config.date !== false ? '<div class="d js-date">' + dateText() + '</div>' : '') + '</div>';
+    },
+  },
+  weather: {
+    n: 'Pogoda', e: '⛅', desc: 'Teraz i prognoza (Open-Meteo)', size: [4, 2], min: [2, 2],
+    fields: [F.num('days', 'Dni prognozy', 0, 4)], def: {days: 4},
+    render: (m, c) => {
+      const w = S.state && S.state.weather;
+      if (!w) return '<div class="empty">Brak danych pogody<br><small>(potrzebny internet)</small></div>';
+      const days = c.ph > 150 ? (w.days || []).slice(1, 1 + Number(m.config.days ?? 4)) : [];
+      return '<div class="wx-now"><div class="i">' + w.icon + '</div><div class="t">' + w.temp + '°</div>' +
+        (c.pw > 260 ? '<div class="m">odczuwalna ' + w.feels + '°<br>wiatr ' + w.wind + ' km/h<br>wilgotność ' + w.humidity + '%</div>' : '') +
+        '</div><p class="wx-desc">' + esc(w.city) + ' · ' + esc(w.desc) + '</p>' +
+        (days.length ? '<div class="wx-days">' + days.map((d) => '<div>' + esc(d.day) + '<span class="ii">' + d.icon +
+          '</span><b>' + d.max + '°</b> ' + d.min + '°</div>').join('') + '</div>' : '');
+    },
+  },
+  light: {
+    n: 'Światło', e: '💡', desc: 'Żarówka: włącz, jasność, barwa, kolory, szybkie tryby', size: [4, 4], min: [3, 1],
+    fields: [F.sel('id', 'Urządzenie', () => deviceOptions('bulb')), F.text('name', 'Nazwa (opcjonalnie)'),
+      F.check('temp', 'Suwak barwy'), F.check('presets', 'Szybkie tryby'), F.check('colors', 'Kolory'),
+      F.multi('list', 'Tryby', () => PRESETS.map((p) => [p.id, p.e + ' ' + p.n]))],
+    def: {id: 'auto:bulb:0', temp: true, presets: true, colors: true, list: ['jasno', 'cieple', 'czytanie', 'relaks', 'film', 'noc']},
+    render: (m, c) => lightHtml(m, c, true),
+  },
+  color: {
+    n: 'Kolory', e: '🎨', desc: 'Kolor, barwa i jasność dla jednej lampy albo wszystkich', size: [5, 3], min: [3, 2],
+    fields: [F.sel('target', 'Cel', () => deviceOptions('bulb', true)), F.text('title', 'Tytuł')],
+    def: {target: 'bulbs', title: 'Kolory'},
+    render: (m, c) => {
+      const e = m.config.target === 'bulbs' ? byKind('bulb').find((x) => x.on) || byKind('bulb')[0] : resolve(m.config.target);
+      const bri = e && e.brightness ? e.brightness : 70;
+      let h = '<h3>' + esc(m.config.title || 'Kolory') + '<span class="r">' + esc(m.config.target === 'bulbs' ? 'wszystkie światła' : (e ? e.name : '')) + '</span></h3>';
+      h += '<div class="light-ctl" style="margin-top:4px">' + sliderHtml('bri', 'Jasność', bri, m) +
+        sliderHtml('tmp', 'Barwa', e && e.temp !== null && e.temp !== undefined ? e.temp : 50, m);
+      const per = Math.max(4, Math.floor((c.pw + 8) / 52)), rows = Math.max(0, Math.floor((c.ph - 130) / 52));
+      if (rows) h += '<div class="swatches" style="--sw:' + per + '">' + SWATCHES.slice(0, per * rows).map((s) => '<button data-a="color" data-mid="' + m.id +
+        '" data-c="' + s + '" style="background:' + s + '"' + (e && e.mode === 'colour' && e.color === s ? ' class="cur"' : '') + '></button>').join('') + '</div>';
+      return h + '</div>';
+    },
+  },
+  devices: {
+    n: 'Urządzenia', e: '🏠', desc: 'Lista urządzeń z przełącznikami i mocą', size: [5, 4], min: [3, 2],
+    fields: [F.text('title', 'Tytuł'), F.sel('kind', 'Pokaż', [['all', 'Wszystkie'], ['bulb', 'Światła'], ['switch', 'Gniazdka i przełączniki']]),
+      F.text('room', 'Tylko pokój (opcjonalnie)'), F.num('cols', 'Kolumny (0 = auto)', 0, 4)],
+    def: {title: 'Urządzenia', kind: 'all', room: '', cols: 0},
+    render: (m, c) => {
+      let list = byKind(m.config.kind || 'all');
+      if (m.config.room) list = list.filter((e) => (e.room || '').toLowerCase() === m.config.room.toLowerCase());
+      const on = list.filter((e) => e.on).length;
+      let h = '<h3>' + esc(m.config.title || 'Urządzenia') + '<span class="r">' + (list.length ? on + ' z ' + list.length + ' włączonych' : '') + '</span></h3>';
+      if (!list.length) return h + '<div class="empty">Brak urządzeń.<br>Dodaj je poleceniem <b>hubctl import-devices</b>.</div>';
+      const cols = Number(m.config.cols) || (c.pw > 640 ? 3 : c.pw > 300 ? 2 : 1);
+      return h + '<div class="dev-list" style="--dc:' + cols + '">' + list.map((e) => {
+        const plug = e.kind !== 'bulb';
+        const pw = plug && e.power_w !== null && e.power_w !== undefined ? '<span class="pw">' + fmt(e.power_w, e.power_w < 10 ? 1 : 0) + ' W</span>' : '';
+        return '<div class="dev-tile' + (e.on ? ' on' : '') + (plug ? ' plug' : '') + (e.online ? '' : ' offline') +
+          '" data-a="toggle" data-id="' + esc(e.id) + '"><div class="dev-ico' + (plug ? ' plug' : '') + (e.on ? ' on' : '') + '">' +
+          (plug ? I.plug : I.bulb) + '</div><div class="dev-text"><div class="dev-name">' + esc(e.name) + '</div><div class="dev-st">' +
+          esc(plug ? (e.online ? (e.on ? 'włączone' : 'wyłączone') : 'niedostępne') : devStatus(e)) + '</div></div>' + pw + '</div>';
+      }).join('') + '</div>';
+    },
+  },
+  switch: {
+    n: 'Przełącznik', e: '🔌', desc: 'Jedno urządzenie: włącz/wyłącz, moc teraz', size: [3, 2], min: [2, 1],
+    fields: [F.sel('id', 'Urządzenie', () => deviceOptions('all')), F.text('name', 'Nazwa (opcjonalnie)')],
+    def: {id: 'auto:switch:0'},
+    render: (m) => {
+      const e = resolve(m.config.id);
+      if (!e) return '<div class="empty">Wybierz urządzenie w ustawieniach modułu</div>';
+      const plug = e.kind !== 'bulb';
+      return '<div class="dev-head' + (e.online ? '' : ' offline') + '" style="margin:auto 0"><div class="dev-ico' + (plug ? ' plug' : '') + (e.on ? ' on' : '') + '">' +
+        (plug ? I.plug : I.bulb) + '</div><div class="dev-text"><div class="dev-name">' + esc(m.config.name || e.name) +
+        '</div><div class="dev-st">' + esc(devStatus(e)) + '</div></div><button class="switch' + (plug ? ' teal' : '') + (e.on ? ' on' : '') +
+        '" data-a="toggle" data-id="' + esc(e.id) + '" aria-label="Przełącz"></button></div>';
+    },
+  },
+  scenes: {
+    n: 'Szybkie tryby', e: '✨', desc: 'Przyciski trybów światła dla lampy albo wszystkich', size: [3, 4], min: [2, 2],
+    fields: [F.text('title', 'Tytuł'), F.sel('target', 'Cel', () => deviceOptions('bulb', true)),
+      F.multi('list', 'Tryby', () => PRESETS.map((p) => [p.id, p.e + ' ' + p.n]))],
+    def: {title: 'Tryby światła', target: 'bulbs', list: ['jasno', 'cieple', 'relaks', 'film', 'noc', 'off']},
+    render: (m, c) => {
+      const list = (m.config.list || []).map(presetById).filter(Boolean);
+      const cols = c.pw > 420 ? 3 : c.pw > 200 ? 2 : 1;
+      return '<h3>' + esc(m.config.title || 'Tryby') + '</h3><div class="scene-grid" style="--sc:' + cols + '">' +
+        list.map((p) => '<button data-a="preset" data-p="' + p.id + '" data-t="' + esc(m.config.target || 'bulbs') + '"><span class="e" style="background:' +
+          p.c + '33">' + p.e + '</span>' + esc(p.n) + '</button>').join('') + '</div>';
+    },
+  },
+  button: {
+    n: 'Przycisk', e: '🔘', desc: 'Dowolna akcja: przełącz, tryb, strona, minutnik, mowa', size: [2, 2], min: [1, 1],
+    fields: [F.text('label', 'Napis'), F.text('icon', 'Ikona (emoji)'),
+      F.sel('action', 'Akcja', [['lights_off', 'Zgaś wszystkie światła'], ['lights_on', 'Zapal wszystkie światła'], ['toggle', 'Przełącz urządzenie'],
+        ['preset', 'Tryb światła'], ['page', 'Przejdź do strony'], ['timer', 'Minutnik'], ['say', 'Powiedz tekst'], ['command', 'Polecenie głosowe (tekst)']]),
+      F.sel('target', 'Urządzenie / cel', () => deviceOptions('all', true), 'dla: przełącz, tryb światła'),
+      F.sel('preset', 'Tryb', () => PRESETS.map((p) => [p.id, p.e + ' ' + p.n])),
+      F.num('page', 'Numer strony', 1, 12), F.num('minutes', 'Minuty', 1, 1440), F.text('text', 'Tekst', 'dla: powiedz, polecenie'),
+      F.check('accent', 'Wyróżniony')],
+    def: {label: 'Zgaś światła', icon: '🌙', action: 'lights_off', target: 'bulbs', preset: 'jasno', page: 1, minutes: 10, text: '', accent: false},
+    render: (m) => '<button class="big-btn' + (m.config.accent ? ' accent' : '') + '" data-a="button" data-mid="' + m.id + '">' +
+      (m.config.icon ? '<span class="e">' + esc(m.config.icon) + '</span>' : '') + esc(m.config.label || 'Przycisk') + '</button>',
+    flat: true,
+  },
+  value: {
+    n: 'Wartość', e: '🔢', desc: 'Jeden parametr: moc, energia, temperatura…', size: [3, 2], min: [2, 1],
+    fields: [F.sel('source', 'Parametr', sourceOptions), F.text('label', 'Opis (opcjonalnie)')],
+    def: {source: 'power_now', label: ''},
+    render: (m, c) => '<div class="val" style="--fs:' + Math.round(Math.max(28, Math.min(c.ph * 0.55, c.pw / 4))) + 'px">' +
+      valueHtml(m.config.source, m.config.label) + '</div>',
+  },
+  values: {
+    n: 'Kilka wartości', e: '📊', desc: 'Kilka parametrów w jednym kaflu', size: [4, 2], min: [2, 2],
+    fields: [F.text('title', 'Tytuł'), F.multi('items', 'Parametry', sourceOptions), F.num('cols', 'Kolumny (0 = auto)', 0, 6)],
+    def: {title: '', items: ['power_now', 'today_kwh'], cols: 0},
+    render: (m, c) => {
+      const items = m.config.items || [];
+      const cols = Number(m.config.cols) || Math.max(1, Math.min(items.length, Math.floor(c.pw / 150)));
+      return (m.config.title ? '<h3>' + esc(m.config.title) + '</h3>' : '') + '<div class="vals" style="--vc:' + cols + '">' +
+        items.map((k) => '<div>' + valueHtml(k) + '</div>').join('') + '</div>';
+    },
+  },
+  energy: {
+    n: 'Prąd teraz', e: '⚡', desc: 'Moc teraz, dziś, miesiąc, stałe zużycie', size: [4, 4], min: [3, 2],
+    fields: [F.text('title', 'Tytuł')], def: {title: 'Prąd'},
+    render: (m, c) => {
+      const e = S.state && S.state.energy, s = S.summary;
+      if (!e) return '<h3>' + esc(m.config.title) + '</h3><div class="empty">Kolektor prądu wyłączony</div>';
+      let h = '<h3>' + esc(m.config.title || 'Prąd') + '<span class="r">' + e.devices + ' gniazdek</span></h3>' +
+        '<div class="en-big"><span class="n">' + fmt(e.power_w) + '</span><span class="u">W teraz</span></div>';
+      if (c.ph > 160) h += '<div class="en-grid"><div><b>' + fmt(s && s.today_kwh, 2) + '</b><span>kWh dziś</span></div>' +
+        '<div><b>' + fmt(s && s.month_kwh, 1) + '</b><span>kWh w tym miesiącu</span></div>' +
+        (c.ph > 230 ? '<div><b>' + fmt(s && s.baseline_w) + ' W</b><span>stałe zużycie (doba)</span></div>' +
+          '<div><b class="' + (!e.sheet_set ? 'warn-t' : e.sheet_ok ? 'ok-t' : 'bad-t') + '">' + (!e.sheet_set ? 'brak' : e.sheet_ok ? 'OK' : 'błąd') +
+          '</b><span>arkusz' + (!e.sheet_set ? ' nieustawiony' : e.pending ? ' · czeka ' + e.pending : '') + '</span></div>' : '') + '</div>';
+      if (c.ph > 300) h += '<div class="en-note">Koszty w złotówkach liczy arkusz Google (cennik z datami).</div>';
+      return h;
+    },
+  },
+  energylist: {
+    n: 'Prąd: urządzenia', e: '📶', desc: 'Ranking urządzeń: dziś, miesiąc albo moc teraz', size: [6, 4], min: [3, 2],
+    fields: [F.text('title', 'Tytuł'), F.sel('metric', 'Pokaż', [['today', 'Energia dziś'], ['month', 'Energia w tym miesiącu'], ['now', 'Moc teraz i stałe zużycie']])],
+    def: {title: 'Urządzenia', metric: 'today'},
+    render: (m) => {
+      const s = S.summary;
+      const head = '<h3>' + esc(m.config.title || 'Urządzenia') + '<span class="r">' +
+        ({today: 'kWh dziś', month: 'kWh w miesiącu', now: 'W teraz'}[m.config.metric] || '') + '</span></h3>';
+      if (!s || !s.devices || !s.devices.length) return head + '<div class="empty">Brak danych o zużyciu</div>';
+      const met = m.config.metric || 'today';
+      const val = (d) => met === 'now' ? (d.power_w || 0) : met === 'month' ? d.month_kwh : d.today_kwh;
+      const list = s.devices.slice().sort((a, b) => val(b) - val(a));
+      const max = Math.max(...list.map(val), 0.001);
+      return head + '<div class="bars">' + list.map((d) => {
+        const v = val(d), pct = Math.max(1, v / max * 100);
+        const base = met === 'now' && d.baseline_w ? Math.min(100, d.baseline_w / max * 100) : 0;
+        return '<div class="row' + (d.online ? '' : ' offline') + '"><span class="nm">' + esc(d.name) + '</span><span class="tr"><i style="width:' + pct +
+          '%"></i>' + (base ? '<i class="base" style="width:' + base + '%"></i>' : '') + '</span><span class="vv">' +
+          (met === 'now' ? fmt(v) + ' W' : fmt(v, v >= 10 ? 1 : 2) + ' kWh') + '</span></div>';
+      }).join('') + '</div>' + (met === 'now' ? '<div class="legend"><span><i style="background:var(--teal)"></i>teraz</span><span><i style="background:#6aa8ff66"></i>stałe zużycie</span></div>' : '');
+    },
+  },
+  chart: {
+    n: 'Wykres', e: '📈', desc: 'Moc w czasie: suma albo jedno urządzenie', size: [8, 4], min: [3, 2],
+    fields: [F.text('title', 'Tytuł'), F.sel('source', 'Dane', () => [['total', 'Suma wszystkich gniazdek']].concat(
+      ((S.summary && S.summary.devices) || []).map((d) => [d.id, d.name]))), F.sel('range', 'Zakres domyślny', RANGES)],
+    def: {title: 'Moc', source: 'total', range: '24h'},
+    render: (m) => {
+      const r = S.chartRange[m.id] || m.config.range || '24h';
+      const name = m.config.source === 'total' ? 'suma' : ((sumDev(m.config.source) || {}).name || '');
+      return '<h3>' + esc(m.config.title || 'Moc') + (name ? ' · ' + esc(name) : '') + '<span class="r"><span class="seg">' +
+        RANGES.map(([k]) => '<button data-a="range" data-mid="' + m.id + '" data-r="' + k + '"' + (k === r ? ' class="on"' : '') + '>' + k + '</button>').join('') +
+        '</span></span></h3><div class="chart-wrap"><canvas data-chart="' + m.id + '"></canvas></div>';
+    },
+    after: (el, m) => drawChart(el, m),
+  },
+  timer: {
+    n: 'Minutnik', e: '⏲️', desc: 'Szybkie minutniki, opcjonalnie wyłączają urządzenie', size: [4, 3], min: [2, 2],
+    fields: [F.text('title', 'Tytuł'), F.text('quick', 'Szybkie minuty', 'np. 1, 5, 10, 15, 30'),
+      F.sel('off', 'Na koniec wyłącz', () => [['', '— nic —']].concat(deviceOptions('all'))), F.text('label', 'Nazwa minutnika')],
+    def: {title: 'Minutnik', quick: '1, 5, 10, 15, 30', off: '', label: ''},
+    render: (m, c) => {
+      const quick = String(m.config.quick || '').split(/[ ,;]+/).map(Number).filter((n) => n > 0).slice(0, 8);
+      const list = (S.state && S.state.timers) || [];
+      let h = '<h3>' + esc(m.config.title || 'Minutnik') + '</h3><div class="tm-quick">' + quick.map((q) =>
+        '<button class="chip" data-a="timer" data-mid="' + m.id + '" data-min="' + q + '">' + (q >= 60 && q % 60 === 0 ? q / 60 + ' h' : q + ' min') + '</button>').join('') +
+        '<button class="chip" data-a="timer-custom" data-mid="' + m.id + '">+ inny</button></div>';
+      const perRow = Math.max(1, Math.floor((c.pw + 8) / 78)), chipRows = Math.ceil((quick.length + 1) / perRow);
+      const rows = Math.max(0, Math.floor((c.ph - 26 - chipRows * 44 - 8) / 56));
+      if (rows) h += '<div class="tm-list">' + (list.length ? list.slice(0, rows).map((t) =>
+        '<div class="tm-item' + (t.paused ? ' paused' : '') + '"><span class="tt js-tm" data-rem="' + t.remaining + '" data-p="' + (t.paused ? 1 : 0) + '">' +
+        mmss(t.remaining) + '</span><span class="lb">' + esc(t.label) + (t.action ? ' · potem wyłącz' : '') + '</span>' +
+        '<button class="btn small" data-a="tm" data-op="' + (t.paused ? 'resume' : 'pause') + '" data-t="' + t.id + '">' + (t.paused ? '▶' : '❚❚') + '</button>' +
+        '<button class="btn small danger" data-a="tm" data-op="cancel" data-t="' + t.id + '">✕</button></div>').join('')
+        : '<div class="empty" style="margin:0;text-align:left">Brak aktywnych minutników</div>') + '</div>';
+      return h;
+    },
+  },
+  stopwatch: {
+    n: 'Stoper', e: '⏱️', desc: 'Stoper z międzyczasami', size: [4, 3], min: [2, 2],
+    fields: [F.text('title', 'Tytuł')], def: {title: 'Stoper'},
+    render: (m, c) => {
+      const s = S.sw[m.id] || {acc: 0, start: 0, run: false, laps: []};
+      return '<h3>' + esc(m.config.title || 'Stoper') + '</h3><div class="sw-time js-sw" data-mid="' + m.id + '" style="--fs:' +
+        Math.round(Math.max(30, Math.min(c.ph * 0.4, c.pw / 5))) + 'px">' + swText(s) + '</div>' +
+        (c.ph > 200 && s.laps.length ? '<div class="sw-laps">' + s.laps.slice(-3).map((l, i) => (s.laps.length - Math.min(3, s.laps.length) + i + 1) + '. ' + swFmt(l)).join(' · ') + '</div>' : '') +
+        '<div class="row-btns"><button class="btn ' + (s.run ? '' : 'primary') + '" data-a="sw" data-op="toggle" data-mid="' + m.id + '">' + (s.run ? 'Stop' : 'Start') + '</button>' +
+        '<button class="btn" data-a="sw" data-op="' + (s.run ? 'lap' : 'reset') + '" data-mid="' + m.id + '">' + (s.run ? 'Międzyczas' : 'Zeruj') + '</button></div>';
+    },
+  },
+  mascot: {
+    n: 'Mochi', e: '🍡', desc: 'Maskotka reagująca na głos, sen i dotyk', size: [2, 2], min: [1, 1],
+    fields: [F.check('caption', 'Podpis pod maskotką')], def: {caption: true}, flat: true,
+    render: (m, c) => mascotHtml(m, c),
+  },
+  voice: {
+    n: 'Głos', e: '🎙️', desc: 'Mikrofon i ostatnie polecenie', size: [6, 2], min: [3, 1],
+    fields: [], def: {},
+    render: () => {
+      const s = S.state || {};
+      const v = s.voice || {state: 'off'};
+      const hint = (s.wake_words || []).length ? 'Powiedz „' + s.wake_words[0] + '” albo dotknij mikrofonu' : 'Dotknij mikrofonu i powiedz polecenie';
+      const l1 = {off: 'Sterowanie głosem wyłączone', idle: hint, listening: 'Słucham…', thinking: 'Myślę…', speaking: v.said || ''}[v.state] || '';
+      let l2 = '';
+      if (v.state === 'off' && v.error) l2 = v.error;
+      else if (v.state === 'idle' && v.said) l2 = (v.heard ? '„' + v.heard + '” → ' : '') + v.said;
+      else if (v.heard && v.state !== 'idle') l2 = '„' + v.heard + '”';
+      return '<div class="voice" data-state="' + esc(v.state) + '"><button class="mic" data-a="mic" aria-label="Mów">' + I.mic +
+        '</button><div style="min-width:0"><div class="l1">' + esc(l1) + '</div><div class="l2">' + esc(l2) + '</div></div></div>';
+    },
+  },
+  note: {
+    n: 'Notatka', e: '📝', desc: 'Własny tekst, np. lista zakupów', size: [3, 2], min: [1, 1],
+    fields: [F.text('title', 'Tytuł'), F.area('text', 'Tekst'), F.num('size', 'Rozmiar tekstu (px)', 12, 80)],
+    def: {title: 'Notatka', text: 'Dotknij ✎ i wpisz tekst w ustawieniach modułu.', size: 18},
+    render: (m) => (m.config.title ? '<h3>' + esc(m.config.title) + '</h3>' : '') +
+      '<div class="note" style="--fs:' + (Number(m.config.size) || 18) + 'px">' + esc(m.config.text) + '</div>',
+  },
+  alerts: {
+    n: 'Na teraz', e: '🔔', desc: 'Co wymaga uwagi: offline, arkusz, dysk, minutniki', size: [4, 2], min: [2, 1],
+    fields: [F.text('title', 'Tytuł')], def: {title: 'Na teraz'},
+    render: (m) => {
+      const a = alerts();
+      return '<h3>' + esc(m.config.title || 'Na teraz') + '</h3>' + (a.length ? '<div class="stat">' + a.map(([cls, t, r]) =>
+        '<div><b class="' + cls + '">' + esc(t) + '</b><span>' + esc(r || '') + '</span></div>').join('') + '</div>'
+        : '<div class="empty" style="margin:0;text-align:left"><span class="ok-t">✓</span> Wszystko w porządku</div>');
+    },
+  },
+  status: {
+    n: 'Stan systemu', e: 'ℹ️', desc: 'Połączenie, IP, arkusz, Tuya, głos', size: [4, 3], min: [2, 2],
+    fields: [], def: {},
+    render: () => {
+      const s = S.state || {}, e = s.energy, list = ents();
+      const row = (k, v, cls) => '<div><span>' + esc(k) + '</span><b class="' + (cls || '') + '">' + esc(v) + '</b></div>';
+      return '<h3>Stan systemu</h3><div class="stat">' +
+        row('Usługa', S.connected ? 'połączono' : 'brak połączenia', S.connected ? 'ok-t' : 'bad-t') +
+        row('Adres IP', s.ip || '–') +
+        row('Urządzenia', s.demo ? 'tryb demo' : list.filter((x) => x.online).length + ' z ' + list.length + ' online', s.demo ? 'warn-t' : '') +
+        (e ? row('Arkusz Google', !e.sheet_set ? 'nieustawiony (hubctl sheet-setup)' : e.sheet_ok ? 'OK' + (e.pending ? ' · czeka ' + e.pending : '') : 'błąd wysyłki',
+          !e.sheet_set ? 'warn-t' : e.sheet_ok ? 'ok-t' : 'bad-t') : '') +
+        (e && e.disk_low ? row('Dysk', 'mało miejsca', 'bad-t') : '') +
+        row('Głos', s.voice ? ({off: 'wyłączony', idle: 'gotowy'}[s.voice.state] || s.voice.state) : '–') +
+        row('Gemini', s.gemini ? 'tak' : 'nie') + '</div>';
+    },
+  },
+};
+
+/* --- pomocnicze renderery -------------------------------------------------- */
+function clockHtml(sec) {
+  const d = new Date();
+  return pad(d.getHours()) + ':' + pad(d.getMinutes()) + (sec ? '<span>' + pad(d.getSeconds()) + '</span>' : '');
+}
+function dateText() { return new Date().toLocaleDateString('pl-PL', {weekday: 'long', day: 'numeric', month: 'long'}); }
+function mmss(s) {
+  s = Math.max(0, Math.round(s));
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  return (h ? h + ':' + pad(m) : m) + ':' + pad(s % 60);
+}
+function swNow(s) { return s.acc + (s.run ? Date.now() - s.start : 0); }
+function swFmt(ms) {
+  const t = Math.floor(ms / 10), cs = t % 100, s = Math.floor(t / 100) % 60, m = Math.floor(t / 6000);
+  return pad(m) + ':' + pad(s) + ',' + pad(cs);
+}
+function swText(s) { const t = swFmt(swNow(s)); return t.slice(0, 5) + '<span>' + t.slice(5) + '</span>'; }
+function sliderHtml(kind, label, val, m, id) {
+  const cls = kind === 'bri' ? 'bri' : 'tmp';
+  return '<div class="slider-row"><label>' + label + '</label><input type="range" class="' + cls + '" min="' + (kind === 'bri' ? 1 : 0) +
+    '" max="100" value="' + val + '" style="--v:' + val + '%" data-a="' + kind + '" data-mid="' + m.id + '"' + (id ? ' data-id="' + esc(id) + '"' : '') +
+    '><output>' + val + (kind === 'bri' ? '%' : '') + '</output></div>';
+}
+function lightHtml(m, c) {
+  const e = resolve(m.config.id);
+  if (!e) return '<div class="empty">Brak żarówki.<br>Wybierz urządzenie w ustawieniach modułu.</div>';
+  const caps = e.caps || ['brightness'];
+  let h = '<div class="dev-head' + (e.online ? '' : ' offline') + '"><div class="dev-ico' + (e.on ? ' on' : '') + '">' + I.bulb +
+    '</div><div class="dev-text"><div class="dev-name">' + esc(m.config.name || e.name) + '</div><div class="dev-st">' + esc(devStatus(e)) +
+    '</div></div><button class="switch' + (e.on ? ' on' : '') + '" data-a="toggle" data-id="' + esc(e.id) + '" aria-label="Przełącz"></button></div>';
+  let room = c.ph - 62;
+  const parts = [];
+  if (room >= 46) { parts.push(sliderHtml('bri', 'Jasność', e.brightness || 50, m, e.id)); room -= 46; }
+  if (m.config.temp !== false && caps.includes('temp') && room >= 46) { parts.push(sliderHtml('tmp', 'Barwa', e.temp ?? 50, m, e.id)); room -= 46; }
+  const list = (m.config.list || []).map(presetById).filter(Boolean);
+  if (m.config.presets !== false && list.length && room >= 50) {
+    const rows = room >= 104 ? 2 : 1, per = Math.max(2, Math.floor(c.pw / 112));
+    parts.push('<div class="presets">' + list.slice(0, rows * per).map((p) => '<button class="chip" data-a="preset" data-p="' + p.id + '" data-t="' + esc(e.id) +
+      '"><span class="sw" style="background:' + p.c + '"></span>' + esc(p.n) + '</button>').join('') + '</div>');
+    room -= rows * 50;
+  }
+  if (m.config.colors !== false && caps.includes('color') && room >= 52) {
+    const per = Math.max(4, Math.floor((c.pw + 8) / 52)), rows = Math.max(1, Math.floor((room + 8) / 52));
+    parts.push('<div class="swatches" style="--sw:' + per + '">' + SWATCHES.slice(0, per * rows).map((s) => '<button data-a="color" data-id="' + esc(e.id) +
+      '" data-c="' + s + '" style="background:' + s + '"' + (e.mode === 'colour' && e.color === s ? ' class="cur"' : '') + '></button>').join('') + '</div>');
+  }
+  return h + (parts.length ? '<div class="light-ctl">' + parts.join('') + '</div>' : '');
+}
+
+function mascotState() {
+  const s = S.state || {};
+  if (Date.now() < S.happyUntil) return 'happy';
+  const v = s.voice && s.voice.state;
+  if (v === 'listening' || v === 'thinking' || v === 'speaking') return v;
+  const h = new Date().getHours();
+  if (h >= 23 || h < 6) return 'sleep';
+  return 'idle';
+}
+const MOCHI_LINES = {
+  idle: ['Jestem tu!', 'Mochi czuwa', 'Wszystko gra', 'Dotknij mnie!'], happy: ['Hej!', 'Hihi!', 'Miło cię widzieć', 'Mochi!'],
+  listening: ['Słucham…'], thinking: ['Hmm…'], speaking: [''], sleep: ['Zzz…'],
+};
+let mochiLine = '';
+function mascotHtml(m, c) {
+  const st = mascotState();
+  const file = ['png', 'gif', 'webp', 'svg'].map((x) => st + '.' + x).find((f) => S.mascotFiles.includes(f)) ||
+    ['png', 'gif', 'webp', 'svg'].map((x) => 'idle.' + x).find((f) => S.mascotFiles.includes(f));
+  const cap = m.config.caption !== false && c.ph > 110;
+  const v = (S.state && S.state.voice) || {};
+  const line = st === 'speaking' ? (v.said || '') : (mochiLine || MOCHI_LINES[st][0]);
+  const art = file ? '<img class="mochi-img" src="/mascot/' + encodeURIComponent(file) + '" alt="Mochi">' : MOCHI_SVG.replace('data-s=""', 'data-s="' + st + '"');
+  return '<div class="mochi-wrap" data-a="mochi">' + art + (cap ? '<div class="mochi-say">' + esc(line) + '</div>' : '') + '</div>';
+}
+/* Zastepcza Mochi (wlasny rysunek). Prawdziwa grafike wgraj do /var/lib/domhub/mascot:
+   idle.png, happy.png, listening.png, thinking.png, speaking.png, sleep.png (albo .gif/.webp/.svg). */
+const MOCHI_SVG = '<svg class="mochi" data-s="" viewBox="0 0 200 190" aria-label="Mochi">' +
+  '<defs><radialGradient id="mg" cx="40%" cy="35%" r="75%"><stop offset="0" stop-color="#ffffff"/><stop offset=".7" stop-color="#ffe9f1"/>' +
+  '<stop offset="1" stop-color="#ffc9dc"/></radialGradient></defs>' +
+  '<ellipse cx="100" cy="172" rx="58" ry="9" fill="#000" opacity=".28"/>' +
+  '<g class="body"><path d="M100 40c46 0 74 34 74 74 0 34-26 52-74 52s-74-18-74-52c0-40 28-74 74-74z" fill="url(#mg)"/>' +
+  '<path d="M82 42c6-14 16-20 24-18-4 6-6 12-5 17" fill="#7fd6a4"/><path d="M104 41c8-12 20-15 28-11-8 3-14 8-17 13" fill="#5cc48b"/>' +
+  '<ellipse class="blush" cx="62" cy="122" rx="12" ry="7" fill="#ff8fb3"/><ellipse class="blush" cx="138" cy="122" rx="12" ry="7" fill="#ff8fb3"/>' +
+  '<g class="eye"><ellipse cx="74" cy="104" rx="9" ry="12" fill="#2a2233"/><circle class="pupil" cx="77" cy="99" r="3.4" fill="#fff"/></g>' +
+  '<g class="eye"><ellipse cx="126" cy="104" rx="9" ry="12" fill="#2a2233"/><circle class="pupil" cx="129" cy="99" r="3.4" fill="#fff"/></g>' +
+  '<path class="mouth" d="M90 124q10 9 20 0" stroke="#2a2233" stroke-width="4" fill="none" stroke-linecap="round"/>' +
+  '<ellipse class="mouth-o" cx="100" cy="127" rx="8" ry="7" fill="#6b2740"/></g>' +
+  '<g class="zz" fill="#9fb0c8" font-weight="700" font-family="sans-serif"><text x="150" y="52" font-size="20">z</text><text x="166" y="34" font-size="14">z</text></g>' +
+  '<g class="dots" fill="#ffb547"><circle cx="150" cy="44" r="5"/><circle cx="166" cy="36" r="5"/><circle cx="182" cy="28" r="5"/></g>' +
+  '<g class="waves" stroke="#ffb547" stroke-width="4" fill="none" stroke-linecap="round"><path d="M18 90q-8 22 0 44"/><path d="M182 90q8 22 0 44"/></g></svg>';
+
+function alerts() {
+  const s = S.state;
+  if (!s) return [['bad-t', 'Brak połączenia', 'z usługą DomHub']];
+  const out = [];
+  if (!S.connected) out.push(['bad-t', 'Brak połączenia', 'z usługą']);
+  if (s.demo) out.push(['warn-t', 'Tryb demo', 'hubctl import-devices']);
+  for (const e of ents()) if (!e.online) out.push(['bad-t', e.name, 'nie odpowiada']);
+  const e = s.energy;
+  if (e && e.sheet_set === false) out.push(['warn-t', 'Arkusz Google', 'nieustawiony: hubctl sheet-setup']);
+  if (e && e.sheet_set && !e.sheet_ok) out.push(['bad-t', 'Arkusz Google', 'błąd wysyłki']);
+  if (e && e.disk_low) out.push(['bad-t', 'Dysk', 'mało miejsca']);
+  for (const t of s.timers || []) out.push(['warn-t', t.label, 'zostało ' + mmss(t.remaining - (t.paused ? 0 : (Date.now() - S.stateAt) / 1000))]);
+  const h = new Date().getHours(), lit = byKind('bulb').filter((x) => x.on);
+  if ((h >= 1 && h < 6) && lit.length) out.push(['warn-t', 'Światło w nocy', lit.map((x) => x.name).join(', ')]);
+  return out;
+}
+
+/* --- wykres ---------------------------------------------------------------- */
+function rangeSpec(r) {
+  const now = Math.floor(Date.now() / 1000);
+  const sec = {'1h': 3600, '6h': 21600, '24h': 86400, '7d': 604800, '30d': 2592000}[r] || 86400;
+  return {from: now - sec, to: now + 1, kind: sec > 86400 ? 'h' : 'm', sec};
+}
+async function loadChart(m) {
+  const r = S.chartRange[m.id] || m.config.range || '24h';
+  const src = m.config.source || 'total', sp = rangeSpec(r);
+  const key = src + '|' + r;
+  const cur = S.chart[m.id];
+  if (cur && cur.key === key && (Date.now() - cur.at < 60000 || cur.loading)) return;
+  S.chart[m.id] = {key, at: Date.now(), pts: cur && cur.key === key ? cur.pts : null, loading: true};
+  let pts = [];
+  if (src === 'total') {
+    const res = await api('/api/energy/total?kind=' + sp.kind + '&from=' + sp.from + '&to=' + sp.to);
+    if (res.ok) pts = res.rows.map((x) => [x[0], x[1]]);
+  } else if (sp.sec <= 21600) {
+    const res = await api('/api/energy/samples?id=' + encodeURIComponent(src) + '&from=' + sp.from + '&to=' + sp.to);
+    if (res.ok) pts = res.rows.filter((x) => x[1]).map((x) => [x[0], x[2]]);
+  } else {
+    const res = await api('/api/energy/buckets?id=' + encodeURIComponent(src) + '&kind=' + sp.kind + '&from=' + sp.from + '&to=' + sp.to);
+    if (res.ok) { const ci = (res.columns || []).indexOf('avg_w'); pts = res.rows.map((x) => [x[0], x[ci >= 0 ? ci : 2]]); }
+  }
+  S.chart[m.id] = {key, at: Date.now(), pts, from: sp.from, to: sp.to - 1};
+  const el = document.querySelector('canvas[data-chart="' + m.id + '"]');
+  if (el) drawChart(el.closest('.mod'), m);
+}
+function drawChart(modEl, m) {
+  const cv = modEl && modEl.querySelector('canvas');
+  if (!cv) return;
+  const d = S.chart[m.id];
+  loadChart(m);  // sam sprawdza, czy dane sa swieze (60 s)
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (!W || !H) return;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext('2d');
+  g.scale(dpr, dpr);
+  g.font = '12px Inter, "Noto Sans", sans-serif';
+  if (!d || !d.pts) { g.fillStyle = '#5d6a7e'; g.fillText('Wczytywanie…', 8, 20); return; }
+  if (!d.pts.length) { g.fillStyle = '#5d6a7e'; g.textAlign = 'center'; g.fillText('Brak danych w tym zakresie', W / 2, H / 2); return; }
+  const maxV = Math.max(...d.pts.map((p) => p[1] || 0), 1);
+  const step = niceStep(maxV / 4), top = Math.ceil(maxV / step) * step;
+  const L = Math.ceil(g.measureText(fmt(top, step < 1 ? 1 : 0) + ' W').width) + 12, R = 8, T = 8, B = 22, pw = W - L - R, ph = H - T - B;
+  const x = (t) => L + (t - d.from) / (d.to - d.from) * pw, y = (v) => T + ph - (v / top) * ph;
+  g.strokeStyle = '#ffffff12'; g.fillStyle = '#5d6a7e'; g.lineWidth = 1; g.textAlign = 'right'; g.textBaseline = 'middle';
+  for (let v = 0; v <= top + 1e-9; v += step) {
+    g.beginPath(); g.moveTo(L, Math.round(y(v)) + .5); g.lineTo(W - R, Math.round(y(v)) + .5); g.stroke();
+    g.fillText(fmt(v, step < 1 ? 1 : 0) + ' W', L - 6, y(v));
+  }
+  g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+  const span = d.to - d.from, ticks = 6;
+  for (let i = 0; i <= ticks; i++) {
+    const t = d.from + span * i / ticks, dt = new Date(t * 1000);
+    const lab = span > 172800 ? dt.toLocaleDateString('pl-PL', {day: 'numeric', month: 'numeric'}) : pad(dt.getHours()) + ':' + pad(dt.getMinutes());
+    g.fillText(lab, Math.min(W - R - 14, Math.max(L + 14, x(t))), H - 5);
+  }
+  const grad = g.createLinearGradient(0, T, 0, T + ph);
+  grad.addColorStop(0, '#34d3a655'); grad.addColorStop(1, '#34d3a600');
+  const gapLim = span / Math.max(d.pts.length, 1) * 6 + 600;
+  let seg = [];
+  const flush = () => {
+    if (!seg.length) return;
+    g.beginPath(); g.moveTo(x(seg[0][0]), y(0));
+    for (const p of seg) g.lineTo(x(p[0]), y(p[1] || 0));
+    g.lineTo(x(seg[seg.length - 1][0]), y(0)); g.closePath(); g.fillStyle = grad; g.fill();
+    g.beginPath();
+    seg.forEach((p, i) => (i ? g.lineTo(x(p[0]), y(p[1] || 0)) : g.moveTo(x(p[0]), y(p[1] || 0))));
+    g.strokeStyle = '#34d3a6'; g.lineWidth = 2; g.stroke();
+    seg = [];
+  };
+  let prev = null;
+  for (const p of d.pts) { if (prev && p[0] - prev > gapLim) flush(); seg.push(p); prev = p[0]; }
+  flush();
+}
+function niceStep(v) {
+  const p = Math.pow(10, Math.floor(Math.log10(Math.max(v, 1e-6)))), n = v / p;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p;
+}
+
+/* --- uklad i renderowanie -------------------------------------------------- */
+function layout() { return S.edit ? S.draft : S.panel; }
+function curPage() { const l = layout(); return l && l.pages[Math.min(S.page, l.pages.length - 1)]; }
+function cellPx() {
+  const g = $('grid').getBoundingClientRect(), gap = 10;
+  return {cw: (g.width - gap * (COLS - 1)) / COLS, rh: (g.height - gap * (ROWS - 1)) / ROWS, gap, g};
+}
+function modCtx(m) {
+  const {cw, rh, gap} = cellPx();
+  const hasTitle = 0;
+  return {pw: m.w * cw + (m.w - 1) * gap - 32, ph: m.h * rh + (m.h - 1) * gap - 28 - hasTitle};
+}
+function renderTabs() {
+  const l = layout();
+  if (!l) return;
+  $('pages').innerHTML = l.pages.map((p, i) => '<button data-page="' + i + '"' + (i === S.page ? ' class="on"' : '') + '>' + esc(p.title) + '</button>').join('');
+}
+function renderPage(anim) {
+  const page = curPage(), grid = $('grid');
+  renderTabs();
+  if (!page) { grid.innerHTML = ''; return; }
+  let h = S.edit ? '<div class="cell-bg">' + '<i></i>'.repeat(COLS * ROWS) + '</div>' : '';
+  for (const m of page.modules) {
+    const def = MODULES[m.type];
+    h += '<div class="mod' + (def && def.flat && !S.edit ? ' flat' : '') + '" data-mid="' + esc(m.id) + '" style="grid-area:' + (m.y + 1) + '/' + (m.x + 1) +
+      '/span ' + m.h + '/span ' + m.w + '"><div class="mod-body"></div>' +
+      '<div class="mod-tools"><button data-tool="cfg" title="Ustawienia">✎</button><button data-tool="dup" title="Duplikuj">⧉</button>' +
+      '<button class="del" data-tool="del" title="Usuń">✕</button></div><div class="mod-resize" data-tool="resize"></div>' +
+      '<div class="mod-type">' + esc(def ? def.n : m.type) + ' · ' + m.w + '×' + m.h + '</div></div>';
+  }
+  if (!page.modules.length && !S.edit) h += '<div class="empty" style="grid-area:3/1/span 2/span 12">Pusta strona. Dotknij ✎ u góry, żeby dodać moduły.</div>';
+  grid.innerHTML = h;
+  if (anim) { grid.classList.remove('slide-l', 'slide-r'); void grid.offsetWidth; grid.classList.add(anim); }
+  renderBodies(true);
+}
+function renderBodies(force) {
+  const page = curPage();
+  if (!page) return;
+  for (const m of page.modules) {
+    if (!force && S.hold === m.id && Date.now() < S.holdUntil) continue;
+    const el = document.querySelector('.mod[data-mid="' + CSS.escape(m.id) + '"]');
+    if (!el) continue;
+    const def = MODULES[m.type], body = el.firstElementChild;
+    try {
+      body.innerHTML = def ? def.render(m, modCtx(m)) : '<div class="empty">Nieznany moduł: ' + esc(m.type) + '</div>';
+      if (def && def.after) def.after(el, m);
+    } catch (err) {
+      body.innerHTML = '<div class="empty">Błąd modułu</div>';
+      console.error(m.type, err);
+    }
+  }
+}
+function tick() {
+  const d = new Date(), hm = pad(d.getHours()) + ':' + pad(d.getMinutes());
+  $('barclock').textContent = hm;
+  $('sleepclock').textContent = hm;
+  $('sleepdate').textContent = dateText();
+  document.querySelectorAll('.js-clock').forEach((el) => { el.innerHTML = clockHtml(el.dataset.sec === '1'); });
+  document.querySelectorAll('.js-date').forEach((el) => { el.textContent = dateText(); });
+  const el0 = (Date.now() - S.stateAt) / 1000;
+  document.querySelectorAll('.js-tm').forEach((el) => { el.textContent = mmss(Number(el.dataset.rem) - (el.dataset.p === '1' ? 0 : el0)); });
+}
+function fastTick() {
+  document.querySelectorAll('.js-sw').forEach((el) => {
+    const s = S.sw[el.dataset.mid];
+    if (s && s.run) el.innerHTML = swText(s);
+  });
+}
+
+/* --- akcje ----------------------------------------------------------------- */
+function findMod(mid) { for (const p of layout().pages) { const m = p.modules.find((x) => x.id === mid); if (m) return m; } return null; }
+async function startTimer(minutes, m) {
+  const body = {seconds: Math.round(minutes * 60), label: (m && m.config.label) || (minutes >= 1 ? minutes + ' min' : 'Minutnik')};
+  const off = m && m.config.off ? resolve(m.config.off) : null;
+  if (off) body.action = {type: 'device', id: off.id, on: false};
+  const res = await api('/api/timers', body);
+  if (!res.ok) toast('Nie udało się uruchomić minutnika', 'err');
+}
+async function runButton(m) {
+  const c = m.config;
+  switch (c.action) {
+    case 'lights_off': return setLights('bulbs', {on: false});
+    case 'lights_on': return setLights('bulbs', {on: true});
+    case 'toggle': return c.target === 'bulbs' ? setLights('bulbs', {on: !byKind('bulb').some((e) => e.on)}) : toggle(c.target);
+    case 'preset': { const p = presetById(c.preset); return p && setLights(c.target || 'bulbs', p.v); }
+    case 'page': return goPage(Number(c.page || 1) - 1);
+    case 'timer': return startTimer(Number(c.minutes) || 10, m);
+    case 'say': return api('/api/say', {text: c.text || ''});
+    case 'command': { const r = await api('/api/command', {text: c.text || '', speak: true}); return r.reply && toast(r.reply); }
+  }
+}
+function sliderTarget(el) {
+  const m = findMod(el.dataset.mid);
+  if (el.dataset.id) return el.dataset.id;
+  if (m && m.type === 'color') return m.config.target || 'bulbs';
+  return m && m.config.id;
+}
+async function onSlider(el) {
+  const target = sliderTarget(el), v = Number(el.value);
+  const body = el.dataset.a === 'bri' ? {brightness: v} : {temp: v};
+  if (target === 'bulbs') await setLights('bulbs', body);
+  else { const e = resolve(target); if (e) await setDevice(e.id, body); }
+  S.holdUntil = Date.now() + 1200;
+}
+
+const grid = $('grid');
+grid.addEventListener('click', async (ev) => {
+  if (S.edit) return;
+  const t = ev.target.closest('[data-a]');
+  if (!t || t.tagName === 'INPUT') return;
+  const a = t.dataset.a;
+  if (a === 'toggle') return toggle(t.dataset.id);
+  if (a === 'preset') { const p = presetById(t.dataset.p); if (p) { t.classList.add('on'); await setLights(t.dataset.t, p.v); } return; }
+  if (a === 'color') {
+    const target = t.dataset.id || (findMod(t.dataset.mid) || {config: {}}).config.target || 'bulbs';
+    if (target === 'bulbs') return setLights('bulbs', {color: t.dataset.c, on: true});
+    const e = resolve(target); return e && setDevice(e.id, {color: t.dataset.c, on: true});
+  }
+  if (a === 'button') { const m = findMod(t.dataset.mid); return m && runButton(m); }
+  if (a === 'timer') return startTimer(Number(t.dataset.min), findMod(t.dataset.mid));
+  if (a === 'timer-custom') {
+    const m = findMod(t.dataset.mid);
+    return openForm('Własny minutnik', [F.num('min', 'Minuty', 1, 1440), F.text('label', 'Nazwa')], {min: 20, label: ''}, (v) => {
+      startTimer(Number(v.min) || 1, {config: Object.assign({}, m ? m.config : {}, v.label ? {label: v.label} : {})});
+    });
+  }
+  if (a === 'tm') { await api('/api/timers/' + t.dataset.t + '/' + t.dataset.op, {}); return; }
+  if (a === 'sw') {
+    const s = S.sw[t.dataset.mid] || (S.sw[t.dataset.mid] = {acc: 0, start: 0, run: false, laps: []});
+    if (t.dataset.op === 'toggle') { if (s.run) { s.acc += Date.now() - s.start; s.run = false; } else { s.start = Date.now(); s.run = true; } }
+    else if (t.dataset.op === 'lap') s.laps.push(swNow(s));
+    else Object.assign(s, {acc: 0, start: 0, run: false, laps: []});
+    return renderBodies(true);
+  }
+  if (a === 'range') { S.chartRange[t.dataset.mid] = t.dataset.r; return renderBodies(true); }
+  if (a === 'mic') { const r = await api('/api/voice/listen', {}); if (!r.ok && r.error) toast(r.error, 'err'); return; }
+  if (a === 'mochi') {
+    S.happyUntil = Date.now() + 2200;
+    const lines = MOCHI_LINES.happy; mochiLine = lines[Math.floor(Math.random() * lines.length)];
+    renderBodies(true);
+    setTimeout(() => { mochiLine = ''; renderBodies(); }, 2400);
+  }
+});
+grid.addEventListener('input', (ev) => {
+  const el = ev.target;
+  if (el.type !== 'range') return;
+  const mod = el.closest('.mod');
+  S.hold = mod && mod.dataset.mid; S.holdUntil = Date.now() + 10000;
+  el.style.setProperty('--v', el.value + '%');
+  const out = el.nextElementSibling;
+  if (out) out.textContent = el.value + (el.dataset.a === 'bri' ? '%' : '');
+});
+grid.addEventListener('change', (ev) => { if (ev.target.type === 'range') onSlider(ev.target); });
+
+/* --- strony i przesuwanie palcem ------------------------------------------- */
+function goPage(i) {
+  const l = layout();
+  if (!l) return;
+  i = Math.max(0, Math.min(l.pages.length - 1, i));
+  if (i === S.page) return;
+  const dir = i > S.page ? 'slide-l' : 'slide-r';
+  S.page = i;
+  try { localStorage.setItem('domhub.page', String(i)); } catch (e) { /* brak pamieci przegladarki */ }
+  renderPage(dir);
+}
+$('pages').addEventListener('click', (ev) => { const b = ev.target.closest('[data-page]'); if (b) goPage(Number(b.dataset.page)); });
+let swipe = null;
+$('stage').addEventListener('pointerdown', (ev) => {
+  if (S.edit || ev.target.closest('input,button,.switch,[data-a]')) { swipe = null; return; }
+  swipe = {x: ev.clientX, y: ev.clientY, t: Date.now()};
+});
+$('stage').addEventListener('pointerup', (ev) => {
+  if (!swipe) return;
+  const dx = ev.clientX - swipe.x, dy = ev.clientY - swipe.y;
+  if (Math.abs(dx) > 90 && Math.abs(dy) < 70 && Date.now() - swipe.t < 800) goPage(S.page + (dx < 0 ? 1 : -1));
+  swipe = null;
+});
+
+/* --- edytor ---------------------------------------------------------------- */
+function enterEdit() {
+  if (!S.panel) return;
+  S.draft = clone(S.panel); S.edit = true;
+  document.body.classList.add('editing');
+  renderPage();
+}
+function exitEdit(save) {
+  const done = () => { S.edit = false; S.draft = null; document.body.classList.remove('editing'); S.page = Math.min(S.page, S.panel.pages.length - 1); renderPage(); };
+  if (!save) return done();
+  api('/api/panel', S.draft, 'PUT').then((res) => {
+    if (res.ok) { S.panel = res.panel; toast('Zapisano panel'); done(); } else toast('Nie zapisano: ' + (res.error || 'błąd'), 'err');
+  });
+}
+$('btn-edit').addEventListener('click', () => (S.edit ? exitEdit(true) : enterEdit()));
+function overlaps(a, b) { return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h; }
+function fits(page, r, skipId) {
+  if (r.x < 0 || r.y < 0 || r.x + r.w > COLS || r.y + r.h > ROWS) return false;
+  return !page.modules.some((m) => m.id !== skipId && overlaps(r, m));
+}
+function freeSpot(page, w, h) {
+  for (let y = 0; y <= ROWS - h; y++) for (let x = 0; x <= COLS - w; x++) if (fits(page, {x, y, w, h})) return {x, y};
+  return null;
+}
+$('editbar').addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-edit]');
+  if (!b) return;
+  const l = S.draft, page = curPage(), act = b.dataset.edit;
+  if (act === 'save') return exitEdit(true);
+  if (act === 'cancel') return exitEdit(false);
+  if (act === 'add') return openAdd();
+  if (act === 'page-add') {
+    return openForm('Nowa strona', [F.text('title', 'Nazwa')], {title: 'Strona ' + (l.pages.length + 1)}, (v) => {
+      l.pages.push({id: uid(), title: v.title || 'Strona', modules: []}); S.page = l.pages.length - 1; renderPage();
+    });
+  }
+  if (act === 'page-rename') return openForm('Nazwa strony', [F.text('title', 'Nazwa')], {title: page.title}, (v) => { page.title = v.title || page.title; renderTabs(); });
+  if (act === 'page-del') {
+    if (l.pages.length < 2) return toast('Panel musi mieć co najmniej jedną stronę', 'err');
+    return confirmBox('Usunąć stronę „' + page.title + '” razem z modułami?', () => { l.pages.splice(S.page, 1); S.page = Math.max(0, S.page - 1); renderPage(); });
+  }
+  if (act === 'page-left' || act === 'page-right') {
+    const j = S.page + (act === 'page-left' ? -1 : 1);
+    if (j < 0 || j >= l.pages.length) return;
+    [l.pages[S.page], l.pages[j]] = [l.pages[j], l.pages[S.page]]; S.page = j; renderTabs();
+  }
+});
+function openAdd() {
+  const body = '<div class="types">' + Object.entries(MODULES).map(([k, d]) => '<button data-type="' + k + '"><span class="e">' + d.e +
+    '</span><span><b>' + esc(d.n) + '</b><span>' + esc(d.desc) + '</span></span></button>').join('') + '</div>';
+  showModal('Dodaj moduł', body, '');
+  $('modal-body').onclick = (ev) => {
+    const b = ev.target.closest('[data-type]');
+    if (!b) return;
+    const d = MODULES[b.dataset.type], page = curPage();
+    let [w, h] = d.size, spot = freeSpot(page, w, h);
+    if (!spot) { [w, h] = d.min; spot = freeSpot(page, w, h); }
+    closeModal();
+    if (!spot) return toast('Brak miejsca na tej stronie: zmniejsz albo usuń moduł', 'err');
+    const m = {id: uid(), type: b.dataset.type, x: spot.x, y: spot.y, w, h, config: clone(d.def || {})};
+    page.modules.push(m);
+    renderPage();
+    if (d.fields.length) openModSettings(m);
+  };
+}
+function openModSettings(m) {
+  const d = MODULES[m.type];
+  if (!d || !d.fields.length) return toast('Ten moduł nie ma ustawień');
+  openForm(d.e + ' ' + d.n, d.fields, Object.assign(clone(d.def || {}), m.config), (v) => { m.config = v; renderPage(); });
+}
+
+let drag = null;
+grid.addEventListener('pointerdown', (ev) => {
+  if (!S.edit) return;
+  const modEl = ev.target.closest('.mod');
+  if (!modEl) return;
+  const tool = ev.target.closest('[data-tool]');
+  const page = curPage(), m = page.modules.find((x) => x.id === modEl.dataset.mid);
+  if (!m) return;
+  if (tool && tool.dataset.tool !== 'resize') {
+    ev.preventDefault();
+    if (tool.dataset.tool === 'cfg') openModSettings(m);
+    if (tool.dataset.tool === 'del') confirmBox('Usunąć moduł „' + (MODULES[m.type] || {n: m.type}).n + '”?', () => { page.modules = page.modules.filter((x) => x !== m); renderPage(); });
+    if (tool.dataset.tool === 'dup') {
+      const spot = freeSpot(page, m.w, m.h);
+      if (!spot) return toast('Brak miejsca na kopię', 'err');
+      page.modules.push(Object.assign(clone(m), {id: uid()}, spot)); renderPage();
+    }
+    return;
+  }
+  ev.preventDefault();
+  const ghost = document.createElement('div');
+  ghost.className = 'ghost';
+  ghost.style.gridArea = modEl.style.gridArea;
+  grid.appendChild(ghost);
+  modEl.classList.add('dragging');
+  drag = {m, modEl, ghost, page, resize: !!tool, sx: ev.clientX, sy: ev.clientY, r: {x: m.x, y: m.y, w: m.w, h: m.h}};
+  grid.setPointerCapture(ev.pointerId);
+});
+grid.addEventListener('pointermove', (ev) => {
+  if (!drag) return;
+  const {cw, rh, gap} = cellPx(), m = drag.m, d = MODULES[m.type] || {min: [1, 1]};
+  const dx = Math.round((ev.clientX - drag.sx) / (cw + gap)), dy = Math.round((ev.clientY - drag.sy) / (rh + gap));
+  const r = drag.resize
+    ? {x: m.x, y: m.y, w: Math.max(d.min[0], Math.min(COLS - m.x, m.w + dx)), h: Math.max(d.min[1], Math.min(ROWS - m.y, m.h + dy))}
+    : {x: Math.max(0, Math.min(COLS - m.w, m.x + dx)), y: Math.max(0, Math.min(ROWS - m.h, m.y + dy)), w: m.w, h: m.h};
+  drag.r = r;
+  drag.ok = fits(drag.page, r, m.id);
+  drag.ghost.style.gridArea = (r.y + 1) + '/' + (r.x + 1) + '/span ' + r.h + '/span ' + r.w;
+  drag.ghost.classList.toggle('bad', !drag.ok);
+  $('edithint').textContent = (MODULES[m.type] || {n: m.type}).n + ': ' + (r.x + 1) + ',' + (r.y + 1) + ' · ' + r.w + '×' + r.h + (drag.ok ? '' : ' · zajęte');
+});
+const endDrag = () => {
+  if (!drag) return;
+  if (drag.ok) Object.assign(drag.m, drag.r);
+  drag = null;
+  $('edithint').textContent = 'Przeciągnij moduł, róg zmienia rozmiar';
+  renderPage();
+};
+grid.addEventListener('pointerup', endDrag);
+grid.addEventListener('pointercancel', endDrag);
+
+/* --- okna dialogowe -------------------------------------------------------- */
+function showModal(title, body, foot) {
+  $('modal-title').textContent = title;
+  $('modal-body').innerHTML = body;
+  $('modal-foot').innerHTML = foot || '';
+  $('modal-body').onclick = null;
+  $('modal').hidden = false;
+}
+function closeModal() { $('modal').hidden = true; $('modal-body').onclick = null; }
+$('modal').addEventListener('click', (ev) => { if (ev.target.id === 'modal' || ev.target.closest('[data-close]')) closeModal(); });
+function confirmBox(text, yes) {
+  showModal('Potwierdź', '<p style="font-size:18px">' + esc(text) + '</p>',
+    '<button class="btn" data-close>Anuluj</button><button class="btn primary" id="cf-yes">Tak</button>');
+  $('cf-yes').onclick = () => { closeModal(); yes(); };
+}
+function openForm(title, fields, values, onOk, extraFoot) {
+  let h = '<div class="form">';
+  for (const f of fields) {
+    if (f.t === 'head') { h += '<h4>' + esc(f.l) + '</h4>'; continue; }
+    const v = values[f.k], id = 'f_' + f.k;
+    h += '<label for="' + id + '">' + esc(f.l) + '</label>';
+    if (f.t === 'text') h += '<input type="text" id="' + id + '" value="' + esc(v ?? '') + '">';
+    else if (f.t === 'area') h += '<textarea id="' + id + '">' + esc(v ?? '') + '</textarea>';
+    else if (f.t === 'num') h += '<input type="number" id="' + id + '" value="' + esc(v ?? '') + '"' + (f.min !== undefined ? ' min="' + f.min + '"' : '') + (f.max !== undefined ? ' max="' + f.max + '"' : '') + '>';
+    else if (f.t === 'time') h += '<input type="time" id="' + id + '" value="' + esc(v ?? '') + '">';
+    else if (f.t === 'check') h += '<input type="checkbox" id="' + id + '"' + (v !== false && v !== undefined && v !== '' ? ' checked' : '') + '>';
+    else if (f.t === 'sel') {
+      const opts = typeof f.opts === 'function' ? f.opts() : f.opts;
+      if (v && !opts.some((o) => o[0] === v)) opts.push([v, v + ' (niedostępne)']);
+      h += '<select id="' + id + '">' + opts.map(([k, l]) => '<option value="' + esc(k) + '"' + (k === v ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select>';
+    } else if (f.t === 'multi') {
+      const opts = typeof f.opts === 'function' ? f.opts() : f.opts, cur = Array.isArray(v) ? v : [];
+      h += '<div class="checks" id="' + id + '">' + opts.map(([k, l]) => '<label><input type="checkbox" value="' + esc(k) + '"' + (cur.includes(k) ? ' checked' : '') + '>' + esc(l) + '</label>').join('') + '</div>';
+    }
+    if (f.help) h += '<div class="help">' + esc(f.help) + '</div>';
+  }
+  h += '</div>';
+  showModal(title, h, (extraFoot || '') + '<button class="btn" data-close>Anuluj</button><button class="btn primary" id="form-ok">Zastosuj</button>');
+  $('form-ok').onclick = () => {
+    const out = Object.assign({}, values);
+    for (const f of fields) {
+      if (f.t === 'head') continue;
+      const el = $('f_' + f.k);
+      if (f.t === 'check') out[f.k] = el.checked;
+      else if (f.t === 'num') out[f.k] = el.value === '' ? '' : Math.max(f.min ?? -1e9, Math.min(f.max ?? 1e9, Number(el.value)));
+      else if (f.t === 'multi') {
+        // zachowaj kolejnosc zaznaczonych zgodnie z poprzednia lista, nowe na koncu
+        const sel = [...el.querySelectorAll('input:checked')].map((i) => i.value), prev = Array.isArray(values[f.k]) ? values[f.k] : [];
+        out[f.k] = prev.filter((k) => sel.includes(k)).concat(sel.filter((k) => !prev.includes(k)));
+      } else out[f.k] = el.value;
+    }
+    closeModal();
+    onOk(out);
+  };
+}
+
+/* --- ustawienia ------------------------------------------------------------ */
+$('btn-settings').addEventListener('click', async () => {
+  const st = await api('/api/settings');
+  if (!st.screen) return toast('Nie można wczytać ustawień', 'err');
+  const fields = [F.head('Ekran'), F.num('brightness_day', 'Jasność w dzień [%]', 5, 100), F.num('brightness_night', 'Jasność w nocy [%]', 0, 100),
+    {k: 'night_start', l: 'Noc od', t: 'time'}, {k: 'night_end', l: 'Noc do', t: 'time'},
+    F.num('idle_seconds', 'Wygaszanie po [s]', 0, 3600, '0 = nigdy; dotyk budzi ekran')];
+  openForm('Ustawienia', fields, st.screen, async (v) => {
+    const res = await api('/api/settings', {screen: v}, 'PUT');
+    toast(res.ok ? 'Zapisano ustawienia' : 'Błąd: ' + (res.error || ''), res.ok ? '' : 'err');
+    refresh();
+  }, '<button class="btn" id="st-reload">Odśwież urządzenia</button><button class="btn danger" id="st-reset">Domyślny panel</button><span style="flex:1"></span>');
+  $('st-reload').onclick = async () => { await api('/api/reload', {}); toast('Wczytano urządzenia ponownie'); };
+  $('st-reset').onclick = () => confirmBox('Przywrócić domyślny panel? Twój układ zostanie usunięty.', async () => {
+    const res = await api('/api/panel/reset', {});
+    if (res.ok) { S.panel = res.panel; S.page = 0; if (S.edit) exitEdit(false); else renderPage(); toast('Przywrócono domyślny panel'); }
+  });
+});
+
+/* --- powiadomienia --------------------------------------------------------- */
+let toastTimer = null;
+function toast(text, kind, sticky) {
+  const t = $('toast');
+  t.className = 'toast show' + (kind ? ' ' + kind : '');
+  t.innerHTML = '<span>' + esc(text) + '</span>' + (sticky ? '<button class="btn primary" id="toast-ok">OK</button>' : '');
+  clearTimeout(toastTimer);
+  const hide = () => { t.className = 'toast'; };
+  if (sticky) $('toast-ok').onclick = hide;
+  toastTimer = setTimeout(hide, sticky ? 60000 : 3200);
+}
+
+/* --- wygaszanie ekranu ----------------------------------------------------- */
+function armIdle() {
+  clearTimeout(S.idleTimer);
+  const secs = S.state && S.state.screen ? S.state.screen.idle_seconds : 0;
+  // wygaszanie tylko na samym Chromebooku, nie w podgladzie przez tunel SSH
+  if (secs > 0 && !S.asleep && !S.edit && location.hostname === '127.0.0.1') S.idleTimer = setTimeout(sleep, secs * 1000);
+}
+function sleep() { S.asleep = true; $('sleep').classList.add('show'); api('/api/screen', {action: 'sleep'}); }
+function wake(tell = true) {
+  S.asleep = false; $('sleep').classList.remove('show');
+  if (tell) api('/api/screen', {action: 'wake'});
+  armIdle();
+}
+$('sleep').addEventListener('pointerdown', (ev) => { ev.preventDefault(); ev.stopPropagation(); setTimeout(wake, 150); });
+document.addEventListener('pointerdown', () => { if (!S.asleep) armIdle(); }, true);
+
+/* --- polaczenie ------------------------------------------------------------ */
+function onState(s) {
+  S.state = s; S.stateAt = Date.now();
+  $('conn').classList.toggle('ok', S.connected);
+  if (s.flash && s.flash.ts > S.lastFlash) {
+    const fresh = Date.now() / 1000 - s.flash.ts < 90;
+    S.lastFlash = s.flash.ts;
+    if (fresh) { if (S.asleep) wake(); toast(s.flash.text, s.flash.kind, s.flash.kind === 'timer'); }
+  }
+  const v = s.voice && s.voice.state;
+  if (S.asleep && (v === 'listening' || v === 'speaking')) wake(false);
+  renderBodies();
+  armIdle();
+}
+async function refresh() {
+  try { onState(await (await fetch('/api/state')).json()); } catch (e) { /* usluga niedostepna */ }
+}
+async function loadSummary() {
+  if (!S.state || !S.state.energy) return;
+  const r = await api('/api/energy/summary');
+  if (r.ok) { S.summary = r; renderBodies(); }
+}
+function connect() {
+  const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+  ws.onopen = () => { S.connected = true; };
+  ws.onmessage = (msg) => onState(JSON.parse(msg.data));
+  ws.onclose = () => { S.connected = false; $('conn').classList.remove('ok'); setTimeout(connect, 3000); };
+  ws.onerror = () => ws.close();
+}
+async function init() {
+  const p = await api('/api/panel');
+  S.panel = p && p.pages ? p : {version: 1, pages: [{id: 'dom', title: 'Dom', modules: []}]};
+  try { S.page = Math.min(Number(localStorage.getItem('domhub.page') || 0), S.panel.pages.length - 1); } catch (e) { S.page = 0; }
+  const mf = await api('/api/mascot');
+  S.mascotFiles = (mf && mf.files) || [];
+  renderPage();
+  await refresh();
+  await loadSummary();
+  connect();
+  tick();
+  setInterval(tick, 1000);
+  setInterval(fastTick, 100);
+  setInterval(loadSummary, 30000);
+  setInterval(() => { if (!S.connected) refresh(); }, 10000);
+  setInterval(() => { for (const id in S.chart) S.chart[id].at = 0; renderBodies(); }, 300000);
+  let rz = null;
+  window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => renderBodies(true), 150); });
+}
+init();

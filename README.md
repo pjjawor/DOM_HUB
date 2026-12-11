@@ -2,7 +2,7 @@
 
 Domowe centrum dowodzenia na starym Chromebooku (Lenovo ThinkPad Yoga 11e, Debian 13, bez pulpitu).
 
-- **Panel dotykowy** na całym ekranie: zegar, pogoda, światła i gniazdka Tuya sterowane lokalnie (bez chmury).
+- **Panel dotykowy** na całym ekranie z **edytorem siatki** (12×8): moduły zegara, pogody, świateł (jasność, barwa, kolory, szybkie tryby), gniazdek z mocą, wykresów prądu, minutników, stopera, notatek i maskotki Mochi. Tuya sterowane lokalnie (bez chmury).
 - **Pomiar prądu**: co 20 s moc ze wszystkich gniazdek z pomiarem, baza SQLite na Chromebooku, przedziały 5 min i godzinowe wysyłane do Arkusza Google ([KOLEKTOR.md](KOLEKTOR.md)).
 - **Głos** (opcjonalnie): „hej domu…”, komendy po polsku (Vosk), mowa (Piper), rozmowa przez Gemini.
 - **`hubctl`**: obsługa i diagnostyka z konsoli lub przez SSH.
@@ -61,6 +61,33 @@ hubctl update
 
 Komenda pobiera najnowszą wersję z GitHuba i instaluje ją ponownie. Konfiguracja, klucze i baza zostają.
 
+## Panel i edytor
+
+Po instalacji panel ma trzy strony: **Dom**, **Prąd**, **Narzędzia**. Strony zmienia się dotknięciem nazwy u góry albo przesunięciem palcem.
+
+Edycja: dotknij ✎ w prawym górnym rogu.
+- przeciągnij moduł, żeby go przesunąć; róg w prawym dolnym rogu zmienia rozmiar;
+- ✎ na module otwiera jego ustawienia (urządzenie, tryby, parametry), ⧉ kopiuje, ✕ usuwa;
+- „+ Dodaj moduł”, „+ Strona”, zmiana nazwy i kolejności stron;
+- **Zapisz** zapisuje układ na Chromebooku (`/var/lib/domhub/panel.json`).
+
+| Moduł | Co pokazuje |
+|---|---|
+| Zegar, Pogoda | godzina i data; pogoda teraz i na 4 dni |
+| Światło | żarówka: włącz, jasność, barwa bieli, kolory, szybkie tryby |
+| Kolory, Szybkie tryby | kolor, barwa i tryby (Jasno, Ciepłe, Relaks, Film, Noc…) dla jednej lampy albo wszystkich |
+| Urządzenia, Przełącznik | lista albo jedno urządzenie z mocą w W |
+| Przycisk | dowolna akcja: zgaś światła, przełącz, tryb, strona, minutnik, mowa |
+| Wartość, Kilka wartości | moc teraz, kWh dziś i w miesiącu, stałe zużycie, temperatura… |
+| Prąd teraz, Prąd: urządzenia, Wykres | podsumowanie, ranking i wykres mocy (1 h–30 dni) |
+| Minutnik, Stoper | minutniki działają w usłudze, mogą na koniec wyłączyć urządzenie |
+| Mochi, Głos, Notatka, Na teraz, Stan systemu | maskotka, mikrofon, własny tekst, co wymaga uwagi, diagnostyka |
+
+Ustawienia ekranu (jasność dzień/noc, godziny nocy, wygaszanie) są pod ⚙ i zapisują się w `config.toml`.
+Złotówki liczy tylko arkusz Google; panel pokazuje W i kWh.
+
+Własna grafika Mochi: `hubctl mascot /folder` z plikami `idle`, `happy`, `listening`, `thinking`, `speaking`, `sleep` (`.png`, `.gif`, `.webp` albo `.svg`; wystarczy `idle`).
+
 ## Sekrety
 
 Repozytorium jest publiczne, więc nie ma w nim żadnych haseł ani kluczy. Klucze Tuya, `config.toml` (Gemini, adres i klucz arkusza) oraz bazy leżą tylko na Chromebooku w `/etc/domhub` i `/var/lib/domhub`. Pilnują tego `.gitignore` i test w GitHub Actions.
@@ -74,13 +101,19 @@ Repozytorium jest publiczne, więc nie ma w nim żadnych haseł ani kluczy. Kluc
 | `hubctl edit` | edycja ustawień (`/etc/domhub/config.toml`) i restart |
 | `hubctl diag` | pełna diagnostyka do wklejenia (klucze ukryte) |
 | `hubctl update` / `hubctl version` | aktualizacja / wersja |
+| `hubctl panel-reset` | domyślny układ panelu (Twój zostaje w `panel.json.bak`) |
+| `hubctl mascot FOLDER` | własne grafiki Mochi |
 
 ## Testy
 
-Przy każdym pushu GitHub Actions uruchamia testy kolektora (`tests/test_energy.py`), całej usługi z udawanymi gniazdkami (`tests/test_hub.py`) i składni skryptów.
+Przy każdym pushu GitHub Actions uruchamia testy kolektora (`tests/test_energy.py`), całej usługi z udawanymi gniazdkami (`tests/test_hub.py`), panelu przez API (`tests/test_panel.py`) i w prawdziwym Chrome (`tests/test_panel_ui.py`: klikanie, przesuwanie stron, edytor), Apps Script na atrapie arkusza oraz składni skryptów.
+
+Podgląd panelu bez Chromebooka: `python -I tests/panel_demo.py`, potem http://127.0.0.1:18600 (udawane urządzenia i 7 dni historii prądu).
 
 Na prawdziwym sprzęcie **jeszcze niesprawdzone**:
 - instalator;
+- nowy panel na ekranie dotykowym Chromebooka (sprawdzony w Chrome 1366×768 z symulowanym dotykiem);
+- sterowanie kolorem i barwą żarówki ROOM LED;
 - gniazdka Gosund SP6 (protokół Tuya 3.5);
 - dźwięk;
 - Shelly.

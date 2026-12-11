@@ -15,7 +15,7 @@ jobs:
         with:
           python-version: "3.13"   # jak w Debianie 13
       - name: Biblioteki
-        run: pip install "aiohttp>=3.9" "tinytuya>=1.17" "zeroconf>=0.130"
+        run: pip install "aiohttp>=3.9" "tinytuya>=1.17" "zeroconf>=0.130" playwright
       - name: Skladnia Pythona
         run: python -m py_compile app/*.py tests/*.py
       - name: Skladnia skryptow
@@ -31,6 +31,10 @@ jobs:
         run: python -I tests/test_energy.py
       - name: Test calej uslugi
         run: python -I tests/test_hub.py
+      - name: Panel - API (kolory zarowki, uklad, minutniki, ustawienia, podsumowanie pradu)
+        run: python -I tests/test_panel.py
+      - name: Panel w przegladarce (Chrome, klikanie i edytor siatki)
+        run: CHROME=$(command -v google-chrome) python -I tests/test_panel_ui.py
       - name: Prawdziwe urzadzenia (Gosund SP6 + zarowka, klucze podmienione)
         run: python -I tests/test_devices_sp6.py
       - name: Apps Script (odbior danych, kopia kluczy) na atrapie arkusza

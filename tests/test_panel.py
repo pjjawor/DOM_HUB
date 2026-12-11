@@ -1,0 +1,167 @@
+"""Testy nowego panelu po stronie uslugi: kolory zarowki (Tuya v2), uklad panelu, minutniki,
+ustawienia ekranu w config.toml, podsumowanie energii i API przez HTTP (na udawanym sprzecie)."""
+import asyncio, json, sys, tempfile, time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import panel_demo  # noqa: E402  (podmienia tinytuya i speech, zanim zaladuje hub)
+import hub  # noqa: E402
+import sheet_setup  # noqa: E402
+
+N = 0
+
+
+def ok(cond, msg):
+    global N
+    if not cond:
+        raise AssertionError(msg)
+    N += 1
+
+
+# --- konwersje kolorow ---------------------------------------------------------------
+ok(hub.hsv_format(360, 1000, 1000) == "016803e803e8", hub.hsv_format(360, 1000, 1000))
+ok(hub.hsv_parse("016803e803e8") == (360, 1000, 1000), "hsv_parse")
+ok(hub.hsv_parse("zly") is None and hub.hsv_parse(None) is None, "hsv_parse zle dane")
+ok(hub.hex_to_hsv("#ff0000") == (0, 1000, 1000), hub.hex_to_hsv("#ff0000"))
+ok(hub.hex_to_hsv("#0000ff")[0] == 240, "niebieski 240")
+ok(hub.hsv_to_hex(120, 1000) == "#00ff00", hub.hsv_to_hex(120, 1000))
+
+# --- polecenia dla zarowki v2 (ROOM LED z fixtures) ---------------------------------
+raw = next(d for d in panel_demo.FIX if d["category"] == "dj")
+bulb = hub.TuyaDevice(raw, {})
+bulb.dps = {"20": True, "21": "white", "22": 500, "23": 300, "24": "000003e803e8"}
+bulb._classify()
+e = bulb.entities()[0]
+ok(e["kind"] == "bulb" and set(e["caps"]) == {"brightness", "temp", "color"}, e)
+ok(e["temp"] == 30 and e["mode"] == "white", e)
+v = bulb.command(bulb.id, color="#00ff00")
+ok(v == {"21": "colour", "24": "007803e803e8", "20": True}, v)
+v = bulb.command(bulb.id, color="#ff0000", brightness=20)
+ok(v["24"] == "000003e800c8", v)
+v = bulb.command(bulb.id, temp=80)
+ok(v == {"23": 800, "21": "white", "20": True}, v)
+bulb.dps.update({"21": "colour", "24": "007803e803e8"})
+v = bulb.command(bulb.id, brightness=50)
+ok(v == {"24": "007803e801f4", "20": True}, f"jasnosc w trybie koloru zmienia V: {v}")
+e = bulb.entities()[0]
+ok(e["mode"] == "colour" and e["color"] == "#00ff00" and e["brightness"] == 100, e)
+v = bulb.command(bulb.id, brightness=50, temp=10)
+ok(v["21"] == "white" and v["23"] == 100 and "22" in v, f"barwa wraca do bieli: {v}")
+v = bulb.command(bulb.id, on=False)
+ok(v == {"20": False}, v)
+
+# --- walidacja ukladu ---------------------------------------------------------------------
+default = json.loads((hub.HERE / "web" / "default_panel.json").read_text(encoding="utf-8"))
+ok(hub.validate_panel(default)["pages"][0]["title"] == "Dom", "domyslny uklad poprawny")
+p = hub.validate_panel({"pages": [{"title": "A", "modules": [{"type": "clock", "x": 11, "y": 7, "w": 5, "h": 5},
+                                                               {"bad": 1}, "x"]}]})
+m = p["pages"][0]["modules"]
+ok(len(m) == 1 and (m[0]["x"], m[0]["y"], m[0]["w"], m[0]["h"]) == (11, 7, 1, 1), f"przyciecie do siatki: {m}")
+for bad in ({}, {"pages": []}, {"pages": "x"}, {"pages": [{"modules": [{"type": "x"}] * 90}]}):
+    try:
+        hub.validate_panel(bad)
+        ok(False, f"powinien odrzucic {str(bad)[:40]}")
+    except ValueError:
+        ok(True, "")
+
+# --- zapis liczb w TOML (ustawienia ekranu z panelu) ------------------------------------
+t = '[screen]\nidle_seconds = 180   # komentarz\nnight_start = "22:30"\n'
+t = sheet_setup.set_value(t, "screen", "idle_seconds", 60)
+t = sheet_setup.set_value(t, "screen", "night_start", "23:00")
+t = sheet_setup.set_value(t, "screen", "brightness_day", 70)
+import tomllib  # noqa: E402
+ok(tomllib.loads(t)["screen"] == {"idle_seconds": 60, "night_start": "23:00", "brightness_day": 70}, t)
+ok("# komentarz" in t, "komentarz zachowany")
+
+
+# --- usluga przez HTTP ----------------------------------------------------------------------
+async def main():
+    from aiohttp import ClientSession
+    h, runner, d = await panel_demo.start(18610, days=2)
+    api = "http://127.0.0.1:18610"
+    async with ClientSession() as cs:
+        async def call(method, path, body=None):
+            async with cs.request(method, api + path, json=body) as r:
+                return r.status, await r.json()
+
+        async with cs.get(api + "/") as r:
+            html = await r.text()
+        ok("panel.js?v=" in html and "__V__" not in html, "index z wersja plikow")
+        async with cs.get(api + "/static/panel.js") as r:
+            ok(r.status == 200, "statyczny panel.js")
+        st, pnl = await call("GET", "/api/panel")
+        ok([x["title"] for x in pnl["pages"]] == ["Dom", "Prąd", "Narzędzia"], "domyslny panel")
+        pnl["pages"][0]["title"] = "Mój dom"
+        st, res = await call("PUT", "/api/panel", pnl)
+        ok(st == 200 and res["ok"] and (d / "panel.json").exists(), res)
+        st, pnl2 = await call("GET", "/api/panel")
+        ok(pnl2["pages"][0]["title"] == "Mój dom", "zapisany uklad")
+        st, res = await call("PUT", "/api/panel", {"pages": "zle"})
+        ok(st == 400, "zly uklad -> 400")
+        st, res = await call("POST", "/api/panel/reset", {})
+        ok(res["panel"]["pages"][0]["title"] == "Dom" and not (d / "panel.json").exists(), "reset")
+
+        bid = "bf_test_room_led"
+        st, res = await call("POST", f"/api/device/{bid}", {"color": "#0000ff"})
+        ok(res["ok"] and panel_demo.STATE[bid]["21"] == "colour" and panel_demo.STATE[bid]["24"].startswith("00f0"),
+           panel_demo.STATE[bid])
+        st, res = await call("POST", f"/api/device/{bid}", {"color": "niebieski"})
+        ok(st == 400, "zly kolor -> 400")
+        st, res = await call("POST", "/api/all", {"kind": "bulb", "temp": 0, "brightness": 40})
+        ok(res["ok"] and panel_demo.STATE[bid]["21"] == "white" and panel_demo.STATE[bid]["23"] == 0, panel_demo.STATE[bid])
+        lod = panel_demo.STATE["bf_test_lodowka"]["1"]
+        st, res = await call("POST", "/api/all", {"on": False})
+        ok(panel_demo.STATE[bid]["20"] is False and panel_demo.STATE["bf_test_lodowka"]["1"] == lod,
+           "zgas wszystko gasi tylko swiatla")
+
+        st, res = await call("POST", "/api/timers", {"seconds": 2, "label": "Herbata",
+                                                    "action": {"type": "device", "id": "bf_test_komputer", "on": False}})
+        ok(res["ok"], res)
+        st, s1 = await call("GET", "/api/state")
+        ok(s1["timers"] and s1["timers"][0]["label"] == "Herbata", s1["timers"])
+        st, res = await call("POST", "/api/timers", {"seconds": 600, "label": "Pauza"})
+        tid = res["id"]
+        await call("POST", f"/api/timers/{tid}/pause", {})
+        await asyncio.sleep(3.5)
+        st, s2 = await call("GET", "/api/state")
+        ok([t["label"] for t in s2["timers"]] == ["Pauza"] and s2["timers"][0]["paused"], s2["timers"])
+        ok(s2["flash"] and "Herbata" in s2["flash"]["text"] and "KOMPUTER" in s2["flash"]["text"], s2["flash"])
+        ok(panel_demo.STATE["bf_test_komputer"]["1"] is False, "minutnik wylaczyl komputer")
+        st, res = await call("POST", f"/api/timers/{tid}/cancel", {})
+        st, res = await call("POST", "/api/timers/nie-ma/cancel", {})
+        ok(st == 404, "nieznany minutnik -> 404")
+
+        st, sm = await call("GET", "/api/energy/summary")
+        ok(sm["ok"] and len(sm["devices"]) == 6 and sm["month_kwh"] > 0 and sm["baseline_w"] > 0, sm)
+        lodowka = next(x for x in sm["devices"] if x["name"] == "LODÓWKA")
+        ok(abs(lodowka["baseline_w"] - 2.5) < 0.6, f"stale zuzycie lodowki ~2.5 W: {lodowka}")
+        ok(sm["devices"][0]["today_kwh"] >= sm["devices"][-1]["today_kwh"], "posortowane")
+        now = int(time.time())
+        st, tot = await call("GET", f"/api/energy/total?kind=h&from={now - 86400}&to={now}")
+        ok(tot["ok"] and 20 <= len(tot["rows"]) <= 25 and tot["rows"][0][1] > 0, tot["rows"][:2])
+        st, s3 = await call("GET", "/api/state")
+        ok(any(x.get("power_w") for x in s3["devices"] if x["kind"] == "switch"), "moc w encjach gniazdek")
+
+        st, cfg = await call("GET", "/api/settings")
+        ok(cfg["screen"]["idle_seconds"] == 0, cfg)
+        st, res = await call("PUT", "/api/settings", {"screen": {"idle_seconds": 300, "brightness_night": 200, "night_start": "23:15"}})
+        ok(res["ok"] and res["screen"]["idle_seconds"] == 300 and res["screen"]["brightness_night"] == 100, res)
+        saved = tomllib.loads((d / "config.toml").read_text(encoding="utf-8"))
+        ok(saved["screen"]["idle_seconds"] == 300 and saved["screen"]["night_start"] == "23:15"
+           and saved["energy"]["poll_seconds"] == 5, "ustawienia w config.toml, reszta nietknieta")
+        st, res = await call("PUT", "/api/settings", {"screen": {"night_end": "25:99"}})
+        ok(st == 400, "zla godzina -> 400")
+
+        (d / "mascot").mkdir()
+        (d / "mascot" / "idle.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
+        st, ms = await call("GET", "/api/mascot")
+        ok(ms["files"] == ["idle.svg"], ms)
+        async with cs.get(api + "/mascot/idle.svg") as r:
+            ok(r.status == 200, "plik maskotki")
+        async with cs.get(api + "/mascot/..%2Fconfig.toml") as r:
+            ok(r.status == 404, "bez wychodzenia poza katalog maskotki")
+    await runner.cleanup()
+
+
+asyncio.run(main())
+print(f"TEST PANELU OK: {N} sprawdzen")

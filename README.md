@@ -22,10 +22,10 @@ Domowe centrum dowodzenia na starym Chromebooku (Lenovo ThinkPad Yoga 11e, Debia
 3. Sieć: wybierz kartę Wi-Fi (`wlp…`), swoją sieć 2,4 GHz, WPA i wpisz hasło. To jedyne miejsce, gdzie podajesz hasło Wi-Fi.
 4. Nazwa komputera: `domhub`. Domena: pusta.
 5. **Hasło roota: zostaw puste** (dwa razy Enter). Wtedy Twoje konto dostaje `sudo`. Utwórz użytkownika, np. `piotr`, i nadaj mu hasło.
-6. Partycjonowanie: **Guided - use entire disk** → dysk eMMC (`mmcblk0`) → **All files in one partition** → zatwierdź zapis zmian.
+6. Partycjonowanie: **Guided - use entire disk** → dysk eMMC: instalator pokazuje go jako **„Karta MMC/SD #1”** (`mmcblk1`, ok. 16 GB). To normalne: eMMC to wbudowana „karta MMC”. Nie wybieraj pendrive'a ani małych `boot0/boot1` → **All files in one partition** → zatwierdź zapis zmian.
 7. Mirror: Polska, `deb.debian.org`. Ankieta popularności: nie.
 8. Wybór oprogramowania: **odznacz** „Debian desktop environment” i GNOME. **Zaznacz** „SSH server” i „standard system utilities”.
-9. GRUB na `mmcblk0`. Na koniec wyjmij pendrive i uruchom ponownie.
+9. Jeśli instalator zapyta o GRUB, wybierz ten sam dysk eMMC (`mmcblk1`). Na koniec wyjmij pendrive i uruchom ponownie.
 
 ### 3. Jedna komenda
 

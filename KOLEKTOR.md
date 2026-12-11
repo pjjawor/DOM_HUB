@@ -47,7 +47,7 @@ Identyfikator urządzenia jest stały: `tuya:<id>`, `shelly:<id>:<kanał>`. Zmia
 
 ## Stan testów (2026-12-11)
 
-Przetestowane w środowisku Claude (`tests/test_energy.py`, 34 sprawdzenia; `tests/test_hub.py`):
+Przetestowane w środowisku Claude (`tests/test_energy.py`, 36 sprawdzeń; `tests/test_hub.py`):
 
 - kWh przy stałej mocy;
 - luki i pojedyncze błędy odczytu;
@@ -61,9 +61,15 @@ Przetestowane w środowisku Claude (`tests/test_energy.py`, 34 sprawdzenia; `tes
 
 Wydajność w środowisku testowym: odbudowa 30 dni × 6 urządzeń trwa ok. 2 s, a baza zajmuje ok. 49 MB na 30 dni (ok. 0,6 GB/rok). Celeron N3150/N3160 będzie kilka razy wolniejszy.
 
+**Potwierdzone na prawdziwym gniazdku Gosund SP6 (2026-12-11, odczyt z komputera w sieci domowej):**
+
+- protokół Tuya 3.5, odczyt lokalny działa;
+- DPS 19 = moc ze skalą 1 (W×10), 20 = napięcie (V×10), 18 = prąd (mA). Przykład z gniazdka KOMPUTER: 1636 → 163,6 W; 2412 → 241,2 V; 678 → 0,678 A.
+- Wartości są spójne (V × A ≈ W). Ten odczyt jest w testach.
+
 **Nieprzetestowane:**
 
-- prawdziwe gniazdka SP6 (protokół 3.5, `updatedps`, czy DPS 19 to W×10);
+- działanie `updatedps` na SP6 i odczyt z Chromebooka;
 - prawdziwe Shelly i wykrywanie mDNS w domowej sieci;
 - Apps Script, którego jeszcze nie ma;
 - działanie na Chromebooku.

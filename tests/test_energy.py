@@ -94,6 +94,17 @@ check(by["tuya:bf3"].power_w == 265.0 and by["tuya:bf3"].voltage_v == 229.9, "DP
 devs[0].online = False
 rs = asyncio.run(src.read())
 check([r.ok for r in rs if r.uid == "tuya:bf1"] == [False], "znany miernik offline -> nieudany odczyt (nie znika)")
+# prawdziwe gniazdko Gosund SP6 (mapping z tinytuya wizard i odczyt lokalny z 2026-12-11, KOMPUTER wlaczony)
+SP6_MAPPING = {"18": {"code": "cur_current", "values": {"unit": "mA", "min": 0, "max": 30000, "scale": 0, "step": 1}},
+               "19": {"code": "cur_power", "values": {"unit": "W", "min": 0, "max": 50000, "scale": 1, "step": 1}},
+               "20": {"code": "cur_voltage", "values": {"unit": "V", "min": 0, "max": 5000, "scale": 1, "step": 1}}}
+sp6 = FakeTuya("bf99a39cbb5046e08abies", "KOMPUTER",
+               {"1": True, "7": True, "9": 0, "15": 0, "17": 71, "18": 678, "19": 1636, "20": 2412,
+                "38": "2", "39": "relay", "40": False}, mapping=SP6_MAPPING)
+r = asyncio.run(TuyaSource(lambda: [sp6], {}).read())[0]
+check((r.power_w, r.voltage_v, r.current_a, r.on) == (163.6, 241.2, 0.678, True),
+      f"SP6 z prawdziwymi danymi: {r.power_w} W, {r.voltage_v} V, {r.current_a} A")
+check(abs(r.voltage_v * r.current_a - r.power_w) / r.power_w < 0.05, "spojnosc: V x A ~ W (cos phi ~1)")
 src2 = TuyaSource(lambda: devs, {"bf3": {"power_dps": "5", "power_scale": 1}})
 check(asyncio.run(src2.read())[-1].power_w == 2650.0, "nadpisanie skali z config.toml")
 

@@ -31,3 +31,5 @@ jobs:
         run: python -I tests/test_energy.py
       - name: Test calej uslugi
         run: python -I tests/test_hub.py
+      - name: Prawdziwe urzadzenia (Gosund SP6 + zarowka, klucze podmienione)
+        run: python -I tests/test_devices_sp6.py

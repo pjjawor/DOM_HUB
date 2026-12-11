@@ -62,7 +62,8 @@ def parse_number(words: list[str]) -> int | None:
 def match_targets(words: list[str], entities: list[dict]) -> list[str]:
     stems = {stem(w) for w in words}
     if any(w.startswith(a) for w in words for a in ALL_WORDS):
-        return [e["id"] for e in entities]
+        # "wszystko" = wszystkie swiatla; gniazdka (lodowka, komputer) tylko wymienione z nazwy
+        return [e["id"] for e in entities if e["kind"] == "bulb"]
     scored = []
     for e in entities:
         name_stems = [stem(w) for w in norm(e["name"]).split() if len(w) > 1]

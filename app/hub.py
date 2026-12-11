@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import socket
 import sys
 import time
@@ -80,6 +81,10 @@ class TuyaDevice:
         self.forced_kind = override.get("type", "")
         self.ip = raw.get("ip") or None
         self.mapping = raw.get("mapping") if isinstance(raw.get("mapping"), dict) else {}
+        # wyjscia (kanaly) wg mapping z devices.json: switch_1..switch_8; switch_usb1 to NIE jest kanal
+        self.gang_dps = sorted((str(k) for k, m in self.mapping.items()
+                                if isinstance(m, dict) and re.fullmatch(r"switch_\d+", str(m.get("code", "")))),
+                               key=int)
         try:
             self.version = float(raw.get("version") or 3.3)
         except (TypeError, ValueError):
@@ -137,6 +142,8 @@ class TuyaDevice:
             self.kind = self.forced_kind
         elif self.category in PLUG_CATEGORIES:
             self.kind = "switch"
+        elif any(isinstance(m, dict) and m.get("code") == "switch_led" for m in self.mapping.values()):
+            self.kind = "bulb"
         elif "20" in self.dps and isinstance(self.dps.get("20"), bool):
             self.kind = "bulb"
         elif self.category in BULB_CATEGORIES:
@@ -183,8 +190,8 @@ class TuyaDevice:
                 bri = max(1, min(100, bri))
             return [dict(base, id=self.id, name=self.name, kind="bulb",
                          on=bool(self.dps.get(m["sw"], False)), brightness=bri)]
-        gangs = [k for k in ("1", "2", "3", "4", "5", "6", "7", "8")
-                 if isinstance(self.dps.get(k), bool)] or ["1"]
+        gangs = self.gang_dps or [k for k in ("1", "2", "3", "4", "5", "6", "7", "8")
+                                  if isinstance(self.dps.get(k), bool)] or ["1"]
         out = []
         for g in gangs:
             name = self.name if len(gangs) == 1 else f"{self.name} {g}"
@@ -720,8 +727,9 @@ def make_app(hub: Hub) -> web.Application:
     @r.post("/api/all")
     async def all_devices(request):
         body = await request.json()
-        ids = [e["id"] for e in hub.devices.entities()
-               if not body.get("kind") or e["kind"] == body["kind"]]
+        # domyslnie tylko swiatla: "zgas wszystko" nie moze wylaczyc lodowki ani komputera
+        kind = body.get("kind") or "bulb"
+        ids = [e["id"] for e in hub.devices.entities() if kind == "any" or e["kind"] == kind]
         errors = await hub.devices.set_many(ids, on=bool(body.get("on")))
         await hub.broadcast()
         return web.json_response({"ok": not errors, "errors": errors})

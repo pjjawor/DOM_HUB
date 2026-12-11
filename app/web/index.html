@@ -246,7 +246,7 @@ $('rooms').addEventListener('change', async (ev) => {
   dragging = null;
   refresh();
 });
-$('alloff').addEventListener('click', () => api('/api/all', {on: false}));
+$('alloff').addEventListener('click', () => api('/api/all', {on: false, kind: 'bulb'}));
 $('mic').addEventListener('click', async () => {
   const res = await api('/api/voice/listen');
   if (!res.ok && res.error) $('v2').textContent = res.error;

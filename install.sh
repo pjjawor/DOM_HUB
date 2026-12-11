@@ -68,6 +68,8 @@ install -m 755 "$SRC/hubctl" /usr/local/bin/hubctl
   || warn "Nie zainstalowano bibliotek glosu (vosk/sounddevice) - panel zadziala bez glosu"
 /opt/domhub/venv/bin/pip install --quiet piper-tts \
   || warn "Nie zainstalowano Piper - mowa pojdzie przez espeak-ng"
+/opt/domhub/venv/bin/pip install --quiet trafilatura \
+  || warn "Nie zainstalowano trafilatura - czytnik artykulow uzyje prostszego parsera"
 
 # --------------------------------------------------------------------------
 step "4/9 Modele mowy (ok. 110 MB) i katalog danych"

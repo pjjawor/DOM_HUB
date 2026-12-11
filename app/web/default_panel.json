@@ -241,16 +241,15 @@
      }
     },
     {
-     "id": "n-note",
-     "type": "note",
+     "id": "n-news",
+     "type": "news",
      "x": 8,
      "y": 0,
      "w": 4,
      "h": 4,
      "config": {
-      "title": "Notatka",
-      "text": "Tu możesz wpisać listę zakupów albo przypomnienie.\nEdycja: ✎ u góry → ✎ na module.",
-      "size": 18
+      "title": "Wiadomości z Poznania",
+      "images": true
      }
     },
     {

@@ -38,6 +38,18 @@ check(rows.length === 4, 'ponowna wysylka nadpisuje zamiast dublowac (4 wiersze)
 check(rows.find(x => x[2] === 'tuya:a' && x[0] === T0 + 3600)[4] === 0.35, 'zaktualizowana wartosc 0.35');
 check(U.get(2, 2) === 'LODÓWKA 2' && U.rowsData(5).length === 1, 'zmiana nazwy urzadzenia bez dubla');
 
+// pytanie asystenta o koszt: kolumny K (stawka) i L (koszt) to formuly w prawdziwym arkuszu; tu wpisane recznie
+G.rowsData(12).forEach((row, i) => { const r = i + 2; const kwh = G.get(r, 5); G.set(r, 11, 0.98); G.set(r, 12, Math.round(kwh * 0.98 * 1e6) / 1e6); });
+G.set(5, 11, ''); G.set(5, 12, '');               // ostatnia godzina bez stawki
+r = g.post({secret: 'tajne', action: 'koszt', from: T0, to: T0 + 3 * 3600, ids: []});
+check(r.ok && Math.abs(r.kwh - 1.15) < 1e-9 && Math.abs(r.zl - 0.64) < 1e-9 && r.godzin === 4 && r.bez_stawki === 1,
+      'koszt wszystkich: ' + JSON.stringify(r));
+r = g.post({secret: 'tajne', action: 'koszt', from: T0, to: T0 + 3600 * 2, ids: ['tuya:a']});
+check(r.ok && Math.abs(r.kwh - 0.45) < 1e-9 && Math.abs(r.zl - 0.44) < 1e-9 && r.urzadzenia['tuya:a'], 'koszt jednego urzadzenia w zakresie');
+r = g.post({secret: 'tajne', action: 'koszt', from: T0 + 99 * 3600, to: T0 + 100 * 3600, ids: []});
+check(r.ok && r.kwh === 0 && r.godzin === 0, 'pusty zakres');
+check(g.post({secret: 'zle', action: 'koszt', from: 0, to: 1}).ok === false, 'koszt tylko z kluczem');
+
 r = g.post({secret: 'tajne', batch: 'b3', hour: [hour(T0 + 9000, 'tuya:a', 1), hour(T0 + 9000, 'tuya:a', 2)], min: []});
 check(r.hour === 2 && G.rowsData(10).filter(x => x[0] === T0 + 9000).length === 1 &&
       G.rowsData(10).find(x => x[0] === T0 + 9000)[4] === 2, 'ten sam klucz dwa razy w paczce -> jeden wiersz, wygrywa ostatni');

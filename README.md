@@ -106,10 +106,41 @@ Edycja: dotknij ✎ w prawym górnym rogu.
 | Minutnik, Stoper | minutniki działają w usłudze, mogą na koniec wyłączyć urządzenie |
 | Mochi, Głos, Notatka, Na teraz, Stan systemu | maskotka, mikrofon, własny tekst, co wymaga uwagi, diagnostyka |
 
-Ustawienia ekranu (jasność dzień/noc, godziny nocy, wygaszanie) są pod ⚙ i zapisują się w `config.toml`.
+Pod ⚙ są ustawienia (zapisują się w `config.toml` albo w układzie panelu):
+
+| Pozycja | Co ustawisz |
+|---|---|
+| Wygląd | motyw: Grafit, Czerń OLED, Jasny, **Pixel art**, Neon, Pastel, Terminal; kolor akcentu; czcionka (m.in. Pixelify Sans, VT323, Press Start 2P, Nunito); rozmiar całego panelu; zaokrąglenie rogów. Każdy moduł ma też własny rozmiar tekstu, kolor i tło (✎ na module → Wygląd modułu). |
+| Ekran i wygaszacz | jasność w dzień i w nocy, godziny nocy, czas do wygaszenia; wygaszacz: **zegar i wiadomości z Poznania**, duży zegar, zegar z Mochi albo czarny ekran |
+| Dźwięk i powiadomienia | głośność z testem, odpowiedzi asystenta na głos, dźwięk minutnika, dźwięk powiadomień (domyślnie wyłączony), ciche godziny |
+| Klawiatura i touchpad | wyłączenie klawiatury i touchpada, żeby obsługiwać tylko dotykiem (ekranu dotykowego nie da się wyłączyć) |
+| Asystent | lokalne polecenia, Claude albo Gemini; przykłady poleceń |
+| Urządzenia i ochrona | nazwa i pokój urządzenia (dla głosu: „zgaś światło w pokoju”), ochrona przed przypadkowym przełączeniem |
+
+**Wygaszacz z wiadomościami:** po czasie bezczynności panel pokazuje zegar, pogodę i nagłówki ze zdjęciami (domyślnie epoznan.pl i Radio Poznań; kanały RSS zmienisz w `[news]`). Dotknięcie wiadomości otwiera artykuł na cały ekran: sam tekst i zdjęcia, bez reklam. „✕ Wróć” zamyka artykuł, a dotknięcie poza wiadomościami budzi panel. W nocy ekran się wyłącza (da się to zmienić). Te same wiadomości pokazuje moduł „Wiadomości”.
+
+**Klawiatura w trybie tabletu:** Yoga 11e nie mówi Linuksowi, że ekran jest obrócony, więc klawiatura pod spodem dalej działa. W ⚙ → Klawiatura i touchpad wyłączysz ją (i touchpad) na stałe. Tryb „automatycznie” działa tylko, gdy Chromebook ma czujnik kąta zawiasu (sprawdzisz w tym samym oknie). Awaryjnie z komputera: `hubctl edit`, sekcja `[input]`.
 Złotówki liczy tylko arkusz Google; panel pokazuje W i kWh.
 
 Własna grafika Mochi: `hubctl mascot /folder` z plikami `idle`, `happy`, `listening`, `thinking`, `speaking`, `sleep` (`.png`, `.gif`, `.webp` albo `.svg`; wystarczy `idle`).
+
+## Asystent głosowy
+
+Polecenia rozumiane **lokalnie** (bez internetu, za darmo, od razu):
+
+| Przykład | Co robi |
+|---|---|
+| „zgaś światło w pokoju”, „ustaw ciepłe światło na 40 procent”, „włącz tryb film”, „ustaw czerwone światło” | światła wg nazwy albo pokoju; gniazdka tylko wymienione z nazwy |
+| „ile prądu zużyłem dzisiaj”, „ile teraz pobiera lodówka” | kWh i moc z bazy na Chromebooku |
+| „ile w tym miesiącu kosztowała lodówka”, „ile pieniędzy zabrał piekarnik w tym tygodniu” | mówi „Chwileczkę, sprawdzam koszty w arkuszu” i pyta arkusz Google (złotówki liczy cennik w arkuszu) |
+| „ustaw minutnik na 10 minut”, „co jest włączone”, „jaka jest pogoda” | minutnik, stan, pogoda |
+
+Pytania, których lokalny parser nie rozumie, mogą trafić do modelu językowego:
+- **Claude** (zalecane): `hubctl assistant-key` i wklejony klucz z console.anthropic.com. API jest płatne za użycie, osobno od abonamentu claude.ai. Domyślny model to Claude Haiku 5.5 (0,10 USD za milion tokenów wejścia i 0,50 USD za milion wyjścia); kilkadziesiąt pytań dziennie to grosze miesięcznie. Model sam wywołuje narzędzia: listę urządzeń, przełączanie (z poszanowaniem blokad), zużycie, koszty z arkusza i minutnik.
+- **Gemini**: klucz w `[gemini]` (darmowy limit, ale dane z darmowego planu Google może wykorzystywać).
+- Bez klucza działają tylko polecenia lokalne.
+
+Gdy odpowiedź zajmuje dłużej niż ok. 2 s, asystent najpierw mówi „Chwileczkę, sprawdzam.”.
 
 ## Sekrety
 
@@ -126,6 +157,7 @@ Repozytorium jest publiczne, więc nie ma w nim żadnych haseł ani kluczy. Kluc
 | `hubctl update` / `hubctl version` | aktualizacja / wersja |
 | `hubctl panel-reset` | domyślny układ panelu (Twój zostaje w `panel.json.bak`) |
 | `hubctl mascot FOLDER` | własne grafiki Mochi |
+| `hubctl assistant-key` / `hubctl assistant-off` | klucz Claude API / tylko lokalne polecenia |
 
 ## Testy
 
@@ -137,6 +169,9 @@ Na prawdziwym sprzęcie **jeszcze niesprawdzone**:
 - instalator;
 - nowy panel na ekranie dotykowym Chromebooka (sprawdzony w Chrome 1366×768 z symulowanym dotykiem);
 - sterowanie kolorem i barwą żarówki ROOM LED;
+- wyłączanie klawiatury i touchpada (xinput w kiosku) oraz czujnik kąta zawiasu;
+- głośność (wpctl/amixer) i dźwięki;
+- prawdziwe kanały RSS i czytnik na prawdziwych stronach (sprawdzone na atrapie; format epoznan.pl zgodny z prawdziwym kanałem);
 - aktualizacja z panelu na Chromebooku (jednostki systemd i prawdziwy GitHub; sama logika sprawdzona testem);
 - gniazdka Gosund SP6 (protokół Tuya 3.5);
 - dźwięk;

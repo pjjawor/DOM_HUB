@@ -24,14 +24,24 @@ Przegląd z 2026-12-11. Wzorce: Home Assistant (widok Sections, karty z szybkimi
 - Podsumowanie energii: kWh dziś i w tym miesiącu, moc teraz, stałe zużycie.
 - Ustawienia ekranu z panelu (jasność dzień/noc, godziny nocy, czas wygaszania).
 
+## Zrobione 2026-12-11 (druga tura)
+
+- Motywy (w tym Pixel art z pikselową Mochi), czcionki, rozmiar panelu i modułów, kolory, zaokrąglenia.
+- Wygaszacz: zegar i wiadomości z Poznania ze zdjęciami, czytnik artykułów na cały ekran.
+- Wyłączanie klawiatury i touchpada z panelu (ręcznie albo po kącie zawiasu, jeśli czujnik jest).
+- Dźwięk: głośność, domyślnie cicho, ciche godziny, odpowiedzi asystenta na głos.
+- Asystent: pokoje, kolory, tryby, minutniki, pytania o kWh i koszty (koszty z arkusza), „Chwileczkę, sprawdzam”, Claude z narzędziami.
+- Moduł „Wiadomości”, nazwy i pokoje urządzeń w panelu.
+
 ## Następne (propozycja kolejności)
 
 1. **Mochi**: podmiana zastępczej postaci na prawdziwą maskotkę (pliki od Piotra, stany: spokój, radość, sen, słuchanie, mówienie).
-2. **Moduł „Na teraz”** z regułami: długo włączony piekarnik, urządzenie offline, nietypowo wysokie stałe zużycie, brak wysyłki do arkusza.
-3. **Harmonogramy**: o 23:00 przyciemnij światło, rano barwa zimna, w nocy tryb nocny panelu.
-4. **Widoczność warunkowa** modułów (pora dnia, stan urządzenia).
-5. **Ekran Miasto**: odjazdy tramwajów z najbliższego przystanku i jakość powietrza (Poznań); potrzebna nazwa przystanku.
-6. **Muzyka**: radio internetowe na głośniku Bluetooth; Spotify Connect, jeśli jest Premium.
-7. **Kopia ustawień panelu** w arkuszu „DomHub – klucze” razem z kluczami (jedna operacja przywracania po reinstalacji).
-8. **Zigbee** (Zigbee2MQTT, odbiornik USB), gdy pojawią się urządzenia Zigbee.
-9. **Ustawienia Wi-Fi z panelu** (wymaga NetworkManager; dziś Wi-Fi ustawia instalator Debiana).
+2. **Lepsze rozpoznawanie mowy:** Vosk mały model PL myli słowa; do sprawdzenia whisper.cpp (model tiny/base) na Celeronie: czas vs jakość.
+3. **Moduł „Na teraz”** z regułami: długo włączony piekarnik, urządzenie offline, nietypowo wysokie stałe zużycie, brak wysyłki do arkusza.
+4. **Harmonogramy**: o 23:00 przyciemnij światło, rano barwa zimna, w nocy tryb nocny panelu.
+5. **Widoczność warunkowa** modułów (pora dnia, stan urządzenia).
+6. **Ekran Miasto**: odjazdy tramwajów z najbliższego przystanku i jakość powietrza (Poznań); potrzebna nazwa przystanku.
+7. **Muzyka**: radio internetowe na głośniku Bluetooth; Spotify Connect, jeśli jest Premium.
+8. **Kopia ustawień panelu** w arkuszu „DomHub – klucze” razem z kluczami (jedna operacja przywracania po reinstalacji).
+9. **Zigbee** (Zigbee2MQTT, odbiornik USB), gdy pojawią się urządzenia Zigbee.
+10. **Ustawienia Wi-Fi z panelu** (wymaga NetworkManager; dziś Wi-Fi ustawia instalator Debiana).

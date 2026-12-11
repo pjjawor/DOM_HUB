@@ -14,6 +14,9 @@ brightness_night = 15       # jasnosc w nocy, procent
 night_start = "22:30"
 night_end = "06:30"
 
+saver = "news"              # wygaszacz: news (zegar + wiadomosci) | clock | mochi | off (czarny ekran)
+saver_brightness = 30       # jasnosc ekranu na wygaszaczu [%]
+saver_night_off = true      # w nocy zamiast wygaszacza wylacz ekran
 [voice]
 enabled = true
 wake_words = ["hej domu", "komputer"]   # slowa musza byc zwyklymi polskimi wyrazami
@@ -22,9 +25,35 @@ input_device = ""           # puste = domyslny mikrofon; numer lub nazwa z: hubc
 tts = "piper"               # piper (ladny glos) | espeak (szybki, robotyczny) | off
 piper_voice = "/var/lib/domhub/piper/pl_PL-gosia-medium.onnx"
 
+[assistant]
+# auto = Claude, gdy jest klucz; inaczej Gemini, gdy jest klucz; inaczej tylko lokalne polecenia
+provider = "auto"
+claude_api_key = ""         # hubctl assistant-key (klucz z console.anthropic.com, platne za uzycie, osobno od abonamentu)
+claude_model = "claude-haiku-5-5"
+interim_seconds = 1.8       # po tylu sekundach bez odpowiedzi asystent mowi "Chwileczke, sprawdzam."
+
 [gemini]
 api_key = ""                # klucz z https://aistudio.google.com/apikey ; puste = bez rozmowy
 model = "gemini-3.1-flash-lite"
+
+[sound]
+volume = 60                 # glosnosc 0-100
+timer = true                # dzwiek konca minutnika
+notify = false              # dzwiek powiadomien (domyslnie cicho)
+voice = true                # odpowiedzi asystenta na glos
+quiet_start = "22:00"       # ciche godziny: zadnych dzwiekow poza rozmowa
+quiet_end = "07:00"
+
+[input]
+# manual = wylaczone urzadzenia z listy; auto = po obrocie ekranu (czujnik kata, jesli jest); off = nic
+mode = "manual"
+disabled = []               # np. ["AT Translated Set 2 keyboard", "Elan Touchpad"]; ustawisz w panelu
+tablet_angle = 200
+
+[news]
+enabled = true
+refresh_minutes = 20
+# feeds = [{name = "epoznan.pl", url = "https://epoznan.pl/rss"}, {name = "Radio Poznań", url = "https://radiopoznan.fm/rss/informacje"}]
 
 [tuya]
 devices_file = "/etc/domhub/devices.json"   # tworzy go: hubctl tuya-wizard

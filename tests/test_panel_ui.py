@@ -149,6 +149,45 @@ async def main():
         (d / "update.request").unlink()
         await pg.click("#modal [data-close]")
 
+        # wyglad: motyw pixel art
+        await pg.click("#btn-settings")
+        await pg.click("[data-m=look]")
+        await pg.click("[data-theme=pixel]")
+        await pg.wait_for_timeout(600)
+        font = await pg.evaluate("getComputedStyle(document.querySelector('.dev-name')).fontFamily")
+        ok(await pg.evaluate("document.body.dataset.theme") == "pixel" and "Pixelify" in font, f"motyw pixel: {font}")
+        ok(json.loads((d / "panel.json").read_text())["theme"]["preset"] == "pixel", "motyw zapisany")
+        ok(await pg.locator(".mochi.px").count() == 1, "Mochi w pixel arcie")
+        if SHOTS:
+            await pg.screenshot(path=str(SHOTS / "ui-pixel.png"))
+        await pg.click("#modal [data-close]")
+
+        # wygaszacz z wiadomosciami i czytnik
+        await pg.evaluate("sleep()")
+        await pg.wait_for_selector(".saver.show .news-hero", timeout=5000)
+        ok("Nowy tramwaj" in await pg.inner_text("#sv-news"), "wiadomosci na wygaszaczu")
+        await pg.click(".news-hero")
+        await pg.wait_for_selector("#reader.show")
+        await pg.wait_for_function("document.querySelector('#reader-inner').innerText.includes('linii 10 i 12')", timeout=5000)
+        ok(await pg.locator(".saver.show").count() == 0, "czytnik zamyka wygaszacz")
+        await pg.click("#reader-close")
+        ok(await pg.locator("#reader.show").count() == 0, "powrot do panelu")
+        await pg.evaluate("sleep()")
+        await pg.mouse.click(200, 400)
+        await pg.wait_for_timeout(400)
+        ok(await pg.locator(".saver.show").count() == 0, "dotyk poza wiadomoscia budzi panel")
+
+        # klawiatura i touchpad
+        await pg.click("#btn-settings")
+        await pg.click("[data-m=input]")
+        await pg.wait_for_selector("[data-inp]")
+        ok(await pg.locator("[data-inp]").count() == 2, "ekran dotykowy bez przelacznika")
+        await pg.click("[data-inp='AT Translated Set 2 keyboard']")
+        await pg.click("#inp-save")
+        await pg.wait_for_timeout(600)
+        ok(panel_demo.XINPUT["AT Translated Set 2 keyboard"][1] is False and panel_demo.XINPUT["Elan Touchpad"][1] is True,
+           "klawiatura wylaczona z panelu")
+
         await pg.click("#btn-settings")
         await pg.click("[data-m=screen]")
         await pg.wait_for_selector("#f_idle_seconds")

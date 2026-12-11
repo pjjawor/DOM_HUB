@@ -91,6 +91,10 @@ hubctl - DomHub
     hubctl sheet-setup       polacz z arkuszami Google (klucze tajne, adresy Web App, test polaczenia)
     hubctl sheet-rebuild     odbuduj arkusz z danych na Chromebooku (np. po zmianie rozdzielczosci)
 
+  Asystent
+    hubctl assistant-key     wklej klucz Claude API (console.anthropic.com); nie pojawi sie na ekranie
+    hubctl assistant-off     tylko lokalne polecenia (bez internetu i oplat)
+
   Glos i dzwiek
     hubctl audio-setup       sterowniki dzwieku Chromebooka (jednorazowo; wybierz: sst)
     hubctl mics              lista mikrofonow i glosnikow
@@ -159,6 +163,31 @@ print("IP:", s["ip"])' ;;
   update)
     [ -f /opt/domhub/src/bootstrap.sh ] || { echo "Brak /opt/domhub/src - zainstaluj komenda z README"; exit 1; }
     sudo bash /opt/domhub/src/bootstrap.sh ;;
+  assistant-key)
+    [ -w "$CFG" ] || { echo "Uruchom jako wlasciciel konfiguracji (bez sudo) albo: sudo -u $(stat -c %U "$CFG") hubctl assistant-key"; exit 1; }
+    printf "Klucz Claude API (sk-ant-...): "; read -rs key; echo
+    case "$key" in sk-ant-*) ;; *) echo "To nie wyglada na klucz Claude API"; exit 1;; esac
+    "$PY" - "$CFG" "$key" <<'PYEOF2'
+import sys
+sys.path.insert(0, "/opt/domhub/app")
+import sheet_setup
+cfg, key = sys.argv[1], sys.argv[2]
+t = open(cfg, encoding="utf-8").read()
+t = sheet_setup.set_value(t, "assistant", "claude_api_key", key)
+t = sheet_setup.set_value(t, "assistant", "provider", "claude")
+open(cfg, "w", encoding="utf-8").write(t)
+PYEOF2
+    chmod 640 "$CFG"; echo "Zapisano. Restart uslugi..."; "$0" restart ;;
+  assistant-off)
+    "$PY" - "$CFG" <<'PYEOF2'
+import sys
+sys.path.insert(0, "/opt/domhub/app")
+import sheet_setup
+cfg = sys.argv[1]
+t = open(cfg, encoding="utf-8").read()
+open(cfg, "w", encoding="utf-8").write(sheet_setup.set_value(t, "assistant", "provider", "local"))
+PYEOF2
+    "$0" restart ;;
   update-log) tail -n "${1:-80}" /var/lib/domhub/update.log 2>/dev/null || echo "Brak logu (nie bylo aktualizacji z panelu)"
     cat /var/lib/domhub/update.status 2>/dev/null; echo ;;
   version) cat /opt/domhub/VERSION 2>/dev/null || echo "nieznana (instalacja spoza GitHuba)" ;;
@@ -259,7 +288,7 @@ except Exception as e: print("brak odpowiedzi uslugi:", e)'
       sec "Grupy"; id
       sec "kiosk.env"; cat /etc/domhub/kiosk.env 2>&1
       sec "Kopia kluczy"; "$PY" /opt/domhub/app/keysync.py status 2>&1 | sed -E 's/(urzadzenia: ).*/\1(ukryte)/'
-      sec "config.toml (klucze ukryte)"; sed -E -e 's/^(\s*api_key\s*=\s*").+(")/\1***\2/' -e 's/^(\s*secret\s*=\s*").+(")/\1***\2/' -e 's#^(\s*url\s*=\s*").+(")#\1***\2#' \
+      sec "config.toml (klucze ukryte)"; sed -E -e 's/^(\s*[a-z_]*api_key\s*=\s*").+(")/\1***\2/' -e 's/^(\s*secret\s*=\s*").+(")/\1***\2/' -e 's#^(\s*url\s*=\s*").+(")#\1***\2#' \
         -e 's/^(\s*sheet_secret\s*=\s*").+(")/\1***\2/' -e 's#^(\s*sheet_url\s*=\s*").+(")#\1***\2#' "$CFG" 2>&1
       sec "devices.json (klucze ukryte)"; "$PY" -c '
 import json

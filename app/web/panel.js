@@ -34,6 +34,44 @@ const I = {
   gear: '⚙', dup: '⧉', del: '✕',
 };
 
+/* --- wyglad ---------------------------------------------------------------- */
+const THEMES = [
+  ['grafit', 'Grafit', ['#0b0e13', '#161c25', '#ffb547']], ['oled', 'Czerń OLED', ['#000', '#0e0e11', '#ffb547']],
+  ['jasny', 'Jasny', ['#eef1f6', '#ffffff', '#f29a1f']], ['pixel', 'Pixel art', ['#1a1c2c', '#333c57', '#ffcd75']],
+  ['neon', 'Neon', ['#0b0618', '#1d1240', '#ff3df2']], ['pastel', 'Pastel', ['#fdf1f5', '#ffffff', '#ff8fb8']],
+  ['terminal', 'Terminal', ['#020a02', '#062006', '#8dff8a']],
+];
+const FONTS = [['', 'Z motywu'], ['Inter', 'Inter (czytelny)'], ['Nunito', 'Nunito (zaokrąglony)'], ['Space Grotesk', 'Space Grotesk'],
+  ['Pixelify Sans', 'Pixelify Sans (pixel)'], ['VT323', 'VT323 (terminal)'], ['Press Start 2P', 'Press Start 2P (8-bit)'],
+  ['DejaVu Sans', 'DejaVu Sans'], ['DejaVu Serif', 'DejaVu Serif (szeryfowy)'], ['DejaVu Sans Mono', 'DejaVu Mono']];
+const ACCENTS = [['', 'Z motywu'], ['#ffb547', 'Bursztyn'], ['#34d3a6', 'Mięta'], ['#6aa8ff', 'Niebieski'], ['#b58cff', 'Fiolet'],
+  ['#ff6b9a', 'Róż'], ['#ff6b6b', 'Czerwony'], ['#ffd84d', 'Żółty'], ['#8dff8a', 'Zielony'], ['#e8e8e8', 'Biały']];
+function ink(hex) {
+  const c = String(hex || '#000').replace('#', ''), n = c.length === 3 ? c.split('').map((x) => x + x).join('') : c;
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(n.slice(i, i + 2), 16) / 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.55 ? '#1b1405' : '#ffffff';
+}
+function theme() { return (S.panel && S.panel.theme) || {}; }
+function applyTheme() {
+  const t = theme(), b = document.body, root = document.documentElement.style;
+  b.dataset.theme = t.preset && t.preset !== 'grafit' ? t.preset : '';
+  ['--amber', '--amber-ink', '--font', '--r', '--uiz'].forEach((v) => b.style.removeProperty(v));
+  if (t.accent) { b.style.setProperty('--amber', t.accent); b.style.setProperty('--amber-ink', ink(t.accent)); }
+  if (t.font) b.style.setProperty('--font', '"' + t.font + '", Inter, "DejaVu Sans", sans-serif');
+  if (t.radius !== undefined && t.radius !== '') b.style.setProperty('--r', Number(t.radius) + 'px');
+  b.style.setProperty('--uiz', (Number(t.scale) || 100) / 100);
+  root.setProperty('color-scheme', ['jasny', 'pastel'].includes(t.preset) ? 'light' : 'dark');
+}
+function cssVar(n) { return getComputedStyle(document.body).getPropertyValue(n).trim(); }
+function modZoom(m) { return ((Number(theme().scale) || 100) / 100) * ((Number(m.config && m.config.zoom) || 100) / 100); }
+async function saveTheme(t) {
+  S.panel.theme = Object.assign({}, S.panel.theme || {}, t);
+  if (S.draft) S.draft.theme = clone(S.panel.theme);
+  applyTheme(); renderPage();
+  const res = await api('/api/panel', S.panel, 'PUT');
+  if (!res.ok) toast('Nie zapisano wyglądu: ' + (res.error || ''), 'err');
+}
+
 /* --- urzadzenia ------------------------------------------------------------ */
 function ents() {
   const list = (S.state && S.state.devices) || [];
@@ -367,6 +405,19 @@ const MODULES = {
     },
     after: (el, m) => drawChart(el, m),
   },
+  news: {
+    n: 'Wiadomości', e: '📰', desc: 'Nagłówki z Poznania ze zdjęciami; dotknij, żeby przeczytać', size: [5, 4], min: [3, 2],
+    fields: [F.text('title', 'Tytuł'), F.check('images', 'Zdjęcia')], def: {title: 'Wiadomości', images: true},
+    render: (m, c) => {
+      const items = S.news || [];
+      const head = '<h3>' + esc(m.config.title || 'Wiadomości') + '<span class="r">' + esc(items[0] ? items[0].source : '') + '</span></h3>';
+      if (!items.length) return head + '<div class="empty">Brak wiadomości<br><small>(potrzebny internet)</small></div>';
+      const rows = Math.max(1, Math.floor((c.ph - 26) / 76));
+      return head + '<div class="nm-list">' + items.slice(0, rows).map((n) => '<div class="nm-item" data-a="news" data-url="' + esc(n.link) + '">' +
+        (m.config.images !== false && n.image ? '<img src="' + esc(n.image) + '" alt="">' : '') +
+        '<div style="min-width:0"><b>' + esc(n.title) + '</b><span>' + esc(n.source) + ' · ' + esc(ago(n.ts)) + '</span></div></div>').join('') + '</div>';
+    },
+  },
   timer: {
     n: 'Minutnik', e: '⏲️', desc: 'Szybkie minutniki, opcjonalnie wyłączają urządzenie', size: [4, 3], min: [2, 2],
     fields: [F.text('title', 'Tytuł'), F.text('quick', 'Szybkie minuty', 'np. 1, 5, 10, 15, 30'),
@@ -529,7 +580,8 @@ function mascotHtml(m, c) {
   const cap = m.config.caption !== false && c.ph > 110;
   const v = (S.state && S.state.voice) || {};
   const line = st === 'speaking' ? (v.said || '') : (mochiLine || MOCHI_LINES[st][0]);
-  const art = file ? '<img class="mochi-img" src="/mascot/' + encodeURIComponent(file) + '" alt="Mochi">' : MOCHI_SVG.replace('data-s=""', 'data-s="' + st + '"');
+  const svg = theme().preset === 'pixel' || theme().preset === 'terminal' ? MOCHI_PIXEL : MOCHI_SVG;
+  const art = file ? '<img class="mochi-img" src="/mascot/' + encodeURIComponent(file) + '" alt="Mochi">' : svg.replace('data-s=""', 'data-s="' + st + '"');
   return '<div class="mochi-wrap" data-a="mochi">' + art + (cap ? '<div class="mochi-say">' + esc(line) + '</div>' : '') + '</div>';
 }
 /* Zastepcza Mochi (wlasny rysunek). Prawdziwa grafike wgraj do /var/lib/domhub/mascot:
@@ -548,6 +600,22 @@ const MOCHI_SVG = '<svg class="mochi" data-s="" viewBox="0 0 200 190" aria-label
   '<g class="zz" fill="#9fb0c8" font-weight="700" font-family="sans-serif"><text x="150" y="52" font-size="20">z</text><text x="166" y="34" font-size="14">z</text></g>' +
   '<g class="dots" fill="#ffb547"><circle cx="150" cy="44" r="5"/><circle cx="166" cy="36" r="5"/><circle cx="182" cy="28" r="5"/></g>' +
   '<g class="waves" stroke="#ffb547" stroke-width="4" fill="none" stroke-linecap="round"><path d="M18 90q-8 22 0 44"/><path d="M182 90q8 22 0 44"/></g></svg>';
+
+/* Mochi w pixel arcie (motywy Pixel i Terminal): siatka 16x14, kazdy znak = piksel. */
+const MOCHI_PIX = [
+  '......gG........', '.....gGG.gg.....', '......GGgGg.....', '....wwwwwwww....', '..wwwwwwwwwwww..', '.wwwwwwwwwwwwwww',
+  'wwwwkwwwwwwkwwww', 'wwwwkwwwwwwkwwww', 'wwppwwwwwwwwppww', 'wwwwwwkwwkwwwwww', 'wwwwwwwkkwwwwwww', '.wwwwwwwwwwwwww.',
+  '..wwwwwwwwwwww..', '....ssssssss....'];
+const MOCHI_PIXEL = (() => {
+  const col = {g: '#5cc48b', G: '#3fa36c', w: '#fff1f5', k: '#2a2233', p: '#ff8fb3', s: '#0000004d'};
+  let r = '';
+  MOCHI_PIX.forEach((row, y) => [...row].forEach((ch, x) => {
+    if (col[ch]) r += '<rect x="' + x + '" y="' + y + '" width="1.08" height="1.08" fill="' + col[ch] + '"' +
+      (ch === 'k' && y < 9 ? ' class="eye-px"' : '') + (ch === 'k' && y >= 9 ? ' class="mouth"' : '') + '/>';
+  }));
+  return '<svg class="mochi px" data-s="" viewBox="-1 -2 18 17" aria-label="Mochi"><g class="body">' + r +
+    '</g><g class="zz" fill="#9fb0c8"><rect x="15" y="0" width="1" height="1"/><rect x="16" y="-1" width="1" height="1"/></g></svg>';
+})();
 
 function alerts() {
   const s = S.state;
@@ -609,13 +677,14 @@ function drawChart(modEl, m) {
   const g = cv.getContext('2d');
   g.scale(dpr, dpr);
   g.font = '12px Inter, "Noto Sans", sans-serif';
-  if (!d || !d.pts) { g.fillStyle = '#5d6a7e'; g.fillText('Wczytywanie…', 8, 20); return; }
-  if (!d.pts.length) { g.fillStyle = '#5d6a7e'; g.textAlign = 'center'; g.fillText('Brak danych w tym zakresie', W / 2, H / 2); return; }
+  const cDim = cssVar('--dim') || '#5d6a7e', cLine = cssVar('--line') || '#263041', cAcc = (modElAcc(modEl) || cssVar('--teal') || '#34d3a6');
+  if (!d || !d.pts) { g.fillStyle = cDim; g.fillText('Wczytywanie…', 8, 20); return; }
+  if (!d.pts.length) { g.fillStyle = cDim; g.textAlign = 'center'; g.fillText('Brak danych w tym zakresie', W / 2, H / 2); return; }
   const maxV = Math.max(...d.pts.map((p) => p[1] || 0), 1);
   const step = niceStep(maxV / 4), top = Math.ceil(maxV / step) * step;
   const L = Math.ceil(g.measureText(fmt(top, step < 1 ? 1 : 0) + ' W').width) + 12, R = 8, T = 8, B = 22, pw = W - L - R, ph = H - T - B;
   const x = (t) => L + (t - d.from) / (d.to - d.from) * pw, y = (v) => T + ph - (v / top) * ph;
-  g.strokeStyle = '#ffffff12'; g.fillStyle = '#5d6a7e'; g.lineWidth = 1; g.textAlign = 'right'; g.textBaseline = 'middle';
+  g.strokeStyle = cLine; g.fillStyle = cDim; g.lineWidth = 1; g.textAlign = 'right'; g.textBaseline = 'middle';
   for (let v = 0; v <= top + 1e-9; v += step) {
     g.beginPath(); g.moveTo(L, Math.round(y(v)) + .5); g.lineTo(W - R, Math.round(y(v)) + .5); g.stroke();
     g.fillText(fmt(v, step < 1 ? 1 : 0) + ' W', L - 6, y(v));
@@ -628,7 +697,7 @@ function drawChart(modEl, m) {
     g.fillText(lab, Math.min(W - R - 14, Math.max(L + 14, x(t))), H - 5);
   }
   const grad = g.createLinearGradient(0, T, 0, T + ph);
-  grad.addColorStop(0, '#34d3a655'); grad.addColorStop(1, '#34d3a600');
+  grad.addColorStop(0, hexA(cAcc, 0.33)); grad.addColorStop(1, hexA(cAcc, 0));
   const gapLim = span / Math.max(d.pts.length, 1) * 6 + 600;
   let seg = [];
   const flush = () => {
@@ -638,12 +707,19 @@ function drawChart(modEl, m) {
     g.lineTo(x(seg[seg.length - 1][0]), y(0)); g.closePath(); g.fillStyle = grad; g.fill();
     g.beginPath();
     seg.forEach((p, i) => (i ? g.lineTo(x(p[0]), y(p[1] || 0)) : g.moveTo(x(p[0]), y(p[1] || 0))));
-    g.strokeStyle = '#34d3a6'; g.lineWidth = 2; g.stroke();
+    g.strokeStyle = cAcc; g.lineWidth = 2; g.stroke();
     seg = [];
   };
   let prev = null;
   for (const p of d.pts) { if (prev && p[0] - prev > gapLim) flush(); seg.push(p); prev = p[0]; }
   flush();
+}
+function modElAcc(el) { return el ? getComputedStyle(el).getPropertyValue('--teal').trim() : ''; }
+function hexA(c, a) {
+  const m = /^#([0-9a-f]{6})$/i.exec(c.trim());
+  if (!m) return c;
+  const n = parseInt(m[1], 16);
+  return 'rgba(' + (n >> 16) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
 }
 function niceStep(v) {
   const p = Math.pow(10, Math.floor(Math.log10(Math.max(v, 1e-6)))), n = v / p;
@@ -658,9 +734,8 @@ function cellPx() {
   return {cw: (g.width - gap * (COLS - 1)) / COLS, rh: (g.height - gap * (ROWS - 1)) / ROWS, gap, g};
 }
 function modCtx(m) {
-  const {cw, rh, gap} = cellPx();
-  const hasTitle = 0;
-  return {pw: m.w * cw + (m.w - 1) * gap - 32, ph: m.h * rh + (m.h - 1) * gap - 28 - hasTitle};
+  const {cw, rh, gap} = cellPx(), z = modZoom(m);
+  return {pw: (m.w * cw + (m.w - 1) * gap) / z - 32, ph: (m.h * rh + (m.h - 1) * gap) / z - 28};
 }
 function renderTabs() {
   const l = layout();
@@ -674,8 +749,11 @@ function renderPage(anim) {
   let h = S.edit ? '<div class="cell-bg">' + '<i></i>'.repeat(COLS * ROWS) + '</div>' : '';
   for (const m of page.modules) {
     const def = MODULES[m.type];
-    h += '<div class="mod' + (def && def.flat && !S.edit ? ' flat' : '') + '" data-mid="' + esc(m.id) + '" style="grid-area:' + (m.y + 1) + '/' + (m.x + 1) +
-      '/span ' + m.h + '/span ' + m.w + '"><div class="mod-body"></div>' +
+    const cf = m.config || {};
+    const tile = cf.tile === 'clear' ? ' tile-clear' : cf.tile === 'accent' ? ' tile-accent' : '';
+    const acc = typeof cf.acc === 'string' && cf.acc ? ';--amber:' + cf.acc + ';--amber-ink:' + ink(cf.acc) + ';--teal:' + cf.acc : '';
+    h += '<div class="mod' + (def && def.flat && !S.edit ? ' flat' : '') + tile + '" data-mid="' + esc(m.id) + '" style="grid-area:' + (m.y + 1) + '/' + (m.x + 1) +
+      '/span ' + m.h + '/span ' + m.w + ';--z:' + modZoom(m) + acc + '"><div class="mod-body"></div>' +
       '<div class="mod-tools"><button data-tool="cfg" title="Ustawienia">✎</button><button data-tool="dup" title="Duplikuj">⧉</button>' +
       '<button class="del" data-tool="del" title="Usuń">✕</button></div><div class="mod-resize" data-tool="resize"></div>' +
       '<div class="mod-type">' + esc(def ? def.n : m.type) + ' · ' + m.w + '×' + m.h + '</div></div>';
@@ -705,8 +783,8 @@ function renderBodies(force) {
 function tick() {
   const d = new Date(), hm = pad(d.getHours()) + ':' + pad(d.getMinutes());
   $('barclock').textContent = hm;
-  $('sleepclock').textContent = hm;
-  $('sleepdate').textContent = dateText();
+  $('sv-clock').textContent = hm;
+  $('sv-date').textContent = dateText();
   document.querySelectorAll('.js-clock').forEach((el) => { el.innerHTML = clockHtml(el.dataset.sec === '1'); });
   document.querySelectorAll('.js-date').forEach((el) => { el.textContent = dateText(); });
   const el0 = (Date.now() - S.stateAt) / 1000;
@@ -786,6 +864,7 @@ async function onAction(ev) {
     return renderBodies(true);
   }
   if (a === 'range') { S.chartRange[t.dataset.mid] = t.dataset.r; return renderBodies(true); }
+  if (a === 'news') return openReader(t.dataset.url);
   if (a === 'mic') { const r = await api('/api/voice/listen', {}); if (!r.ok && r.error) toast(r.error, 'err'); return; }
   if (a === 'mochi') {
     S.happyUntil = Date.now() + 2200;
@@ -955,10 +1034,13 @@ function openAdd() {
     if (d.fields.length) openModSettings(m);
   };
 }
+const COMMON_FIELDS = [F.head('Wygląd modułu'), {k: 'zoom', l: 'Rozmiar tekstu', t: 'range', min: 60, max: 180, step: 5, unit: '%'},
+  F.sel('acc', 'Kolor akcentu', ACCENTS), F.sel('tile', 'Tło kafla', [['', 'Zwykłe'], ['clear', 'Przezroczyste'], ['accent', 'W kolorze akcentu']])];
 function openModSettings(m) {
   const d = MODULES[m.type];
-  if (!d || !d.fields.length) return toast('Ten moduł nie ma ustawień');
-  openForm(d.e + ' ' + d.n, d.fields, Object.assign(clone(d.def || {}), m.config), (v) => { m.config = v; renderPage(); });
+  if (!d) return;
+  openForm(d.e + ' ' + d.n, d.fields.concat(COMMON_FIELDS), Object.assign({zoom: 100, acc: '', tile: ''}, clone(d.def || {}), m.config),
+    (v) => { m.config = v; renderPage(); });
 }
 
 let drag = null;
@@ -1038,6 +1120,9 @@ function openForm(title, fields, values, onOk, extraFoot) {
     else if (f.t === 'area') h += '<textarea id="' + id + '">' + esc(v ?? '') + '</textarea>';
     else if (f.t === 'num') h += '<input type="number" id="' + id + '" value="' + esc(v ?? '') + '"' + (f.min !== undefined ? ' min="' + f.min + '"' : '') + (f.max !== undefined ? ' max="' + f.max + '"' : '') + '>';
     else if (f.t === 'time') h += '<input type="time" id="' + id + '" value="' + esc(v ?? '') + '">';
+    else if (f.t === 'range') h += '<div class="rng"><input type="range" id="' + id + '" min="' + f.min + '" max="' + f.max + '" step="' + (f.step || 1) +
+      '" value="' + esc(v ?? f.min) + '" oninput="this.nextElementSibling.textContent=this.value+\'' + (f.unit || '') + '\'"><output>' + esc(v ?? f.min) + (f.unit || '') + '</output></div>';
+    else if (f.t === 'color') h += '<input type="color" id="' + id + '" value="' + esc(v || '#ffb547') + '">';
     else if (f.t === 'check') h += '<input type="checkbox" id="' + id + '"' + (v !== false && v !== undefined && v !== '' ? ' checked' : '') + '>';
     else if (f.t === 'sel') {
       const opts = typeof f.opts === 'function' ? f.opts() : f.opts;
@@ -1057,7 +1142,7 @@ function openForm(title, fields, values, onOk, extraFoot) {
       if (f.t === 'head') continue;
       const el = $('f_' + f.k);
       if (f.t === 'check') out[f.k] = el.checked;
-      else if (f.t === 'num') out[f.k] = el.value === '' ? '' : Math.max(f.min ?? -1e9, Math.min(f.max ?? 1e9, Number(el.value)));
+      else if (f.t === 'num' || f.t === 'range') out[f.k] = el.value === '' ? '' : Math.max(f.min ?? -1e9, Math.min(f.max ?? 1e9, Number(el.value)));
       else if (f.t === 'multi') {
         // zachowaj kolejnosc zaznaczonych zgodnie z poprzednia lista, nowe na koncu
         const sel = [...el.querySelectorAll('input:checked')].map((i) => i.value), prev = Array.isArray(values[f.k]) ? values[f.k] : [];
@@ -1073,7 +1158,11 @@ function openForm(title, fields, values, onOk, extraFoot) {
 $('btn-settings').addEventListener('click', () => {
   const u = (S.state && S.state.update) || {};
   showModal('Ustawienia', '<div class="menu">' +
-    '<button data-m="screen"><span class="e">🖥️</span><b>Ekran</b><span>jasność, noc, wygaszanie</span></button>' +
+    '<button data-m="look"><span class="e">🎨</span><b>Wygląd</b><span>motyw, pixel art, czcionka, kolory, rozmiar</span></button>' +
+    '<button data-m="screen"><span class="e">🖥️</span><b>Ekran i wygaszacz</b><span>jasność, noc, wiadomości na wygaszaczu</span></button>' +
+    '<button data-m="sound"><span class="e">🔊</span><b>Dźwięk i powiadomienia</b><span>głośność, cisza, dźwięki</span></button>' +
+    '<button data-m="input"><span class="e">⌨️</span><b>Klawiatura i touchpad</b><span>wyłącz, żeby obsługiwać tylko dotykiem</span></button>' +
+    '<button data-m="assistant"><span class="e">🎙️</span><b>Asystent</b><span>' + esc({claude: 'Claude', gemini: 'Gemini', local: 'tylko lokalne polecenia'}[S.state && S.state.assistant] || '') + '</span></button>' +
     '<button data-m="devices"><span class="e">🔒</span><b>Urządzenia i ochrona</b><span>co pyta, co zablokowane</span></button>' +
     '<button data-m="update"><span class="e">⬆️</span><b>Aktualizacje</b><span>' + (u.available ? 'dostępna nowa wersja' : 'wersja ' + esc(S.state && S.state.version || '?')) + '</span></button>' +
     '<button data-m="reload"><span class="e">🔄</span><b>Odśwież urządzenia</b><span>ponownie wczytaj devices.json</span></button>' +
@@ -1083,26 +1172,38 @@ $('btn-settings').addEventListener('click', () => {
     if (!b) return;
     const m = b.dataset.m;
     if (m === 'screen') return openScreen();
+    if (m === 'look') return openLook();
+    if (m === 'sound') return openSound();
+    if (m === 'input') return openInputs();
+    if (m === 'assistant') return openAssistant();
     if (m === 'devices') return openProtect();
     if (m === 'update') return openUpdates();
     if (m === 'reload') { closeModal(); await api('/api/reload', {}); return toast('Wczytano urządzenia ponownie'); }
     if (m === 'reset') return confirmBox('Przywrócić domyślny panel? Twój układ zostanie usunięty.', async () => {
       const res = await api('/api/panel/reset', {});
-      if (res.ok) { S.panel = res.panel; S.page = 0; if (S.edit) exitEdit(false); else renderPage(); toast('Przywrócono domyślny panel'); }
+      if (res.ok) { S.panel = res.panel; S.page = 0; applyTheme(); if (S.edit) exitEdit(false); else renderPage(); toast('Przywrócono domyślny panel'); }
     }, 'Przywróć');
   };
 });
 async function openProtect() {
   const res = await api('/api/devices/prefs');
   if (!res.ok) return toast('Nie można wczytać urządzeń', 'err');
-  const fields = res.devices.map((d) => F.sel(d.id, (d.kind === 'bulb' ? '💡 ' : '🔌 ') + d.name, PROTECT));
-  const vals = {}; res.devices.forEach((d) => { vals[d.id] = d.protect; });
-  openForm('Urządzenia i ochrona', [F.head('Pytaj = okno potwierdzenia, zablokowane = nie da się przełączyć z panelu ani głosem')].concat(fields), vals, async (v) => {
-    const body = {}; res.devices.forEach((d) => { body[d.id] = {protect: v[d.id]}; });
+  const h = '<div class="dev-prefs"><span class="h">Urządzenie</span><span class="h">Nazwa w panelu i dla głosu</span><span class="h">Pokój</span><span class="h">Ochrona</span>' +
+    res.devices.map((d) => '<span>' + (d.kind === 'bulb' ? '💡 ' : '🔌 ') + esc(d.name) + '</span>' +
+      '<input data-pn="' + esc(d.id) + '" value="' + esc(d.name) + '">' + '<input data-pr="' + esc(d.id) + '" value="' + esc(d.room || '') + '" placeholder="np. Pokój">' +
+      '<select data-pp="' + esc(d.id) + '">' + PROTECT.map(([k, l]) => '<option value="' + k + '"' + (k === d.protect ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select>').join('') +
+    '</div><div class="info-box">Pokój pozwala mówić „zgaś światło w pokoju”. Pytaj = okno potwierdzenia, zablokowane = nie da się przełączyć z panelu ani głosem.</div>';
+  showModal('Urządzenia i ochrona', h, '<button class="btn" data-close>Anuluj</button><button class="btn primary" id="dp-save">Zapisz</button>');
+  $('dp-save').onclick = async () => {
+    const body = {};
+    res.devices.forEach((d) => {
+      const q = (a) => $('modal-body').querySelector('[' + a + '="' + CSS.escape(d.id) + '"]');
+      body[d.id] = {name: q('data-pn').value, room: q('data-pr').value, protect: q('data-pp').value};
+    });
     const r = await api('/api/devices/prefs', body, 'PUT');
-    toast(r.ok ? 'Zapisano ochronę urządzeń' : 'Błąd zapisu', r.ok ? '' : 'err');
-    refresh();
-  });
+    toast(r.ok ? 'Zapisano urządzenia' : 'Błąd zapisu', r.ok ? '' : 'err');
+    if (r.ok) { closeModal(); refresh(); }
+  };
 }
 async function openUpdates(fresh) {
   const st = fresh || await api('/api/update');
@@ -1151,12 +1252,95 @@ async function openUpdates(fresh) {
     go();
   };
 }
+function openLook() {
+  const t = theme();
+  const cur = t.preset || 'grafit';
+  const html = '<div class="themes">' + THEMES.map(([k, n, c]) => '<button data-theme="' + k + '"' + (k === cur ? ' class="on"' : '') +
+    '><div class="pv" style="background:' + c[0] + '"><i style="background:' + c[1] + '"></i><i style="background:' + c[2] + '"></i></div><b>' + esc(n) + '</b></button>').join('') + '</div>';
+  openForm('Wygląd', [F.sel('accent', 'Kolor akcentu', ACCENTS), F.sel('font', 'Czcionka', FONTS),
+    {k: 'scale', l: 'Rozmiar całego panelu', t: 'range', min: 70, max: 150, step: 5, unit: '%'},
+    {k: 'radius', l: 'Zaokrąglenie rogów', t: 'range', min: 0, max: 30, step: 1, unit: ' px'},
+    F.head('Rozmiar tekstu pojedynczego modułu: ✎ u góry → ✎ na module → Wygląd modułu')],
+  {accent: t.accent || '', font: t.font || '', scale: t.scale || 100, radius: t.radius === undefined || t.radius === '' ? (cur === 'pixel' ? 0 : cur === 'pastel' ? 26 : cur === 'terminal' ? 2 : 18) : t.radius},
+  (v) => saveTheme(v));
+  $('modal-body').insertAdjacentHTML('afterbegin', html);
+  $('modal-body').querySelectorAll('[data-theme]').forEach((b) => b.addEventListener('click', () => {
+    const p = b.dataset.theme;
+    saveTheme({preset: p, radius: ''});
+    $('modal-body').querySelectorAll('[data-theme]').forEach((x) => x.classList.toggle('on', x === b));
+  }));
+}
+async function openSound() {
+  const st = await api('/api/settings');
+  if (!st.sound) return toast('Nie można wczytać ustawień', 'err');
+  openForm('Dźwięk i powiadomienia', [
+    {k: 'volume', l: 'Głośność', t: 'range', min: 0, max: 100, step: 5, unit: '%'},
+    F.check('voice', 'Asystent odpowiada głosem'), F.check('timer', 'Dźwięk końca minutnika'),
+    F.check('notify', 'Dźwięk powiadomień (aktualizacje, alarmy)'),
+    F.head('Ciche godziny: bez dźwięków minutnika i powiadomień (rozmowa z asystentem działa)'),
+    {k: 'quiet_start', l: 'Cisza od', t: 'time'}, {k: 'quiet_end', l: 'Cisza do', t: 'time'}], st.sound, async (v) => {
+    const r = await api('/api/settings', {sound: v}, 'PUT');
+    toast(r.ok ? 'Zapisano dźwięk' : 'Błąd: ' + (r.error || ''), r.ok ? '' : 'err');
+  }, '<button class="btn" id="snd-test">▶ Test</button><span style="flex:1"></span>');
+  $('snd-test').onclick = async () => {
+    await api('/api/settings', {sound: {volume: Number($('f_volume').value)}}, 'PUT');
+    await api('/api/sound/test', {});
+  };
+}
+async function openInputs() {
+  const st = await api('/api/inputs');
+  const label = {keyboard: 'Klawiatura', touchpad: 'Touchpad', mouse: 'Mysz', touchscreen: 'Ekran dotykowy'};
+  const off = new Set(st.disabled || []);
+  const rows = (st.devices || []).map((d) => '<div class="inp-row"><div class="nm"><b>' + esc(label[d.type] || d.type) + '</b><span>' + esc(d.name) + '</span></div>' +
+    (d.type === 'touchscreen' ? '<span style="color:var(--dim)">zawsze włączony</span>'
+      : '<button class="switch' + (off.has(d.name) ? '' : ' on') + '" data-inp="' + esc(d.name) + '" aria-label="Przełącz"></button>') + '</div>').join('');
+  const h = '<div class="form"><label>Tryb</label><select id="inp-mode">' + [['manual', 'Ręcznie: wyłączone urządzenia z listy poniżej'],
+    ['auto', 'Automatycznie po obróceniu ekranu (jeśli jest czujnik kąta)'], ['off', 'Nic nie wyłączaj']].map(([k, l]) =>
+    '<option value="' + k + '"' + (k === st.mode ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></div>' +
+    '<h4 class="sub">Urządzenia (włączone = świeci)</h4><div class="inp-list">' + (rows || '<div class="empty">' + esc(st.error || 'Brak urządzeń wejścia') + '</div>') + '</div>' +
+    '<div class="info-box">Czujnik kąta zawiasu: <b>' + (st.lid_angle === null || st.lid_angle === undefined ? 'nie wykryto' : st.lid_angle + '°') + '</b>' +
+    (st.mode === 'auto' ? ' · tryb tabletu: <b>' + (st.tablet ? 'tak' : 'nie') + '</b>' : '') +
+    '. Ekranu dotykowego nie da się wyłączyć z panelu. Awaryjnie przez SSH: <b>hubctl edit</b>, sekcja [input].</div>';
+  showModal('Klawiatura i touchpad', h, '<button class="btn" data-close>Zamknij</button><button class="btn primary" id="inp-save">Zapisz</button>');
+  $('modal-body').querySelectorAll('[data-inp]').forEach((b) => b.addEventListener('click', () => b.classList.toggle('on')));
+  $('inp-save').onclick = async () => {
+    const disabled = [...$('modal-body').querySelectorAll('[data-inp]')].filter((b) => !b.classList.contains('on')).map((b) => b.dataset.inp);
+    const r = await api('/api/inputs', {mode: $('inp-mode').value, disabled}, 'PUT');
+    toast(r.ok ? 'Zapisano: ' + (disabled.length ? 'wyłączone ' + disabled.length : 'wszystko włączone') : 'Błąd zapisu', r.ok ? '' : 'err');
+    if (r.ok) closeModal();
+  };
+}
+async function openAssistant() {
+  const st = await api('/api/settings');
+  const a = st.assistant || {};
+  const h = '<div class="form"><label>Asystent</label><select id="as-prov">' +
+    [['auto', 'Automatycznie (Claude, gdy jest klucz)'], ['local', 'Tylko lokalne polecenia (za darmo, bez internetu)'],
+      ['claude', 'Claude (Anthropic API)'], ['gemini', 'Gemini (Google)']].map(([k, l]) => '<option value="' + k + '"' + (k === a.provider ? ' selected' : '') + '>' + l + '</option>').join('') +
+    '</select></div><div class="info-box">Teraz działa: <b>' + esc({claude: 'Claude (' + (a.model || '') + ')', gemini: 'Gemini', local: 'lokalne polecenia'}[a.active] || a.active) + '</b>. ' +
+    'Klucz Claude: <b>' + (a.claude_key ? 'jest' : 'brak') + '</b> (wpisz przez SSH: <b>hubctl assistant-key</b>). ' +
+    'Lokalne polecenia działają zawsze i za darmo; model językowy dostaje tylko to, czego lokalne nie zrozumiały.</div>' +
+    '<h4 class="sub">Przykłady (działają bez internetu)</h4><ul class="examples">' +
+    ['zgaś światło w pokoju', 'ustaw ciepłe światło na 40 procent', 'włącz tryb film', 'ustaw czerwone światło', 'wyłącz komputer',
+      'ile prądu zużyłem dzisiaj', 'ile teraz pobiera lodówka', 'ile w tym miesiącu kosztowała lodówka', 'ile zabrał piekarnik w tym tygodniu',
+      'ustaw minutnik na 10 minut', 'co jest włączone', 'jaka jest pogoda'].map((x) => '<li>„' + x + '”</li>').join('') + '</ul>' +
+    '<div class="info-box">Pytania o złotówki asystent sprawdza w arkuszu Google (cennik) — wtedy mówi „Chwileczkę, sprawdzam”. ' +
+    'Gdy coś trwa dłużej niż ok. 2 s, też uprzedza, że sprawdza.</div>';
+  showModal('Asystent', h, '<button class="btn" data-close>Zamknij</button><button class="btn primary" id="as-save">Zapisz</button>');
+  $('as-save').onclick = async () => {
+    const r = await api('/api/settings', {assistant: {provider: $('as-prov').value}}, 'PUT');
+    toast(r.ok ? 'Zapisano' : 'Błąd: ' + (r.error || ''), r.ok ? '' : 'err');
+    if (r.ok) { closeModal(); refresh(); }
+  };
+}
 async function openScreen() {
   const st = await api('/api/settings');
   if (!st.screen) return toast('Nie można wczytać ustawień', 'err');
   const fields = [F.head('Ekran'), F.num('brightness_day', 'Jasność w dzień [%]', 5, 100), F.num('brightness_night', 'Jasność w nocy [%]', 0, 100),
     {k: 'night_start', l: 'Noc od', t: 'time'}, {k: 'night_end', l: 'Noc do', t: 'time'},
-    F.num('idle_seconds', 'Wygaszanie po [s]', 0, 3600, '0 = nigdy; dotyk budzi ekran')];
+    F.num('idle_seconds', 'Wygaszanie po [s]', 0, 3600, '0 = nigdy; dotyk budzi ekran'),
+    F.head('Wygaszacz'), F.sel('saver', 'Na wygaszaczu', [['news', 'Zegar i wiadomości z Poznania'], ['clock', 'Duży zegar'], ['mochi', 'Zegar i Mochi'], ['off', 'Wyłącz ekran']]),
+    {k: 'saver_brightness', l: 'Jasność wygaszacza', t: 'range', min: 5, max: 100, step: 5, unit: '%'},
+    F.check('saver_night_off', 'W nocy wyłączaj ekran zamiast wygaszacza')];
   openForm('Ekran', fields, st.screen, async (v) => {
     const res = await api('/api/settings', {screen: v}, 'PUT');
     toast(res.ok ? 'Zapisano ustawienia' : 'Błąd: ' + (res.error || ''), res.ok ? '' : 'err');
@@ -1186,14 +1370,84 @@ function armIdle() {
   // wygaszanie tylko na samym Chromebooku, nie w podgladzie przez tunel SSH
   if (secs > 0 && !S.asleep && !S.edit && location.hostname === '127.0.0.1') S.idleTimer = setTimeout(sleep, secs * 1000);
 }
-function sleep() { S.asleep = true; $('sleep').classList.add('show'); api('/api/screen', {action: 'sleep'}); }
+function saverMode() {
+  const sc = (S.state && S.state.screen) || {};
+  return sc.saver || 'news';
+}
+function sleep() {
+  if (S.reader) return armIdle();                 // czytanie artykulu nie wygasza ekranu
+  S.asleep = true;
+  const mode = saverMode(), sv = $('saver');
+  sv.className = 'saver show' + (mode === 'clock' ? ' only-clock' : mode === 'mochi' ? ' only-mochi' : mode === 'off' ? ' dark only-clock' : '');
+  renderSaver();
+  if (mode === 'news' && !(S.news || []).length) loadNews();
+  api('/api/screen', {action: mode === 'off' ? 'sleep' : 'dim'});
+  clearInterval(S.saverTimer);
+  S.saverTimer = setInterval(() => { S.newsIdx = (S.newsIdx || 0) + 1; renderSaver(); }, 12000);
+}
 function wake(tell = true) {
-  S.asleep = false; $('sleep').classList.remove('show');
+  S.asleep = false; $('saver').className = 'saver';
+  clearInterval(S.saverTimer);
   if (tell) api('/api/screen', {action: 'wake'});
   armIdle();
 }
-$('sleep').addEventListener('pointerdown', (ev) => { ev.preventDefault(); ev.stopPropagation(); setTimeout(wake, 150); });
+function renderSaver() {
+  const w = S.state && S.state.weather;
+  $('sv-wx').textContent = w ? w.icon + ' ' + w.temp + '° · ' + w.desc : '';
+  $('sv-mochi').innerHTML = saverMode() === 'mochi' ? mascotHtml({config: {caption: false}}, {pw: 300, ph: 280}) : '';
+  const items = (S.news || []).filter((n) => n.image).concat((S.news || []).filter((n) => !n.image));
+  if (!items.length || saverMode() !== 'news') { $('sv-news').innerHTML = ''; return; }
+  const i = (S.newsIdx || 0) % Math.min(items.length, 8), hero = items[i];
+  const rest = items.filter((x) => x !== hero).slice(0, 3);
+  $('sv-news').innerHTML = '<div class="news-hero" data-news="' + esc(hero.link) + '">' + (hero.image ? '<img src="' + esc(hero.image) + '" alt="">' : '') +
+    '<div class="cap"><div class="src">' + esc(hero.source) + ' · ' + esc(ago(hero.ts)) + '</div><h2>' + esc(hero.title) + '</h2>' +
+    (hero.summary ? '<p>' + esc(hero.summary) + '</p>' : '') + '</div></div>' +
+    '<div class="news-dots">' + items.slice(0, 8).map((_, k) => '<i' + (k === i ? ' class="on"' : '') + '></i>').join('') + '</div>' +
+    '<div class="news-list">' + rest.map((n) => '<div class="news-card" data-news="' + esc(n.link) + '">' + (n.image ? '<img src="' + esc(n.image) + '" alt="">' : '<img alt="">') +
+      '<b>' + esc(n.title) + '</b><span>' + esc(n.source) + ' · ' + esc(ago(n.ts)) + '</span></div>').join('') + '</div>';
+}
+function ago(ts) {
+  if (!ts) return '';
+  const m = Math.max(0, Math.round((Date.now() / 1000 - ts) / 60));
+  if (m < 60) return m + ' min temu';
+  const h = Math.round(m / 60);
+  return h < 24 ? h + ' godz. temu' : new Date(ts * 1000).toLocaleDateString('pl-PL', {day: 'numeric', month: 'short'});
+}
+$('saver').addEventListener('pointerdown', (ev) => {
+  ev.preventDefault(); ev.stopPropagation();
+  const n = ev.target.closest('[data-news]');
+  if (n) { openReader(n.dataset.news); return; }
+  setTimeout(wake, 150);
+});
 document.addEventListener('pointerdown', () => { if (!S.asleep) armIdle(); }, true);
+
+async function openReader(url) {
+  const r = $('reader');
+  S.reader = url;
+  r.classList.add('show');
+  if (S.asleep) { S.asleep = false; $('saver').className = 'saver'; clearInterval(S.saverTimer); api('/api/screen', {action: 'wake'}); }
+  const it = (S.news || []).find((n) => n.link === url) || {};
+  $('reader-src').textContent = (it.source || '') + (it.ts ? ' · ' + ago(it.ts) : '');
+  $('reader-inner').innerHTML = '<h1>' + esc(it.title || '') + '</h1>' + (it.image ? '<img class="lead-img" src="' + esc(it.image) + '" alt="">' : '') +
+    '<p style="color:var(--dim)">Wczytuję artykuł…</p>';
+  $('reader-body').scrollTop = 0;
+  const a = await api('/api/news/article?url=' + encodeURIComponent(url));
+  if (S.reader !== url) return;
+  if (!a.ok) { $('reader-inner').innerHTML += '<p class="note">' + esc(a.error || 'Nie udało się wczytać artykułu.') + '</p>'; return; }
+  const img = a.image || it.image;
+  $('reader-inner').innerHTML = '<h1>' + esc(a.title || it.title || '') + '</h1>' + (img ? '<img class="lead-img" src="' + esc(img) + '" alt="">' : '') +
+    (a.blocks || []).map((b) => b.t === 'img' ? '<img class="in" src="' + esc(b.v) + '" alt="" loading="lazy">' : b.t === 'h' ? '<h3>' + esc(b.v) + '</h3>' : '<p>' + esc(b.v) + '</p>').join('') +
+    (a.blocks && a.blocks.length ? '' : '<p class="note">Ta strona nie udostępnia treści do czytania poza przeglądarką.</p>') +
+    '<p class="note">Źródło: ' + esc(a.site || it.source || '') + ' — ' + esc(url.replace(/\?.*$/, '')) + '</p>';
+}
+function closeReader() { S.reader = null; $('reader').classList.remove('show'); armIdle(); }
+$('reader-close').addEventListener('click', closeReader);
+$('reader-bigger').addEventListener('click', () => { S.readerZoom = Math.min(1.6, (S.readerZoom || 1) + 0.1); $('reader-inner').style.zoom = S.readerZoom; });
+$('reader-smaller').addEventListener('click', () => { S.readerZoom = Math.max(0.8, (S.readerZoom || 1) - 0.1); $('reader-inner').style.zoom = S.readerZoom; });
+async function loadNews() {
+  const r = await api('/api/news');
+  if (r.ok) { S.news = r.items || []; S.newsErrors = r.errors || {}; if (S.asleep) renderSaver(); renderBodies(); }
+}
 
 /* --- polaczenie ------------------------------------------------------------ */
 function onState(s) {
@@ -1246,7 +1500,10 @@ async function init() {
   try { S.page = Math.min(Number(localStorage.getItem('domhub.page') || 0), S.panel.pages.length - 1); } catch (e) { S.page = 0; }
   const mf = await api('/api/mascot');
   S.mascotFiles = (mf && mf.files) || [];
+  applyTheme();
   renderPage();
+  loadNews();
+  setInterval(loadNews, 300000);
   await refresh();
   await loadSummary();
   connect();

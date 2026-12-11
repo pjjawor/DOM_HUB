@@ -1,0 +1,212 @@
+"""Asystent: polecenia po polsku, odpowiedzi o pradzie i kosztach, "chwileczke", Claude z narzedziami
+(atrapa API), wiadomosci RSS i czytnik, rozpoznawanie klawiatury/touchpada."""
+import asyncio, json, sys, time
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import panel_demo  # noqa: E402  (atrapy tinytuya i mowy)
+import assistant  # noqa: E402
+import inputs  # noqa: E402
+import intents  # noqa: E402
+import news  # noqa: E402
+import sheet_setup  # noqa: E402
+
+N = 0
+
+
+def ok(cond, msg):
+    global N
+    if not cond:
+        raise AssertionError(msg)
+    N += 1
+
+
+# --- liczby po polsku na glos -------------------------------------------------------------
+ok(assistant.say_kwh(1) == "1 kilowatogodzina", assistant.say_kwh(1))
+ok(assistant.say_kwh(3) == "3 kilowatogodziny" and assistant.say_kwh(12) == "12 kilowatogodzin", assistant.say_kwh(12))
+ok(assistant.say_kwh(3.24) == "3,2 kilowatogodziny" and assistant.say_kwh(0.456) == "0,46 kilowatogodziny", assistant.say_kwh(0.456))
+ok(assistant.say_money(12.4) == "12 złotych i 40 groszy", assistant.say_money(12.4))
+ok(assistant.say_money(1.01) == "1 złoty i 1 grosz" and assistant.say_money(0.5) == "50 groszy", assistant.say_money(1.01))
+ok(assistant.say_money(22) == "22 złote" and assistant.say_money(0) == "0 złotych", assistant.say_money(22))
+ok(assistant.say_watts(163.6) == "164 waty" and assistant.say_watts(2.1) == "2,1 wata" and assistant.say_watts(5) == "5 watów",
+   assistant.say_watts(163.6))
+
+tz = ZoneInfo("Europe/Warsaw")
+now = datetime(2026, 12, 11, 14, 30, tzinfo=tz)              # piatek
+a, b = assistant.period_range("week", now)
+ok(datetime.fromtimestamp(a, tz) == datetime(2026, 12, 7, tzinfo=tz) and b == int(now.timestamp()), "tydzien od poniedzialku")
+a, b = assistant.period_range("last_month", now)
+ok(datetime.fromtimestamp(a, tz) == datetime(2026, 11, 1, tzinfo=tz) and datetime.fromtimestamp(b, tz) == datetime(2026, 12, 1, tzinfo=tz),
+   "zeszly miesiac")
+a, b = assistant.period_range("last_week", datetime(2026, 10, 27, 9, tzinfo=tz))
+ok(b - a == 7 * 86400 + 3600, "zeszly tydzien przez zmiane czasu ma 169 h")
+
+# --- polecenia -------------------------------------------------------------------------------
+E = [{"id": "led", "name": "ROOM LED", "kind": "bulb", "room": "Pokój"},
+     {"id": "lod", "name": "LODÓWKA", "kind": "switch", "room": "Kuchnia"},
+     {"id": "pie", "name": "PIEKARNIK", "kind": "switch", "room": "Kuchnia"},
+     {"id": "kom", "name": "KOMPUTER", "kind": "switch", "room": "Pokój"}]
+P = lambda t: intents.parse(t, E)  # noqa: E731
+ok(P("zgaś światło w pokoju") == {"kind": "lights", "targets": ["led"], "on": False}, "swiatlo w pokoju bez komputera")
+ok(P("ile w tym miesiącu kosztowała mnie lodówka") == {"kind": "energy", "metric": "cost", "period": "month", "targets": ["lod"]}, "koszt lodowki")
+ok(P("ile pieniędzy zabrał mi piekarnik w tym tygodniu")["period"] == "week", "piekarnik w tygodniu")
+ok(P("ile prądu zużyłem dzisiaj") == {"kind": "energy", "metric": "kwh", "period": "today", "targets": []}, "kwh dzis")
+ok(P("ile teraz pobiera komputer")["metric"] == "power", "moc teraz")
+ok(P("ile zapłacę za prąd w zeszłym miesiącu")["period"] == "last_month", "zeszly miesiac")
+ok(P("włącz tryb film")["color"] == "#3a4dff" and P("ustaw ciepłe światło na 40 procent")["brightness"] == 40, "tryby i barwa")
+ok(P("ustaw minutnik na 10 minut") == {"kind": "timer", "seconds": 600} and P("minutnik pół godziny")["seconds"] == 1800, "minutnik")
+ok(P("co jest włączone") == {"kind": "status"} and P("wyłącz lodówkę")["targets"] == ["lod"], "status, gniazdko z nazwy")
+ok(P("zgaś wszystko")["targets"] == ["led"], "wszystko = tylko swiatla")
+
+# --- klawiatura i touchpad -----------------------------------------------------------------
+XL = """⎡ Virtual core pointer                    \tid=2\t[master pointer  (3)]
+⎜   ↳ Virtual core XTEST pointer              \tid=4\t[slave  pointer  (2)]
+⎜   ↳ Atmel maXTouch Touchscreen              \tid=9\t[slave  pointer  (2)]
+⎜   ↳ Cypress APA Trackpad (cyapa)            \tid=10\t[slave  pointer  (2)]
+⎜   ↳ Logitech USB Mouse                      \tid=14\t[slave  pointer  (2)]
+⎣ Virtual core keyboard                   \tid=3\t[master keyboard (2)]
+    ↳ Virtual core XTEST keyboard             \tid=5\t[slave  keyboard (3)]
+    ↳ Power Button                            \tid=6\t[slave  keyboard (3)]
+    ↳ Video Bus                               \tid=7\t[slave  keyboard (3)]
+    ↳ Atmel maXTouch Touchscreen              \tid=11\t[slave  keyboard (3)]
+    ↳ AT Translated Set 2 keyboard            \tid=12\t[slave  keyboard (3)]"""
+devs = {d["name"]: d for d in inputs.parse_xinput(XL)}
+ok(set(devs) == {"Atmel maXTouch Touchscreen", "Cypress APA Trackpad (cyapa)", "Logitech USB Mouse", "AT Translated Set 2 keyboard"}, devs)
+ok(devs["Atmel maXTouch Touchscreen"]["type"] == "touchscreen" and devs["Atmel maXTouch Touchscreen"]["ids"] == [9, 11], "ekran: oba id")
+ok(devs["Cypress APA Trackpad (cyapa)"]["type"] == "touchpad" and devs["AT Translated Set 2 keyboard"]["type"] == "keyboard", "touchpad, klawiatura")
+ic = inputs.InputControl({"mode": "auto", "disabled": ["Logitech USB Mouse"]})
+ic.tablet = True
+ok(ic.wanted_off(list(devs.values())) == {"Cypress APA Trackpad (cyapa)", "AT Translated Set 2 keyboard"}, "auto: tablet wylacza klawiature i touchpad")
+ic.cfg["mode"] = "manual"
+ok(ic.wanted_off(list(devs.values())) == {"Logitech USB Mouse"}, "manual: lista z ustawien")
+t = sheet_setup.set_value("[input]\nmode = \"manual\"\ndisabled = []  # lista\n", "input", "disabled", ["A b", "C\"d"])
+import tomllib  # noqa: E402
+ok(tomllib.loads(t)["input"]["disabled"] == ["A b", 'C"d'] and "# lista" in t, t)
+
+# --- wiadomosci -------------------------------------------------------------------------------
+from email.utils import format_datetime  # noqa: E402
+from datetime import timezone, timedelta  # noqa: E402
+rss = panel_demo.RSS.format(**{f"d{i}": format_datetime(datetime.now(timezone.utc) - timedelta(hours=i)) for i in range(1, 5)})
+items = news.parse_feed(rss, "epoznan.pl")
+ok(len(items) == 4 and items[0]["title"].startswith("Nowy tramwaj") and items[0]["image"].startswith("data:image")
+   and items[2]["image"] == "" and items[0]["ts"] > items[1]["ts"], items[:1])
+atom = """<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Atom &amp; test</title>
+<link href="https://x.test/a"/><updated>2026-12-11T10:00:00Z</updated><summary>&lt;p&gt;Opis &lt;img src="https://x.test/i.jpg"&gt;&lt;/p&gt;</summary></entry></feed>"""
+it = news.parse_feed(atom, "atom")[0]
+ok(it["title"] == "Atom & test" and it["link"] == "https://x.test/a" and it["image"] == "https://x.test/i.jpg" and it["ts"] > 0, it)
+ok(news.parse_feed("<zly", "x") == [], "zly XML nie wywraca")
+art = news.extract_article(panel_demo.ARTICLE, "https://example.test/news-1")
+texts = [b["v"] for b in art["blocks"]]
+ok(art["title"] == "Nowy tramwaj na Naramowicach" and any("linii 10 i 12" in x for x in texts)
+   and not any("stopka" in x or "Menu" in x for x in texts), art)
+
+
+# --- usluga: odpowiedzi o pradzie, koszt z arkusza, "chwileczke", Claude z narzedziami ------------
+async def main():
+    from aiohttp import web
+    h, runner, d = await panel_demo.start(18630, days=8)
+    said = []
+
+    async def say(text):
+        said.append(text)
+        await asyncio.sleep(0.05)
+    h.speaker.say = say
+    names = {e["id"]: e["name"] for e in h.entities()}
+
+    r = await h.handle_text("ile prądu zużyła lodówka wczoraj", speak=False)
+    exp = await assistant.Energy(h.energy, h.energy.tz).kwh(["bf_test_lodowka"], "yesterday")
+    ok("LODÓWKA wczoraj zużyła" in r and exp["kwh"] > 0.5 and assistant.say_kwh(exp["kwh"]) in r, r)
+    r = await h.handle_text("ile prądu zużyłem dzisiaj", speak=False)
+    ok(r.startswith("Dzisiaj zużycie wynosi") and "Najwięcej" in r, r)
+    r = await h.handle_text("ile teraz pobiera komputer", speak=False)
+    ok(r.startswith("KOMPUTER pobiera teraz") and "wat" in r, r)
+    r = await h.handle_text("ile kosztowała lodówka w tym miesiącu", speak=False)
+    ok("Nie mogę sprawdzić kosztu w arkuszu" in r and "kilowatogodzin" in r, r)
+
+    # arkusz podlaczony (atrapa odpowiedzi Apps Script)
+    asked = []
+
+    async def post(payload):
+        asked.append(payload)
+        await asyncio.sleep(0.2)
+        if payload.get("action") == "koszt":
+            return {"ok": True, "kwh": 12.345, "zl": 12.1, "godzin": 240, "bez_stawki": 0}
+        return {"ok": True, "batch": payload.get("batch"), "hour": len(payload.get("hour", [])), "min": len(payload.get("min", []))}
+    h.energy._post = post
+    h.energy.sheet["configured"] = True
+    said.clear()
+    r = await h.handle_text("ile pieniędzy zabrał mi piekarnik w tym tygodniu", speak=True)
+    q = [p for p in asked if p.get("action") == "koszt"][-1]
+    ok(q["ids"] == ["tuya:bf_test_piekarnik"] and q["to"] > q["from"], q)
+    ok(r == "PIEKARNIK kosztował w tym tygodniu 12 złotych i 10 groszy, zużycie 12,3 kilowatogodziny.", r)
+    ok(said[0] == "Chwileczkę, sprawdzam koszty w arkuszu." and said[-1] == r and len(said) == 2, said)
+
+    # atrapa Claude API: najpierw narzedzie (koszt), potem odpowiedz tekstem
+    calls = []
+
+    async def claude(request):
+        body = await request.json()
+        calls.append({"key": request.headers.get("x-api-key"), "body": body})
+        if len(calls) == 1:
+            await asyncio.sleep(2.2)          # dluzej niz interim_seconds -> "Chwileczke, sprawdzam."
+            return web.json_response({"stop_reason": "tool_use", "content": [
+                {"type": "text", "text": "Sprawdzę."},
+                {"type": "tool_use", "id": "t1", "name": "koszt_pradu", "input": {"okres": "month", "ids": ["bf_test_lodowka"]}}]})
+        res = body["messages"][-1]["content"][0]
+        data = json.loads(res["content"])
+        return web.json_response({"stop_reason": "end_turn", "content": [
+            {"type": "text", "text": f"Lodówka w tym miesiącu kosztowała {assistant.say_money(data['zl'])}."}]})
+    app = web.Application()
+    app.router.add_post("/v1/messages", claude)
+    r2 = web.AppRunner(app)
+    await r2.setup()
+    await web.TCPSite(r2, "127.0.0.1", 18631).start()
+    h.cfg["assistant"].update(provider="auto", claude_api_key="sk-ant-test", claude_url="http://127.0.0.1:18631/v1/messages")
+    ok(h.llm.provider() == "claude", h.llm.provider())
+    said.clear()
+    t0 = time.time()
+    r = await h.handle_text("czy w tym miesiącu lodówka była droższa niż zwykle", speak=True)
+    ok(r == "Lodówka w tym miesiącu kosztowała 12 złotych i 10 groszy.", r)
+    ok(said[0] == "Chwileczkę, sprawdzam." and said[-1] == r and len(said) == 2, f"jedno 'chwileczke' mimo wolnego narzedzia: {said}")
+    ok(calls[0]["key"] == "sk-ant-test" and calls[0]["body"]["model"] == "claude-haiku-5-5"
+       and {t["name"] for t in calls[0]["body"]["tools"]} >= {"koszt_pradu", "ustaw_urzadzenie"}, calls[0]["body"].keys())
+    ok(calls[1]["body"]["messages"][-1]["content"][0]["tool_use_id"] == "t1", "wynik narzedzia wraca do modelu")
+    ok(time.time() - t0 < 6, "bez zbednych opoznien")
+    # narzedzie przelaczania szanuje blokade
+    await h.save_prefs({"bf_test_lodowka": {"protect": "lock"}}) if asyncio.iscoroutinefunction(h.save_prefs) else h.save_prefs({"bf_test_lodowka": {"protect": "lock"}})
+    out = await h.tool_call("ustaw_urzadzenie", {"id": "bf_test_lodowka", "on": False})
+    ok(out["ok"] is False and "zablokowane" in str(out["bledy"]), out)
+    lst = await h.tool_call("lista_urzadzen", {})
+    ok(any(x["zablokowane"] for x in lst["urzadzenia"]), "model widzi blokade")
+    # lokalne polecenia nie ida do Claude
+    n = len(calls)
+    r = await h.handle_text("ustaw czerwone światło", speak=False)
+    ok(r == "Gotowe." and len(calls) == n and panel_demo.STATE["bf_test_room_led"]["21"] == "colour", r)
+    # ustawienia asystenta i dzwieku przez API
+    from aiohttp import ClientSession
+    async with ClientSession() as cs:
+        async with cs.put("http://127.0.0.1:18630/api/settings", json={"assistant": {"provider": "local"},
+                                                                        "sound": {"volume": 35, "notify": True, "quiet_start": "23:00"}}) as rr:
+            st = await rr.json()
+        ok(st["ok"] and st["assistant"]["active"] == "local" and st["sound"]["volume"] == 35, st)
+        cfgt = tomllib.loads((d / "config.toml").read_text(encoding="utf-8"))
+        ok(cfgt["assistant"]["provider"] == "local" and cfgt["sound"]["quiet_start"] == "23:00", cfgt.get("sound"))
+        async with cs.get("http://127.0.0.1:18630/api/news/article", params={"url": "https://evil.test/x"}) as rr:
+            ok(rr.status == 403, "czytnik tylko dla linkow z kanalow")
+        async with cs.put("http://127.0.0.1:18630/api/inputs", json={"mode": "manual", "disabled": ["Elan Touchpad", "Elan Touchscreen"]}) as rr:
+            st = await rr.json()
+        ok(st["disabled"] == ["Elan Touchpad"] and panel_demo.XINPUT["Elan Touchpad"][1] is False
+           and panel_demo.XINPUT["Elan Touchscreen"][1] is True, "touchpad wylaczony, ekranu dotykowego nie da sie")
+        cfgt = tomllib.loads((d / "config.toml").read_text(encoding="utf-8"))
+        ok(cfgt["input"]["disabled"] == ["Elan Touchpad"], cfgt["input"])
+        async with cs.put("http://127.0.0.1:18630/api/inputs", json={"disabled": []}) as rr:
+            await rr.json()
+        ok(panel_demo.XINPUT["Elan Touchpad"][1] is True, "ponowne wlaczenie")
+    await r2.cleanup()
+    await runner.cleanup()
+
+
+asyncio.run(main())
+print(f"TEST ASYSTENTA OK: {N} sprawdzen")

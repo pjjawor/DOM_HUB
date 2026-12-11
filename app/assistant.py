@@ -1,0 +1,249 @@
+"""Asystent DomHub: odpowiedzi o pradzie i kosztach oraz opcjonalny model jezykowy z narzedziami.
+
+Warstwy (od najtanszej):
+1. intents.py - lokalne rozpoznawanie polecen (bez internetu, natychmiast, za darmo),
+2. Energy - odpowiedzi o mocy i kWh z bazy na Chromebooku; koszty w zlotowkach pyta arkusz Google
+   (Chromebook nie liczy zlotowek - zasada projektu),
+3. LLM (opcjonalnie) - Claude (API, platne za uzycie) albo Gemini; model dostaje narzedzia
+   (lista urzadzen, przelaczanie, zuzycie, koszty, minutnik) i sam decyduje, co wywolac.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timedelta
+
+from aiohttp import ClientTimeout
+
+log = logging.getLogger("domhub.assistant")
+
+ASSISTANT_DEFAULTS = {
+    "provider": "auto",            # auto | local | claude | gemini
+    "claude_api_key": "",
+    "claude_model": "claude-haiku-5-5",
+    "claude_url": "https://api.anthropic.com/v1/messages",
+    "interim_seconds": 1.8,        # po tym czasie bez odpowiedzi: "Chwileczke, sprawdzam."
+    "max_tool_rounds": 4,
+}
+
+PERIOD_NAMES = {"now": "teraz", "today": "dzisiaj", "yesterday": "wczoraj", "week": "w tym tygodniu",
+                "last_week": "w zeszłym tygodniu", "month": "w tym miesiącu",
+                "last_month": "w zeszłym miesiącu", "year": "w tym roku"}
+
+
+def period_range(period: str, now: datetime) -> tuple[int, int]:
+    """Zakres [od, do) w sekundach UTC dla okresu w czasie lokalnym (now ze strefa)."""
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if period == "yesterday":
+        a, b = day - timedelta(days=1), day
+    elif period == "week":
+        a, b = day - timedelta(days=day.weekday()), now
+    elif period == "last_week":
+        b = day - timedelta(days=day.weekday())
+        a = b - timedelta(days=7)
+    elif period == "month":
+        a, b = day.replace(day=1), now
+    elif period == "last_month":
+        b = day.replace(day=1)
+        a = (b - timedelta(days=1)).replace(day=1)
+    elif period == "year":
+        a, b = day.replace(month=1, day=1), now
+    else:
+        a, b = day, now
+    # przejscia czasu (marzec/pazdziernik): zakresy w strefie, wiec timestamp() jest poprawny
+    return int(a.timestamp()), int(b.timestamp())
+
+
+def plural(n: float, one: str, few: str, many: str, frac: str) -> str:
+    if abs(n - round(n)) > 1e-9:
+        return frac
+    n = int(round(n))
+    if n == 1:
+        return one
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return few
+    return many
+
+
+def num(x: float, d: int = 1) -> str:
+    v = round(x, d)
+    if abs(v - round(v)) < 1e-9:
+        return str(int(round(v)))
+    return f"{v:.{d}f}".rstrip("0").replace(".", ",")
+
+
+def say_kwh(kwh: float) -> str:
+    d = 2 if kwh < 1 else 1
+    v = round(kwh, d)
+    return f"{num(v, d)} {plural(v, 'kilowatogodzina', 'kilowatogodziny', 'kilowatogodzin', 'kilowatogodziny')}"
+
+
+def say_watts(w: float) -> str:
+    v = round(w) if w >= 10 else round(w, 1)
+    return f"{num(v, 1)} {plural(v, 'wat', 'waty', 'watów', 'wata')}"
+
+
+def say_money(zl: float) -> str:
+    gr_total = int(round(zl * 100))
+    z, g = divmod(gr_total, 100)
+    parts = []
+    if z or not g:
+        parts.append(f"{z} {plural(z, 'złoty', 'złote', 'złotych', 'złotych')}")
+    if g:
+        parts.append(f"{g} {plural(g, 'grosz', 'grosze', 'groszy', 'groszy')}")
+    return " i ".join(parts)
+
+
+class Energy:
+    """Odpowiedzi o pradzie. collector = energy.EnergyCollector (moze byc None)."""
+
+    def __init__(self, collector, tz):
+        self.c = collector
+        self.tz = tz
+
+    def _uids(self, entity_ids: list[str]) -> list[str]:
+        return [f"tuya:{e.split(':', 1)[0]}" for e in entity_ids]
+
+    async def power(self, entity_ids: list[str]) -> dict:
+        live = {k: v for k, v in self.c.live.items() if v["ok"]}
+        uids = self._uids(entity_ids)
+        rows = [v for k, v in live.items() if not uids or k in uids]
+        return {"power_w": round(sum(v["power_w"] or 0 for v in rows), 1),
+                "devices": [{"name": v["name"], "power_w": v["power_w"]} for v in rows]}
+
+    async def kwh(self, entity_ids: list[str], period: str) -> dict:
+        frm, to = period_range(period, datetime.now(self.tz))
+        per = await self.c.energy_between(frm, to)
+        uids = self._uids(entity_ids)
+        rows = [d for d in per if not uids or d["id"] in uids]
+        return {"kwh": round(sum(d["kwh"] for d in rows), 3), "from": frm, "to": to,
+                "devices": sorted(rows, key=lambda d: -d["kwh"])}
+
+    async def cost(self, entity_ids: list[str], period: str) -> dict:
+        frm, to = period_range(period, datetime.now(self.tz))
+        return await self.c.sheet_cost(frm, to, self._uids(entity_ids))
+
+    async def answer(self, intent: dict, names: dict[str, str]) -> str:
+        """Odpowiedz na glos na intencje 'energy' z intents.parse."""
+        if not self.c:
+            return "Pomiar prądu jest wyłączony."
+        targets, period = intent.get("targets") or [], intent.get("period", "today")
+        who = ", ".join(names.get(t, t) for t in targets)
+        when = PERIOD_NAMES.get(period, "")
+        if intent["metric"] == "power":
+            r = await self.power(targets)
+            if targets and not r["devices"]:
+                return f"Nie mam teraz odczytu z urządzenia {who}."
+            return f"{who or 'Wszystkie urządzenia'} {'pobiera' if len(targets) == 1 else 'pobierają'} teraz {say_watts(r['power_w'])}."
+        if intent["metric"] == "kwh":
+            r = await self.kwh(targets, period)
+            if targets:
+                return f"{who} {when} zużył{'a' if who.lower().endswith('a') else ''} {say_kwh(r['kwh'])}."
+            top = r["devices"][0] if r["devices"] else None
+            extra = f" Najwięcej {top['name']}: {say_kwh(top['kwh'])}." if top and r["kwh"] > 0 else ""
+            return f"{when.capitalize()} zużycie wynosi {say_kwh(r['kwh'])}.{extra}"
+        r = await self.cost(targets, period)
+        if not r.get("ok"):
+            k = await self.kwh(targets, period)
+            return (f"Nie mogę sprawdzić kosztu w arkuszu: {r.get('error', 'brak połączenia')}. "
+                    f"Zużycie {when}: {say_kwh(k['kwh'])}.")
+        if r.get("bez_stawki"):
+            note = " Część godzin nie ma stawki w cenniku, więc koszt jest zaniżony."
+        else:
+            note = ""
+        subject = f"{who} kosztował{'a' if who.lower().endswith('a') else ''}" if targets else "Prąd kosztował"
+        return f"{subject} {when} {say_money(r['zl'])}, zużycie {say_kwh(r['kwh'])}.{note}"
+
+
+# --- model jezykowy z narzedziami -------------------------------------------------------
+TOOLS = [
+    {"name": "lista_urzadzen", "description": "Lista urządzeń: id, nazwa, pokój, rodzaj, stan, moc w W.",
+     "input_schema": {"type": "object", "properties": {}}},
+    {"name": "ustaw_urzadzenie",
+     "description": "Włącza/wyłącza urządzenie albo ustawia światło. Zablokowanych urządzeń nie da się zmienić.",
+     "input_schema": {"type": "object", "properties": {
+         "id": {"type": "string"}, "on": {"type": "boolean"},
+         "brightness": {"type": "integer", "minimum": 1, "maximum": 100},
+         "temp": {"type": "integer", "minimum": 0, "maximum": 100, "description": "barwa: 0 ciepła, 100 zimna"},
+         "color": {"type": "string", "description": "kolor #rrggbb"}}, "required": ["id"]}},
+    {"name": "zuzycie_pradu", "description": "Zużycie energii w kWh za okres; bez ids = wszystkie urządzenia.",
+     "input_schema": {"type": "object", "properties": {
+         "ids": {"type": "array", "items": {"type": "string"}},
+         "okres": {"type": "string", "enum": list(PERIOD_NAMES)}}, "required": ["okres"]}},
+    {"name": "koszt_pradu",
+     "description": "Koszt w złotówkach z arkusza Google (cennik) za okres; wolniejsze (kilka sekund).",
+     "input_schema": {"type": "object", "properties": {
+         "ids": {"type": "array", "items": {"type": "string"}},
+         "okres": {"type": "string", "enum": list(PERIOD_NAMES)}}, "required": ["okres"]}},
+    {"name": "minutnik", "description": "Uruchamia minutnik na panelu.",
+     "input_schema": {"type": "object", "properties": {
+         "sekundy": {"type": "integer", "minimum": 1}, "nazwa": {"type": "string"}}, "required": ["sekundy"]}},
+]
+
+SYSTEM = ("Jesteś asystentem głosowym domowego panelu DomHub w Poznaniu. Odpowiadasz po polsku, krótko "
+          "(1-2 zdania), bez formatowania i bez list, bo odpowiedź zostanie przeczytana na głos. Liczby mów "
+          "słownie-przyjaźnie (np. 3,2 kilowatogodziny, 12 złotych i 40 groszy). Do sterowania i danych używaj "
+          "narzędzi; nie zgaduj liczb. 'Wszystkie światła' to tylko żarówki, nigdy gniazdka. "
+          "Koszty bierz tylko z narzędzia koszt_pradu.")
+
+
+class LLM:
+    """Claude (tool use) albo Gemini. tools_impl: async fn(name, args) -> dict."""
+
+    def __init__(self, cfg: dict, gemini_cfg: dict, session_getter, tools_impl, interim=None):
+        self.cfg, self.gemini = cfg, gemini_cfg
+        self.session = session_getter
+        self.tools = tools_impl
+        self.interim = interim       # async fn(text) - powiedz "chwileczke" przed wolnym narzedziem
+        self.history: list = []
+
+    def provider(self) -> str:
+        p = self.cfg.get("provider", "auto")
+        if p == "auto":
+            if self.cfg.get("claude_api_key"):
+                return "claude"
+            return "gemini" if self.gemini.get("api_key") else "local"
+        return p
+
+    async def ask(self, text: str, context: str) -> str:
+        prov = self.provider()
+        if prov == "claude" and self.cfg.get("claude_api_key"):
+            return await self._claude(text, context)
+        return ""
+
+    async def _claude(self, text: str, context: str) -> str:
+        messages = self.history[-6:] + [{"role": "user", "content": text}]
+        headers = {"x-api-key": self.cfg["claude_api_key"], "anthropic-version": "2023-06-01",
+                   "content-type": "application/json"}
+        final = ""
+        for _ in range(int(self.cfg["max_tool_rounds"]) + 1):
+            body = {"model": self.cfg["claude_model"], "max_tokens": 400,
+                    "system": SYSTEM + "\n" + context, "tools": TOOLS, "messages": messages}
+            async with self.session().post(self.cfg["claude_url"], json=body, headers=headers,
+                                           timeout=ClientTimeout(total=30)) as r:
+                raw = await r.text()
+                if r.status != 200:
+                    log.error("Claude HTTP %s: %s", r.status, raw[:400])
+                    return "Claude zwrócił błąd. Szczegóły są w logach."
+            data = json.loads(raw)
+            content = data.get("content", [])
+            final = " ".join(b.get("text", "") for b in content if b.get("type") == "text").strip()
+            calls = [b for b in content if b.get("type") == "tool_use"]
+            if data.get("stop_reason") != "tool_use" or not calls:
+                break
+            messages.append({"role": "assistant", "content": content})
+            results = []
+            for c in calls:
+                if c["name"] == "koszt_pradu" and self.interim:
+                    await self.interim("Chwileczkę, sprawdzam koszty w arkuszu.")
+                try:
+                    out = await self.tools(c["name"], c.get("input") or {})
+                    results.append({"type": "tool_result", "tool_use_id": c["id"],
+                                    "content": json.dumps(out, ensure_ascii=False)})
+                except Exception as exc:  # noqa: BLE001
+                    results.append({"type": "tool_result", "tool_use_id": c["id"], "is_error": True,
+                                    "content": str(exc)})
+            messages.append({"role": "user", "content": results})
+        self.history = (self.history + [{"role": "user", "content": text},
+                                        {"role": "assistant", "content": final or "…"}])[-6:]
+        return final

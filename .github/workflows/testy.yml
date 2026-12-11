@@ -33,6 +33,8 @@ jobs:
         run: python -I tests/test_hub.py
       - name: Panel - API (kolory zarowki, uklad, minutniki, ustawienia, podsumowanie pradu)
         run: python -I tests/test_panel.py
+      - name: Asystent (polecenia, prad i koszty, Claude z narzedziami na atrapie API), wiadomosci, klawiatura
+        run: python -I tests/test_assistant.py
       - name: Panel w przegladarce (Chrome, klikanie i edytor siatki)
         run: CHROME=$(command -v google-chrome) python -I tests/test_panel_ui.py
       - name: Aktualizacja z panelu (update-runner.sh na lokalnym repo, powrot do poprzedniej wersji)

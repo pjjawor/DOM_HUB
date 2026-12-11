@@ -21,7 +21,9 @@ CFG = Path(os.environ.get("DOMHUB_CONFIG", "/etc/domhub/config.toml"))
 
 def set_value(text: str, section: str, key: str, value) -> str:
     """Ustawia key = value w sekcji [section] pliku TOML (tekst w cudzyslowie, liczby bez), zachowujac komentarze."""
-    if isinstance(value, bool):
+    if isinstance(value, (list, tuple)):
+        line = f"{key} = " + json.dumps([str(v) for v in value], ensure_ascii=False)
+    elif isinstance(value, bool):
         line = f"{key} = {'true' if value else 'false'}"
     elif isinstance(value, (int, float)):
         line = f"{key} = {value}"
@@ -44,7 +46,7 @@ def set_value(text: str, section: str, key: str, value) -> str:
     for j in range(start + 1, end):
         if pat.match(lines[j]):
             comment = ""
-            m = re.search(r'(?:"|\d|true|false)\s*(#.*)$', lines[j])
+            m = re.search(r'(?:"|\d|true|false|\])\s*(#.*)$', lines[j])
             if m:
                 comment = "  " + m.group(1)
             lines[j] = line + comment

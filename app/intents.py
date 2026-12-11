@@ -80,11 +80,75 @@ def match_targets(words: list[str], entities: list[dict]) -> list[str]:
             picked = [s for s in picked if s[2]]
         return [s[0] for s in picked]
     rooms = [s[0] for s in scored if s[2]]
+    if rooms and any(w.startswith(g) for w in words for g in GENERIC):
+        # "zgas swiatlo w pokoju" = tylko lampy w pokoju, nie komputer stojacy w tym samym pokoju
+        kinds = {e["id"]: e["kind"] for e in entities}
+        rooms = [r for r in rooms if kinds.get(r) == "bulb"]
     if rooms:
         return rooms
     if any(w.startswith(g) for w in words for g in GENERIC):
         return [e["id"] for e in entities if e["kind"] == "bulb"] or [e["id"] for e in entities]
     return []
+
+
+# --- pytania o prad, minutniki, kolory -----------------------------------------
+ENERGY_WORDS = ("prad", "energi", "kwh", "kilowat", "zuzy", "zuzu", "pobier", "moc", "watow")
+COST_WORDS = ("koszt", "pieniad", "pieniedz", "zaplac", "zlot", "drogo", "wydal", "zabral", "placi")
+ASK_WORDS = ("ile", "jaki", "jaka", "jakie", "podaj", "powiedz", "sprawdz", "policz", "duzo")
+TIMER_WORDS = ("minutnik", "timer", "odlicz", "stoper")
+COLORS = {"czerwon": "#ff2d2d", "zielon": "#2fd16b", "niebiesk": "#3a4dff", "fiolet": "#b14dff",
+          "rozow": "#ff2d92", "pomarancz": "#ff8a00", "zolt": "#ffcc00", "turkus": "#00c7be"}
+TEMPS = {"ciepl": 0, "neutraln": 50, "zimn": 100, "dzienn": 100}
+PRESET_WORDS = {"film": "film", "kino": "film", "nocn": "noc", "relaks": "relaks", "czytan": "czytanie",
+                "jasn": "jasno"}
+PRESETS = {"film": {"brightness": 12, "color": "#3a4dff"}, "noc": {"brightness": 3, "color": "#ff5a00"},
+           "relaks": {"brightness": 35, "temp": 10}, "czytanie": {"brightness": 100, "temp": 45},
+           "jasno": {"brightness": 100, "temp": 60}}
+
+
+def parse_period(words: list[str], default: str) -> str:
+    j = " ".join(words)
+    last = any(w.startswith(("zeszl", "poprzedn", "ostatni", "uplyn")) for w in words)
+    if "wczoraj" in j:
+        return "yesterday"
+    if "dzis" in j or "dzisiaj" in j:
+        return "today"
+    if any(w.startswith("tydz") or w.startswith("tygod") for w in words):
+        return "last_week" if last else "week"
+    if any(w.startswith("miesi") for w in words):
+        return "last_month" if last else "month"
+    if any(w in ("rok", "roku", "rocznie") for w in words):
+        return "year"
+    if any(w in ("teraz", "aktualnie", "obecnie") for w in words) or "w tej chwili" in j:
+        return "now"
+    return default
+
+
+def parse_duration(words: list[str]) -> int | None:
+    """'10 minut', 'pol godziny', 'dwie minuty', '90 sekund' -> sekundy."""
+    j = " ".join(words)
+    if "pol godziny" in j:
+        return 1800
+    nums = [w for w in words if w not in ("pol",)]
+    n = parse_number([{"dwie": "dwa"}.get(w, w) for w in nums])
+    if any(w.startswith("godzin") for w in words):
+        return (n or 1) * 3600
+    if any(w.startswith("sekund") for w in words):
+        return n or 30
+    if any(w.startswith("minut") for w in words) or n:
+        return (n or 1) * 60
+    return None
+
+
+def match_named(words: list[str], entities: list[dict]) -> list[str]:
+    """Tylko urzadzenia wymienione z nazwy (bez 'wszystko' i ogolnego 'swiatlo')."""
+    stems = {stem(w) for w in words}
+    out = []
+    for e in entities:
+        name_stems = [stem(w) for w in norm(e["name"]).split() if len(w) > 1]
+        if name_stems and sum(1 for s in name_stems if s in stems) / len(name_stems) >= 0.5:
+            out.append(e["id"])
+    return out
 
 
 def parse(text: str, entities: list[dict]) -> dict:
@@ -96,6 +160,48 @@ def parse(text: str, entities: list[dict]) -> dict:
 
     if len(words) <= 2 and (has(SILENT) or words[0] == "stop"):
         return {"kind": "silent"}
+
+    # pytania o zuzycie i koszty: "ile pradu zuzyla lodowka w tym miesiacu", "ile kosztowal piekarnik"
+    cost = has(COST_WORDS)
+    if (has(ENERGY_WORDS) or cost) and (has(ASK_WORDS) or cost) and not has(OFF_WORDS + ON_WORDS):
+        if cost:
+            metric, default = "cost", "month"
+        elif (has(("pobier", "moc")) or "teraz" in words) and not any(
+                w.startswith(("zuzy", "zuzu")) for w in words):
+            metric, default = "power", "now"
+        else:
+            metric, default = "kwh", "today"
+        period = parse_period(words, default)
+        if period == "now" and metric == "kwh":
+            metric = "power"
+        return {"kind": "energy", "metric": metric, "period": period, "targets": match_named(words, entities)}
+
+    if has(TIMER_WORDS):
+        secs = parse_duration(words)
+        return {"kind": "timer", "seconds": secs} if secs else {"kind": "unknown"}
+
+    if ("co" in words or "ktore" in words) and any(w.startswith(("wlaczon", "zapalon", "dziala")) for w in words):
+        return {"kind": "status"}
+
+    color = next((c for k, c in COLORS.items() if has((k,))), None)
+    temp = next((t for k, t in TEMPS.items() if has((k,))), None)
+    preset = next((p for k, p in PRESET_WORDS.items() if has((k,))), None) if has(("tryb", "swiatl", "ustaw")) else None
+    if (color or temp is not None or preset) and has(("ustaw", "zmien", "zrob", "daj", "kolor", "barw", "tryb",
+                                                      "swiatl", "lamp", "wlacz", "zapal")):
+        targets = match_targets(words, entities)
+        bulbs = {e["id"] for e in entities if e["kind"] == "bulb"}
+        targets = [t for t in targets if t in bulbs] or [e["id"] for e in entities if e["kind"] == "bulb"]
+        intent = {"kind": "lights", "targets": targets, "on": True}
+        if preset:
+            intent.update(PRESETS[preset])
+        elif color:
+            intent["color"] = color
+        else:
+            intent["temp"] = temp
+        number = parse_number(words)
+        if number is not None and has(("procent",)):
+            intent["brightness"] = max(1, min(100, number))
+        return intent
 
     off, on, bright = has(OFF_WORDS), has(ON_WORDS), has(BRIGHT_WORDS)
     if off or on or bright:

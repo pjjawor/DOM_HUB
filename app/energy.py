@@ -609,6 +609,24 @@ class Store:
         names = {n: (uid, self.names.get(uid, uid)) for uid, n in self.uid_n.items()}
         return [dict(v, id=names[n][0], name=names[n][1]) for n, v in out.items() if n in names]
 
+    def energy_between(self, frm: int, to: int):
+        """kWh na urzadzenie w [frm, to): pelne godziny z przedzialow godzinowych, brzegi z 5-minutowych."""
+        out = {}
+        h0 = -(-frm // HOUR) * HOUR          # pierwsza pelna godzina
+        h1 = (to // HOUR) * HOUR
+        q = ("SELECT dev, SUM(wh) FROM buckets WHERE kind=? AND start>=? AND start<? GROUP BY dev")
+        parts = [("h", h0, h1)] if h1 > h0 else []
+        parts += [("m", frm, min(h0, to))] if h1 > h0 else [("m", frm, to)]
+        if h1 > h0:
+            parts.append(("m", h1, to))
+        for kind, a, b in parts:
+            if b <= a:
+                continue
+            for n, wh in self.db.execute(q, (kind, a, b)):
+                out[n] = out.get(n, 0.0) + (wh or 0.0)
+        names = {n: (uid, self.names.get(uid, uid)) for uid, n in self.uid_n.items()}
+        return [{"id": names[n][0], "name": names[n][1], "kwh": round(wh / 1000, 4)} for n, wh in out.items() if n in names]
+
     def series_total(self, kind: str, frm: int, to: int):
         """Suma po urzadzeniach: [start, moc srednia W (suma), Wh]."""
         return self.db.execute("SELECT start, ROUND(SUM(avg_w), 1), ROUND(SUM(wh), 3) FROM buckets "
@@ -872,6 +890,26 @@ class EnergyCollector:
                 "month_kwh": round(sum(r["month_kwh"] for r in rows), 3),
                 "baseline_w": round(sum(r.get("baseline_w") or 0 for r in rows), 1),
                 "devices": rows}
+
+    async def energy_between(self, frm: int, to: int):
+        now = time.time()
+        async with self.send_lock:
+            await self.db(self.store.aggregate, now, self.res, self.poll, self.max_gap, self.thr)
+        return await self.db(self.store.energy_between, frm, to)
+
+    async def sheet_cost(self, frm: int, to: int, uids: list[str]) -> dict:
+        """Koszt w zl liczy arkusz (cennik z datami) - Chromebook tylko pyta. Najpierw dosyla zalegle dane."""
+        if not self.sheet["configured"]:
+            return {"ok": False, "error": "arkusz Google nie jest połączony (hubctl sheet-setup)"}
+        try:
+            await asyncio.wait_for(self.sync(), timeout=40)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Wysylka przed pytaniem o koszt: %s", exc)
+        try:
+            return await self._post({"secret": self.cfg.get("sheet_secret", ""), "action": "koszt",
+                                     "from": int(frm), "to": int(to), "ids": list(uids)})
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
 
     async def series_total(self, kind: str, frm: int, to: int):
         return await self.db(self.store.series_total, kind, frm, to)

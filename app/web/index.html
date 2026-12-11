@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>DomHub</title>
 <link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/fonts/fonts.css">
 <link rel="stylesheet" href="/static/panel.css?v=__V__">
 </head>
 <body>
@@ -48,9 +49,25 @@
   </div>
 </div>
 
-<div class="sleep" id="sleep">
-  <div class="sleep-clock" id="sleepclock"></div>
-  <div class="sleep-date" id="sleepdate"></div>
+<div class="saver" id="saver">
+  <div class="sv-left">
+    <div class="sv-clock" id="sv-clock"></div>
+    <div class="sv-date" id="sv-date"></div>
+    <div class="sv-wx" id="sv-wx"></div>
+    <div class="sv-mochi" id="sv-mochi"></div>
+    <div class="sv-hint">Dotknij, żeby wrócić do panelu</div>
+  </div>
+  <div class="sv-news" id="sv-news"></div>
+</div>
+
+<div class="reader" id="reader">
+  <div class="reader-bar">
+    <span class="src" id="reader-src"></span>
+    <button class="btn" id="reader-bigger" aria-label="Większy tekst">A+</button>
+    <button class="btn" id="reader-smaller" aria-label="Mniejszy tekst">A−</button>
+    <button class="btn primary" id="reader-close">✕ Wróć</button>
+  </div>
+  <div class="reader-body" id="reader-body"><div class="reader-inner" id="reader-inner"></div></div>
 </div>
 
 <script src="/static/panel.js?v=__V__"></script>

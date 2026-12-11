@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import socket
 import sys
 import time
@@ -22,8 +23,11 @@ from pathlib import Path
 
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
+import assistant
 import energy
+import inputs
 import intents
+import news
 import updater
 from speech import Speaker, VoiceListener
 
@@ -34,7 +38,10 @@ DEFAULTS = {
     "general": {"port": 8080, "bind": "127.0.0.1", "city": "Poznań",
                 "latitude": 52.4064, "longitude": 16.9252},
     "screen": {"idle_seconds": 180, "brightness_day": 80, "brightness_night": 15,
-               "night_start": "22:30", "night_end": "06:30"},
+               "night_start": "22:30", "night_end": "06:30",
+               "saver": "news", "saver_brightness": 30, "saver_night_off": True},
+    "sound": {"volume": 60, "timer": True, "notify": False, "voice": True,
+              "quiet_start": "22:00", "quiet_end": "07:00"},
     "voice": {"enabled": True, "wake_words": ["hej domu", "komputer"],
               "listen_seconds": 7, "input_device": "",
               "model_dir": "/var/lib/domhub/vosk/vosk-model-small-pl-0.22",
@@ -60,6 +67,9 @@ def load_config(path: Path) -> dict:
         log.warning("Brak pliku konfiguracji %s - uzywam wartosci domyslnych", path)
     cfg["energy"] = energy.merged_config(cfg.get("energy"))
     cfg["update"] = dict(updater.UPDATE_DEFAULTS, **(cfg.get("update") or {}))
+    cfg["assistant"] = dict(assistant.ASSISTANT_DEFAULTS, **(cfg.get("assistant") or {}))
+    cfg["input"] = dict(inputs.INPUT_DEFAULTS, **(cfg.get("input") or {}))
+    cfg["news"] = dict(news.NEWS_DEFAULTS, **(cfg.get("news") or {}))
     return cfg
 
 
@@ -601,7 +611,9 @@ def validate_panel(data) -> dict:
     return out
 
 
-SETTINGS_SCREEN = {"idle_seconds": (0, 3600), "brightness_day": (5, 100), "brightness_night": (0, 100)}
+SETTINGS_SCREEN = {"idle_seconds": (0, 3600), "brightness_day": (5, 100), "brightness_night": (0, 100),
+                   "saver_brightness": (0, 100)}
+SAVERS = ("news", "clock", "mochi", "off")
 
 
 # --------------------------------------------------------------------------
@@ -624,6 +636,11 @@ class Hub:
         self.timers = Timers(self)
         self.state_dir = Path(cfg["update"]["state_dir"])
         self.updater = updater.Updater(cfg["update"], notify=self.notify)
+        self.inputs = inputs.InputControl(cfg["input"])
+        self.news = news.News(cfg["news"])
+        self.interim_said, self._speak_now = False, False
+        self.llm = assistant.LLM(cfg["assistant"], cfg["gemini"], lambda: self.session, self.tool_call,
+                                 interim=self.interim)
         self.prefs_file = self.state_dir / "device_prefs.json"
         self.prefs: dict[str, dict] = {}
         self.load_prefs()
@@ -653,6 +670,13 @@ class Hub:
     # --- ochrona urzadzen przed przypadkowym przelaczeniem -------------------
     PROTECT = ("none", "confirm", "lock")
 
+    def apply_names(self, e: dict):
+        p = self.prefs.get(e["id"]) or {}
+        if p.get("name"):
+            e["name"] = p["name"]
+        if p.get("room") is not None and p.get("room") != "":
+            e["room"] = p["room"]
+
     def protect_of(self, e: dict) -> str:
         p = (self.prefs.get(e["id"]) or {}).get("protect")
         if p in self.PROTECT:
@@ -678,6 +702,13 @@ class Hub:
             p = val.get("protect")
             if p in self.PROTECT:
                 self.prefs.setdefault(eid, {})["protect"] = p
+            for k in ("name", "room"):
+                if k in val:
+                    v = str(val[k] or "").strip()[:40]
+                    if v:
+                        self.prefs.setdefault(eid, {})[k] = v
+                    else:
+                        (self.prefs.get(eid) or {}).pop(k, None)
         self.prefs_file.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.prefs_file.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.prefs, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -688,6 +719,7 @@ class Hub:
     def entities(self) -> list[dict]:
         ents = self.devices.entities()
         for e in ents:
+            self.apply_names(e)
             e["protect"] = self.protect_of(e)
         if self.energy:
             for e in ents:
@@ -702,7 +734,10 @@ class Hub:
                 "timers": self.timers.list(), "flash": self.flash,
                 "version": self.updater.current[:7], "update": self.updater.brief(),
                 "weather": self.weather.data, "voice": self.voice,
-                "screen": {"idle_seconds": sc["idle_seconds"], "asleep": self.backlight.asleep},
+                "screen": {"idle_seconds": sc["idle_seconds"], "asleep": self.backlight.asleep,
+                           "saver": sc.get("saver", "news"),
+                           "night": in_night(datetime.now(), sc["night_start"], sc["night_end"])},
+                "assistant": self.llm.provider(),
                 "wake_words": self.cfg["voice"]["wake_words"] if self.listener else [],
                 "gemini": bool(self.cfg["gemini"]["api_key"]), "ip": self.ip,
                 "energy": self.energy.brief() if self.energy else None,
@@ -721,6 +756,8 @@ class Hub:
     async def notify(self, text: str, kind: str = "info"):
         self.flash = {"text": text, "kind": kind, "ts": time.time()}
         await self.broadcast()
+        if kind not in ("timer",):
+            asyncio.create_task(self.sound_beep("notify"))
 
     async def timer_done(self, t: dict):
         act = t.get("action") or {}
@@ -731,7 +768,7 @@ class Hub:
             msg += f" {name} {'włączone' if act.get('on') else 'wyłączone'}." if not err else f" Nie udało się przełączyć: {name}."
         log.info("Minutnik %s zakonczony", t["label"])
         await self.notify(msg, "timer")
-        asyncio.create_task(self.speaker.beep())
+        asyncio.create_task(self.sound_beep("timer"))
 
     def load_panel(self) -> dict:
         for path in (self.panel_file, HERE / "web" / "default_panel.json"):
@@ -751,8 +788,14 @@ class Hub:
 
     def settings(self) -> dict:
         sc = self.cfg["screen"]
-        return {"screen": {k: sc[k] for k in ("idle_seconds", "brightness_day", "brightness_night",
-                                                "night_start", "night_end")},
+        return {"screen": {k: sc.get(k) for k in ("idle_seconds", "brightness_day", "brightness_night",
+                                                    "night_start", "night_end", "saver", "saver_brightness",
+                                                    "saver_night_off")},
+                "sound": dict(self.cfg["sound"]),
+                "assistant": {"provider": self.cfg["assistant"]["provider"], "active": self.llm.provider(),
+                              "claude_key": bool(self.cfg["assistant"].get("claude_api_key")),
+                              "gemini_key": bool(self.cfg["gemini"].get("api_key")),
+                              "model": self.cfg["assistant"]["claude_model"]},
                 "energy": {k: self.cfg["energy"][k] for k in ("poll_seconds", "sheet_resolution_minutes",
                                                               "send_minutes", "samples_keep_days")},
                 "config_file": str(self.cfg_path)}
@@ -791,6 +834,12 @@ class Hub:
                 if not _re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(v)):
                     raise ValueError(f"{k}: format GG:MM")
                 new[k] = str(v)
+            elif k == "saver":
+                if v not in SAVERS:
+                    raise ValueError("saver: news | clock | mochi | off")
+                new[k] = v
+            elif k == "saver_night_off":
+                new[k] = bool(v)
         if new and self.cfg_path.exists():
             text = self.cfg_path.read_text(encoding="utf-8")
             for k, v in new.items():
@@ -803,6 +852,23 @@ class Hub:
         self.cfg["screen"].update(new)
         if not self.backlight.asleep:
             self.screen_wake()
+        snd = {}
+        for k, v in (body.get("sound") or {}).items():
+            if k == "volume":
+                snd[k] = max(0, min(100, int(v)))
+            elif k in ("timer", "notify", "voice"):
+                snd[k] = bool(v)
+            elif k in ("quiet_start", "quiet_end"):
+                if not _re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(v)):
+                    raise ValueError(f"{k}: format GG:MM")
+                snd[k] = str(v)
+        if snd:
+            self.save_section("sound", snd)
+        prov = (body.get("assistant") or {}).get("provider")
+        if prov is not None:
+            if prov not in ("auto", "local", "claude", "gemini"):
+                raise ValueError("provider: auto | local | claude | gemini")
+            self.save_section("assistant", {"provider": prov})
         return self.settings()
 
     async def set_voice(self, **kw):
@@ -815,6 +881,53 @@ class Hub:
         night = in_night(datetime.now(), sc["night_start"], sc["night_end"])
         self.backlight.set_percent(sc["brightness_night"] if night else sc["brightness_day"])
         self.backlight.asleep = False
+
+    def screen_dim(self):
+        """Wygaszacz z zegarem/wiadomosciami: przyciemnij zamiast wylaczac (w nocy wylacz, jesli tak ustawiono)."""
+        sc = self.cfg["screen"]
+        night = in_night(datetime.now(), sc["night_start"], sc["night_end"])
+        if sc.get("saver", "news") == "off" or (night and sc.get("saver_night_off", True)):
+            return self.screen_sleep()
+        self.backlight.set_percent(min(int(sc.get("saver_brightness", 30)),
+                                       sc["brightness_night"] if night else sc["brightness_day"]))
+        self.backlight.asleep = False
+
+    def quiet_now(self) -> bool:
+        so = self.cfg["sound"]
+        return in_night(datetime.now(), so.get("quiet_start", "22:00"), so.get("quiet_end", "07:00"))
+
+    async def sound_beep(self, kind: str):
+        """kind: timer | notify. Domyslnie cicho: dzwiek powiadomien wylaczony, w cichych godzinach nic."""
+        so = self.cfg["sound"]
+        if not so.get(kind, False) or self.quiet_now():
+            return
+        await self.speaker.beep()
+
+    async def apply_volume(self):
+        vol = max(0, min(100, int(self.cfg["sound"].get("volume", 60))))
+        for cmd in (["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{vol / 100:.2f}"],
+                    ["amixer", "-q", "sset", "Master", f"{vol}%"]):
+            if shutil.which(cmd[0]):
+                proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.DEVNULL,
+                                                            stderr=asyncio.subprocess.DEVNULL)
+                await proc.wait()
+                if proc.returncode == 0:
+                    return True
+        return False
+
+    def save_section(self, section: str, values: dict):
+        """Zapis wartosci do [section] w config.toml (z komentarzami) i do pamieci."""
+        import sheet_setup
+        if values and self.cfg_path.exists():
+            text = self.cfg_path.read_text(encoding="utf-8")
+            for k, v in values.items():
+                text = sheet_setup.set_value(text, section, k, v)
+            tomllib.loads(text)
+            tmp = self.cfg_path.with_suffix(".tmp")
+            tmp.write_text(text, encoding="utf-8")
+            os.chmod(tmp, self.cfg_path.stat().st_mode & 0o777)
+            tmp.replace(self.cfg_path)
+        self.cfg[section].update(values)
 
     def screen_sleep(self):
         self.backlight.set_percent(0)
@@ -835,23 +948,38 @@ class Hub:
                 self.listener.muted = False
             await self.set_voice(state="idle" if self.listener else "off")
 
+    async def interim(self, text: str):
+        """Krotka odpowiedz w trakcie dluzszego sprawdzania ("Chwileczke, sprawdzam")."""
+        if self.interim_said or not self._speak_now:
+            return
+        self.interim_said = True
+        await self.set_voice(state="speaking", said=text)
+        if self.cfg["sound"].get("voice", True):
+            await self.speaker.say(text)
+        await self.set_voice(state="thinking")
+
     async def handle_text(self, text: str, speak: bool = True) -> str:
-        """Glowna sciezka: tekst polecenia -> akcja -> odpowiedz."""
+        """Glowna sciezka: tekst polecenia -> akcja -> odpowiedz. Gdy trwa dluzej, mowi "chwileczke"."""
         text = (text or "").strip()
         log.info("Polecenie: %r", text)
         await self.set_voice(state="thinking", heard=text)
         reply = ""
+        self.interim_said, self._speak_now = False, speak
         try:
             if not text:
                 reply = ""
             else:
-                intent = intents.parse(text, self.devices.entities())
-                reply = await self.run_intent(intent, text)
+                intent = intents.parse(text, self.entities())
+                task = asyncio.create_task(self.run_intent(intent, text))
+                done, _ = await asyncio.wait({task}, timeout=float(self.cfg["assistant"]["interim_seconds"]))
+                if not done:
+                    await self.interim("Chwileczkę, sprawdzam.")
+                reply = await task
         except Exception as exc:  # noqa: BLE001
             log.exception("Blad obslugi polecenia")
             reply = f"Wystąpił błąd: {exc}"
         await self.broadcast()
-        if speak and reply:
+        if speak and reply and self.cfg["sound"].get("voice", True):
             await self.say(reply)
         else:
             await self.set_voice(state="idle" if self.listener else "off", said=reply)
@@ -866,6 +994,19 @@ class Hub:
             return f"Jest {now.hour}:{now.minute:02d}."
         if kind == "weather":
             return self.weather.spoken()
+        if kind == "energy":
+            names = {e["id"]: e["name"] for e in self.entities()}
+            if intent["metric"] == "cost":
+                await self.interim("Chwileczkę, sprawdzam koszty w arkuszu.")
+            return await assistant.Energy(self.energy, self.energy.tz if self.energy else None).answer(intent, names)
+        if kind == "timer":
+            self.timers.add(int(intent["seconds"]), "Minutnik")
+            await self.broadcast()
+            m, sec = divmod(int(intent["seconds"]), 60)
+            return f"Minutnik na {m} min{f' {sec} s' if sec else ''} uruchomiony." if m else f"Minutnik na {sec} sekund."
+        if kind == "status":
+            on = [e["name"] for e in self.entities() if e["on"]]
+            return ("Włączone: " + ", ".join(on) + ".") if on else "Wszystko jest wyłączone."
         if kind == "lights" and intent["targets"]:
             ents = {e["id"]: e for e in self.devices.entities()}
             targets = [t for t in intent["targets"] if t not in self.devices.locked]
@@ -879,16 +1020,52 @@ class Hub:
                     errors += await self.devices.set_many(
                         [t], brightness=max(1, min(100, cur + intent["delta"])))
             else:
-                errors = await self.devices.set_many(targets, on=intent.get("on"), brightness=bri)
+                errors = await self.devices.set_many(targets, on=intent.get("on"), brightness=bri,
+                                                     temp=intent.get("temp"), color=intent.get("color"))
             if errors:
                 log.warning("Bledy urzadzen: %s", errors)
                 return "Część urządzeń nie odpowiada."
             return "Gotowe."
-        if self.cfg["gemini"]["api_key"]:
+        if self.llm.provider() == "claude":
+            return await self.llm.ask(text, self.llm_context()) or "Nie zrozumiałem polecenia."
+        if self.llm.provider() == "gemini" and self.cfg["gemini"]["api_key"]:
             return await self.ask_gemini(text)
         if kind == "lights":
             return "Nie znalazłem takiego urządzenia."
         return "Nie zrozumiałem polecenia."
+
+    def llm_context(self) -> str:
+        e = self.energy.brief() if self.energy else {}
+        return (f"Teraz: {datetime.now():%Y-%m-%d %H:%M} (Europe/Warsaw). Pogoda: {self.weather.spoken()} "
+                f"Moc teraz: {e.get('power_w', 'brak')} W.")
+
+    async def tool_call(self, name: str, args: dict) -> dict:
+        """Narzedzia dla modelu jezykowego (assistant.TOOLS)."""
+        en = assistant.Energy(self.energy, self.energy.tz) if self.energy else None
+        if name == "lista_urzadzen":
+            return {"urzadzenia": [{"id": e["id"], "nazwa": e["name"], "pokoj": e["room"], "rodzaj": e["kind"],
+                                    "wlaczone": e["on"], "zablokowane": e["protect"] == "lock",
+                                    "moc_w": e.get("power_w")} for e in self.entities()]}
+        if name == "ustaw_urzadzenie":
+            err = await self.devices.set_many([args["id"]], on=args.get("on"), brightness=args.get("brightness"),
+                                              temp=args.get("temp"), color=args.get("color"))
+            await self.broadcast()
+            return {"ok": not err, "bledy": err}
+        if name == "zuzycie_pradu":
+            if not en:
+                return {"blad": "pomiar prądu wyłączony"}
+            if args.get("okres") == "now":
+                return await en.power(args.get("ids") or [])
+            return await en.kwh(args.get("ids") or [], args.get("okres", "today"))
+        if name == "koszt_pradu":
+            if not en:
+                return {"blad": "pomiar prądu wyłączony"}
+            return await en.cost(args.get("ids") or [], args.get("okres", "month"))
+        if name == "minutnik":
+            t = self.timers.add(int(args["sekundy"]), str(args.get("nazwa") or "Minutnik"))
+            await self.broadcast()
+            return {"ok": True, "id": t["id"]}
+        raise ValueError(f"nieznane narzędzie {name}")
 
     async def ask_gemini(self, text: str) -> str:
         g = self.cfg["gemini"]
@@ -991,6 +1168,7 @@ class Hub:
                 log.exception("Kolektor pradu nie wystartowal")
                 self.energy = None
         app["tasks"] = [asyncio.create_task(self.timers.loop()), asyncio.create_task(self.poll_loop()),
+                        asyncio.create_task(self.inputs.loop()), asyncio.create_task(self.news.loop(self.session)),
                         asyncio.create_task(self.updater.loop(self.session)),
                         asyncio.create_task(self.weather_loop())]
         if self.cfg["voice"]["enabled"]:
@@ -1156,11 +1334,66 @@ def make_app(hub: Hub) -> web.Application:
         hub.listener.push_to_talk()
         return web.json_response({"ok": True})
 
+    @r.get("/api/inputs")
+    async def inputs_get(_):
+        await hub.inputs.list()
+        return web.json_response(dict(hub.inputs.status(), ok=True))
+
+    @r.put("/api/inputs")
+    async def inputs_put(request):
+        body = await request.json()
+        new = {}
+        if body.get("mode") in ("manual", "auto", "off"):
+            new["mode"] = body["mode"]
+        if isinstance(body.get("disabled"), list):
+            ts = {d["name"] for d in hub.inputs.devices if d["type"] == "touchscreen"}
+            new["disabled"] = [str(n)[:80] for n in body["disabled"] if str(n) not in ts][:20]
+        if "tablet_angle" in body:
+            new["tablet_angle"] = max(90, min(359, int(body["tablet_angle"])))
+        try:
+            hub.save_section("input", new)
+        except (ValueError, OSError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        await hub.inputs.apply()
+        return web.json_response(dict(hub.inputs.status(), ok=True))
+
+    @r.get("/api/news")
+    async def news_get(_):
+        if not hub.news.items and hub.news.cfg.get("enabled", True) and time.time() - hub.news.updated > 60:
+            hub.news.session = hub.news.session or hub.session
+            hub.news.updated = time.time()          # nie odpytuj kanalow przy kazdym odswiezeniu panelu
+            await hub.news.refresh()
+        return web.json_response(dict(hub.news.status(), ok=True))
+
+    @r.post("/api/news/refresh")
+    async def news_refresh(_):
+        if hub.news.session is None:
+            hub.news.session = hub.session
+        await hub.news.refresh()
+        return web.json_response(dict(hub.news.status(), ok=True))
+
+    @r.get("/api/news/article")
+    async def news_article(request):
+        try:
+            return web.json_response(dict(await hub.news.article(request.query.get("url", "")), ok=True))
+        except PermissionError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=403)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": f"Nie udało się pobrać artykułu: {exc}"}, status=502)
+
+    @r.post("/api/sound/test")
+    async def sound_test(_):
+        ok = await hub.apply_volume()
+        await hub.speaker.beep()
+        return web.json_response({"ok": True, "volume_set": ok})
+
     @r.post("/api/screen")
     async def screen(request):
         body = await request.json()
         if body.get("action") == "sleep":
             hub.screen_sleep()
+        elif body.get("action") == "dim":
+            hub.screen_dim()
         else:
             hub.screen_wake()
         if "brightness" in body:
@@ -1170,6 +1403,7 @@ def make_app(hub: Hub) -> web.Application:
     @r.post("/api/reload")
     async def reload(_):
         hub.devices.load()
+        hub.apply_prefs()
         await hub.devices.poll_all()
         await hub.broadcast()
         return web.json_response({"ok": True, "devices": len(hub.devices.devices),
@@ -1251,6 +1485,8 @@ def make_app(hub: Hub) -> web.Application:
             return web.json_response(dict(hub.save_settings(await request.json()), ok=True))
         except (ValueError, TypeError, OSError) as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        finally:
+            asyncio.create_task(hub.apply_volume())
 
     @r.post("/api/timers")
     async def timer_add(request):

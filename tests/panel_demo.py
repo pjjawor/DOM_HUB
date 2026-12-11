@@ -90,6 +90,60 @@ async def fake_github(path):
     raise RuntimeError(f"GitHub 404: {path}")
 
 
+RSS = """<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Wiadomości epoznan.pl</title>
+<item><title><![CDATA[Nowy tramwaj na Naramowicach. Zmiany w rozkładzie od poniedziałku]]></title>
+<link><![CDATA[https://example.test/news-1?rss=1]]></link><description><![CDATA[Od poniedziałku tramwaje pojadą częściej.]]></description>
+<pubDate>{d1}</pubDate><enclosure url="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzOTAgMjM0Ij48cmVjdCB3aWR0aD0iMzkwIiBoZWlnaHQ9IjIzNCIgZmlsbD0iIzNhNmVhNSIvPjxjaXJjbGUgY3g9IjMwMCIgY3k9IjYwIiByPSIzOCIgZmlsbD0iI2ZmZDI3YSIvPjxwYXRoIGQ9Ik0wIDE5MCBMMTIwIDExMCBMMjEwIDE3MCBMMjkwIDEyMCBMMzkwIDE4MCBWMjM0IEgwWiIgZmlsbD0iIzFkMmIzYSIvPjwvc3ZnPg==" type="image/jpeg" length="0"/></item>
+<item><title><![CDATA[Jarmark na Starym Rynku otwarty do 23 grudnia]]></title>
+<link><![CDATA[https://example.test/news-2?rss=1]]></link><description><![CDATA[]]></description>
+<pubDate>{d2}</pubDate><enclosure url="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzOTAgMjM0Ij48cmVjdCB3aWR0aD0iMzkwIiBoZWlnaHQ9IjIzNCIgZmlsbD0iI2E1NTYzYSIvPjxjaXJjbGUgY3g9IjMwMCIgY3k9IjYwIiByPSIzOCIgZmlsbD0iI2ZmZDI3YSIvPjxwYXRoIGQ9Ik0wIDE5MCBMMTIwIDExMCBMMjEwIDE3MCBMMjkwIDEyMCBMMzkwIDE4MCBWMjM0IEgwWiIgZmlsbD0iIzFkMmIzYSIvPjwvc3ZnPg==" type="image/jpeg" length="0"/></item>
+<item><title><![CDATA[Lech wygrywa 2:1 na stadionie w Poznaniu]]></title>
+<link><![CDATA[https://example.test/news-3?rss=1]]></link><pubDate>{d3}</pubDate></item>
+<item><title><![CDATA[Remont mostu Teatralnego: objazdy dla kierowców]]></title>
+<link><![CDATA[https://example.test/news-4?rss=1]]></link><pubDate>{d4}</pubDate></item>
+</channel></rss>"""
+ARTICLE = """<html><head><title>Nowy tramwaj - epoznan.pl</title><meta property="og:title" content="Nowy tramwaj na Naramowicach">
+<meta property="og:site_name" content="epoznan.pl"></head><body><nav><p>Menu menu menu menu menu menu menu menu</p></nav>
+<article><h1>Nowy tramwaj</h1><p>Od poniedziałku tramwaje linii 10 i 12 pojadą na Naramowice co dziesięć minut przez cały dzień.</p>
+<h2>Co się zmienia</h2><p>Miasto zapowiada też nowe przystanki przy ulicy Naramowickiej, które zostaną oddane do użytku w styczniu.</p>
+<p>Pasażerowie mogą sprawdzić rozkład w aplikacji i na stronie przewoźnika, który przygotował również mapę zmian.</p></article>
+<footer><p>Copyright stopka stopka stopka stopka stopka stopka</p></footer></body></html>"""
+XINPUT = {"Elan Touchscreen": [10, True], "AT Translated Set 2 keyboard": [13, True], "Elan Touchpad": [11, True]}
+
+
+async def fake_get(url, limit=3_000_000):
+    from email.utils import format_datetime
+    from datetime import datetime, timezone, timedelta
+    now = datetime.now(timezone.utc)
+    if url.endswith("/rss") or "rss/informacje" in url:
+        if "radiopoznan" in url:
+            raise RuntimeError("HTTP 503")
+        return RSS.format(**{f"d{i}": format_datetime(now - timedelta(minutes=20 * i)) for i in range(1, 5)})
+    if url.startswith("https://example.test/news-"):
+        return ARTICLE
+    raise RuntimeError(f"brak w atrapie: {url}")
+
+
+async def fake_xinput(*args):
+    if args[0] == "list":
+        lines = ["⎡ Virtual core pointer                    \tid=2\t[master pointer  (3)]",
+                 "⎜   ↳ Virtual core XTEST pointer              \tid=4\t[slave  pointer  (2)]",
+                 "⎜   ↳ Elan Touchscreen                        \tid=10\t[slave  pointer  (2)]",
+                 "⎜   ↳ Elan Touchpad                           \tid=11\t[slave  pointer  (2)]",
+                 "⎣ Virtual core keyboard                   \tid=3\t[master keyboard (2)]",
+                 "    ↳ Power Button                            \tid=6\t[slave  keyboard (3)]",
+                 "    ↳ AT Translated Set 2 keyboard            \tid=13\t[slave  keyboard (3)]"]
+        return 0, "\n".join(lines)
+    by_id = {v[0]: k for k, v in XINPUT.items()}
+    name = by_id.get(int(args[1]))
+    if args[0] == "list-props":
+        return 0, f"Device '{name}':\n\tDevice Enabled (185):\t{1 if XINPUT[name][1] else 0}\n"
+    if args[0] in ("enable", "disable"):
+        XINPUT[name][1] = args[0] == "enable"
+        return 0, ""
+    return 1, "?"
+
+
 def profile(dev, ts):
     """Wiarygodny profil mocy: lodowka cyklicznie, komputer wieczorem, piekarnik czasem, mikrofala w poludnie."""
     h = time.localtime(ts).tm_hour + time.localtime(ts).tm_min / 60
@@ -147,6 +201,8 @@ version_file = "{d / 'VERSION'}"
     h.weather.refresh = no_weather
     h.weather.data = WEATHER
     h.updater._get = fake_github
+    h.news._get = fake_get
+    h.inputs._run = fake_xinput
     app = hub.make_app(h)
     from aiohttp import web
     runner = web.AppRunner(app)

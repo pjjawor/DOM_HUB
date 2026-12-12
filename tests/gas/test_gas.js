@@ -2,7 +2,7 @@
 'use strict';
 const path = require('path');
 const assert = require('assert');
-const {Sheet, loadGas} = require('./gas_mock');
+const {Sheet, loadGas, makeDrive} = require('./gas_mock');
 const ROOT = path.resolve(__dirname, '..', '..');
 let ok = 0;
 const check = (c, m) => { assert.ok(c, m); ok++; console.log('  OK', m); };
@@ -71,41 +71,43 @@ g.post({secret: 'tajne', batch: 'b8', hour: [], min: [min(T0 + 300 * 5999, 'tuya
 check(M.rowsData(6).length === 6000 && M.get(6001, 4) === -1, '6000 wierszy, aktualizacja najnowszego w oknie bez dubla');
 check(I.get(5, 2) === sheets.reduce((s, x) => s + x.rows * x.cols, 0) && I.get(7, 2), 'licznik zajetych komorek i wersja w Info');
 
-console.log('klucze.gs');
-const K = new Sheet('Kopie', 2, 4);
-const k = loadGas(path.join(ROOT, 'sheets/klucze.gs'), [K], {DOMHUB_KEYS_SECRET: 'inne'});
+console.log('klucze.gs (pliki w folderze KLUCZE)');
+const D = makeDrive([['DomHub - klucze', 'x', 'application/vnd.google-apps.spreadsheet']]);
+const k = loadGas(path.join(ROOT, 'sheets/klucze.gs'), [], {DOMHUB_KEYS_SECRET: 'inne'}, {DriveApp: D.DriveApp});
+let n = 0; k.ctx.Utilities.formatDate = () => '2026-12-12_0100' + String(n++).padStart(2, '0');
 check(k.post({secret: 'tajne', action: 'load'}).ok === false, 'klucz arkusza zuzycia nie otwiera kopii kluczy');
 check(k.post({secret: 'inne', action: 'load'}).error === 'brak kopii', 'pusta kopia -> czytelny blad');
 const devs = [{id: 'bf1', name: 'KOMPUTER', key: 'abc'}, {id: 'bf2', name: 'LODÓWKA', key: 'def'}];
-check(k.post({secret: 'inne', action: 'save', devices: devs}).devices === 2, 'zapis kopii');
+let rk = k.post({secret: 'inne', action: 'save', devices: devs});
+check(rk.ok && rk.devices === 2 && rk.backup === 'devices-2026-12-12_010000.json', rk);
+const f1 = D.files.find((f) => f.name === rk.backup);
+check(f1 && f1.mime === 'application/json' && JSON.parse(f1.content)[1].key === 'def' && f1.content.includes('\n    '),
+  'plik devices-*.json w formacie wizarda (czytelny, do hubctl import-devices)');
 let l = k.post({secret: 'inne', action: 'load'});
-check(l.ok && l.devices.length === 2 && l.devices[1].key === 'def', 'odczyt kopii z kluczami');
-// limit 10 kopii: rozne ID kopii (atrapa formatDate daje sekundy, wiec podmieniamy)
-let n = 0; k.ctx.Utilities.formatDate = () => 'kopia-' + (n++);
+check(l.ok && l.devices.length === 2 && l.devices[1].key === 'def' && l.backup === rk.backup, 'odczyt najnowszej kopii');
+check(k.post({secret: 'inne', action: 'save', devices: []}).ok === false, 'pusta lista nie nadpisuje kopii');
 for (let i = 0; i < 12; i++) k.post({secret: 'inne', action: 'save', devices: [{id: 'bf' + i, name: 'X' + i, key: 'k'}]});
+const live = D.files.filter((f) => f.name.startsWith('devices-') && !f.trashed);
 l = k.post({secret: 'inne', action: 'load'});
-const ids = new Set(K.rowsData(4).map(x => x[1]));
-check(ids.size === 10 && l.devices[0].id === 'bf11', 'trzymane 10 ostatnich kopii, odczyt najnowszej');
+check(live.length === 10 && D.files.filter((f) => f.trashed).length === 3 && l.devices[0].id === 'bf11',
+  '10 najnowszych plików, starsze w koszu (do odzyskania), odczyt najnowszego');
+check(!D.files[0].trashed, 'arkusz w folderze nietknięty');
 
-// sejf i plik .txt z folderu KLUCZE (DriveApp)
-const plik = (name, mime, text, t) => ({getName: () => name, getMimeType: () => mime, isTrashed: () => false,
-  getLastUpdated: () => new Date(t), getSize: () => text.length, getBlob: () => ({getDataAsString: () => text})});
-const folder = (files) => ({getFiles: () => { let i = 0; return {hasNext: () => i < files.length, next: () => files[i++]}; }});
-let files = [];
-const drive = {getFileById: () => ({getParents: () => { let i = 0; const f = [folder(files)]; return {hasNext: () => i < f.length, next: () => f[i++]}; }})};
-const K2 = new Sheet('Kopie', 2, 4);
-const k2 = loadGas(path.join(ROOT, 'sheets/klucze.gs'), [K2], {DOMHUB_KEYS_SECRET: 'inne'}, {DriveApp: drive});
-check(k2.post({secret: 'inne', action: 'sekrety'}).ok === false, 'brak .txt -> czytelny blad');
-files = [plik('DomHub - klucze', 'application/vnd.google-apps.spreadsheet', 'x', 1),
-         plik('stary.txt', 'text/plain', 'stare', 1000), plik('secrets.txt', 'text/plain', 'Access ID: abc', 2000)];
-let sx = k2.post({secret: 'inne', action: 'sekrety'});
-check(sx.ok && sx.name === 'secrets.txt' && sx.text === 'Access ID: abc', 'najnowszy .txt z folderu arkusza');
-check(k2.post({secret: 'zle', action: 'sekrety'}).ok === false, 'sekrety tylko z kluczem');
-check(k2.post({secret: 'inne', action: 'sejf_wczytaj'}).ok === false, 'brak sejfu -> blad');
-check(k2.post({secret: 'inne', action: 'sejf_zapisz', sejf: {jawne: 'x'}}).ok === false, 'odrzuca blok bez szyfrogramu');
+// plik .txt z danymi chmury i sejf.json
+check(k.post({secret: 'inne', action: 'sekrety'}).ok === false, 'brak .txt -> czytelny blad');
+D.folder.createFile('stary.txt', 'stare', 'text/plain');
+D.folder.createFile('secrets.txt', 'Access ID: abc', 'text/plain');
+let sx = k.post({secret: 'inne', action: 'sekrety'});
+check(sx.ok && sx.name === 'secrets.txt' && sx.text === 'Access ID: abc', 'najnowszy .txt z folderu (nie kopie .json)');
+check(k.post({secret: 'zle', action: 'sekrety'}).ok === false, 'sekrety tylko z kluczem');
+check(k.post({secret: 'inne', action: 'sejf_wczytaj'}).ok === false, 'brak sejfu -> blad');
+check(k.post({secret: 'inne', action: 'sejf_zapisz', sejf: {jawne: 'x'}}).ok === false, 'odrzuca blok bez szyfrogramu');
 const sejf = {v: 1, salt: 'cw==', nonce: 'bg==', ct: 'Y3Q=', region: 'eu'};
-check(k2.post({secret: 'inne', action: 'sejf_zapisz', sejf}).ok, 'zapis sejfu');
-sx = k2.post({secret: 'inne', action: 'sejf_wczytaj'});
-check(sx.ok && sx.sejf.ct === 'Y3Q=' && k2.ss.getSheetByName('Sejf'), 'odczyt sejfu z zakladki Sejf');
+check(k.post({secret: 'inne', action: 'sejf_zapisz', sejf}).ok, 'zapis sejf.json');
+check(k.post({secret: 'inne', action: 'sejf_zapisz', sejf: Object.assign({}, sejf, {ct: 'Tk9XWQ=='})}).ok, 'nadpisanie sejfu');
+sx = k.post({secret: 'inne', action: 'sejf_wczytaj'});
+check(sx.ok && sx.sejf.ct === 'Tk9XWQ==' && D.files.filter((f) => f.name === 'sejf.json').length === 1,
+  'jeden plik sejf.json z najnowszą zawartością');
+check(k.post({secret: 'inne', action: 'load'}).devices[0].id === 'bf11', 'sejf i .txt nie mylą się z kopiami kluczy');
 
 console.log(`\nWSZYSTKO OK: ${ok} sprawdzen`);

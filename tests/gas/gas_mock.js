@@ -83,4 +83,26 @@ function loadGas(file, sheets, props, extra) {
   return {ctx, ss, post: (body) => JSON.parse(ctx.doPost({postData: {contents: JSON.stringify(body)}}).text)};
 }
 
-module.exports = {Sheet, loadGas};
+// Atrapa Dysku: jeden folder (ten, w ktorym lezy arkusz), pliki w pamieci, czas rosnie o 1 s na zmiane.
+function makeDrive(initial) {
+  let clock = Date.parse('2026-12-12T00:00:00Z');
+  const files = [];
+  const mk = (name, content, mime) => {
+    const f = {name, content: String(content), mime: mime || 'text/plain', updated: new Date(clock += 1000), trashed: false,
+      getName() { return this.name; }, getMimeType() { return this.mime; }, isTrashed() { return this.trashed; },
+      getLastUpdated() { return this.updated; }, getSize() { return Buffer.byteLength(this.content); },
+      getBlob() { const c = this.content; return {getDataAsString: () => c}; },
+      setContent(c) { this.content = String(c); this.updated = new Date(clock += 1000); return this; },
+      setTrashed(t) { this.trashed = !!t; return this; }};
+    files.push(f); return f;
+  };
+  (initial || []).forEach(([n, c, m]) => mk(n, c, m));
+  const folder = {
+    getFiles() { let i = 0; const list = files.slice(); return {hasNext: () => i < list.length, next: () => list[i++]}; },
+    createFile: mk,
+  };
+  const DriveApp = {getFileById: () => ({getParents: () => { let i = 0; return {hasNext: () => i < 1, next: () => { i++; return folder; }}; }})};
+  return {DriveApp, files, folder};
+}
+
+module.exports = {Sheet, loadGas, makeDrive};

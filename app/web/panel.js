@@ -1524,7 +1524,7 @@ function bindEyes(root) {
 /* --- nowe urzadzenia Tuya: sejf z danymi chmury i szukanie ------------------ */
 const TUYA_SOURCES = [
   ['drive', '📄', 'Plik na Dysku Google', 'Plik .txt z Access ID i Secret w folderze DOMHUB → KLUCZE.'],
-  ['sheet', '🗄️', 'Kopia sejfu z arkusza', 'Po ponownej instalacji: wystarczy hasło, które ustawiłeś wcześniej.'],
+  ['sheet', '🗄️', 'Kopia sejfu z Dysku', 'Po ponownej instalacji: plik sejf.json z folderu KLUCZE i hasło, które ustawiłeś wcześniej.'],
   ['manual', '⌨️', 'Wpiszę ręcznie', 'Access ID, Access Secret i region z iot.tuya.com (wygodniej z komputera).'],
 ];
 function fmtWhen(iso) {
@@ -1549,10 +1549,10 @@ function tuyaChooseSource(st, again) {
   h += '<div class="types tuya-src">' + TUYA_SOURCES.map(([k, e, t, d]) => {
     const off = (k === 'drive' || k === 'sheet') && !st.keys_sheet;
     return '<button data-src="' + k + '"' + (off ? ' disabled' : '') + '><span class="e">' + e + '</span><span><b>' + esc(t) + '</b><span>' +
-      esc(off ? 'Wymaga arkusza „DomHub – klucze” (hubctl keys-status).' : d) + '</span></span></button>';
+      esc(off ? 'Wymaga połączenia z Dyskiem (skrypt „DomHub – klucze”, hubctl sheet-setup).' : d) + '</span></span></button>';
   }).join('') + '</div>';
   h += '<div class="info-box">Dane chmury pozwalają sterować urządzeniami przez internet, dlatego DomHub trzyma je tylko zaszyfrowane ' +
-    '(na Chromebooku i jako kopię w arkuszu kluczy). <b>Hasła nie zapisuję nigdzie</b> — bez niego nie dodasz urządzeń, ale te, które już masz, działają dalej.</div>';
+    '(na Chromebooku i jako plik sejf.json w folderze KLUCZE). <b>Hasła nie zapisuję nigdzie</b> — bez niego nie dodasz urządzeń, ale te, które już masz, działają dalej.</div>';
   showModal('Dodawanie urządzeń — sejf', h, '<button class="btn" data-close>Anuluj</button>');
   document.querySelectorAll('#modal [data-src]').forEach((b) => b.addEventListener('click', () => tuyaSetupForm(st, b.dataset.src)));
 }
@@ -1588,7 +1588,7 @@ function tuyaSetupForm(st, src) {
     if (!res.ok) { btn.disabled = false; btn.textContent = 'Zapisz sejf'; $('tuya-msg').innerHTML = tuyaError(res); return; }
     const fresh = await api('/api/tuya/cloud');
     tuyaSearchView(fresh, '<div class="ok-box">✅ Sejf zapisany' + (res.file ? ' (dane z pliku ' + esc(res.file) + ')' : '') + '.' +
-      (res.sheet_saved ? ' Zaszyfrowana kopia jest też w arkuszu kluczy.' : res.sheet_error ? ' Kopii w arkuszu nie udało się zapisać: ' + esc(res.sheet_error) : '') +
+      (res.sheet_saved ? ' Zaszyfrowana kopia (sejf.json) jest też w folderze KLUCZE.' : res.sheet_error ? ' Kopii na Dysku nie udało się zapisać: ' + esc(res.sheet_error) : '') +
       (src === 'drive' ? '<br>Jawny plik .txt możesz teraz usunąć z Dysku — DomHub już go nie potrzebuje.' : '') + '</div>');
   };
 }
@@ -1632,8 +1632,8 @@ function tuyaResult(res) {
   if (res.updated.length) h += '<div class="info-box">🔑 Odświeżone klucze: <b>' + esc(res.updated.join(', ')) + '</b></div>';
   if (res.no_ip.length) h += '<div class="info-box">📡 Nie odpowiedziały w skanie (DomHub poszuka ich sam przy połączeniu; jeśli nie zadziałają, sprawdź czy są włączone): <b>' + esc(res.no_ip.join(', ')) + '</b></div>';
   if (res.missing.length) h += '<div class="info-box">ℹ️ Nie ma ich już w aplikacji Tuya (zostawiłem w DomHub): <b>' + esc(res.missing.join(', ')) + '</b></div>';
-  h += '<div class="stat small"><div><span>Urządzeń razem</span><b>' + res.total + '</b></div><div><span>Kopia kluczy w arkuszu</span><b>' +
-    (res.backup ? 'zapisana' : res.backup_error ? '<span class="bad-t">błąd: ' + esc(res.backup_error) + '</span>' : res.changed ? 'arkusz niepodłączony' : 'bez zmian') + '</b></div></div>';
+  h += '<div class="stat small"><div><span>Urządzeń razem</span><b>' + res.total + '</b></div><div><span>Kopia kluczy na Dysku</span><b>' +
+    (res.backup ? 'zapisana' : res.backup_error ? '<span class="bad-t">błąd: ' + esc(res.backup_error) + '</span>' : res.changed ? 'Dysk niepodłączony' : 'bez zmian') + '</b></div></div>';
   if (res.added.length) h += '<div class="info-box">' + (res.added.some((a) => a.category === 'cz' || a.category === 'pc') ? 'Nowe gniazdka mają ochronę <b>„pytaj”</b>. ' : '') +
     'Nazwę, pokój (do poleceń głosowych) i ochronę zmienisz w <b>Urządzenia i ochrona</b>.</div>';
   showModal('Dodawanie urządzeń — wynik', h, (res.added.length ? '<button class="btn" id="tc-prefs">Urządzenia i ochrona</button><span style="flex:1"></span>' : '') +

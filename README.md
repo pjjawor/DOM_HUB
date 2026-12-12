@@ -61,18 +61,20 @@ hubctl import-devices /tmp/devices.json      # na Chromebooku
 
 ## Nowe urządzenia bez konsoli
 
-Raz zakładasz **sejf**: dane projektu iot.tuya.com (Access ID, Access Secret, region) zaszyfrowane Twoim hasłem (scrypt + AES-GCM). Źródło do wyboru: plik `.txt` w folderze DOMHUB → KLUCZE na Dysku Google, kopia sejfu z arkusza „DomHub – klucze” (po reinstalacji) albo ręczne wpisanie. Hasła DomHub nie zapisuje nigdzie; zaszyfrowana kopia sejfu trafia też do arkusza kluczy.
+Raz zakładasz **sejf**: dane projektu iot.tuya.com (Access ID, Access Secret, region) zaszyfrowane Twoim hasłem (scrypt + AES-GCM). Źródło do wyboru: plik `.txt` w folderze DOMHUB → KLUCZE na Dysku Google, plik `sejf.json` z tego samego folderu (po reinstalacji) albo ręczne wpisanie. Hasła DomHub nie zapisuje nigdzie; zaszyfrowany `sejf.json` trafia też do folderu KLUCZE.
 
 Potem nowe urządzenie dodajesz tak:
 1. Parujesz je w aplikacji **Tuya Smart** na telefonie.
 2. W panelu: **⚙ → Dodaj urządzenia**, wpisujesz hasło (klawiatura ekranowa) i dotykasz **Szukaj nowych**.
-3. DomHub pobiera z chmury klucze lokalne (jak `tinytuya wizard`), szuka urządzeń w sieci (IP, wersja protokołu), dopisuje je do `devices.json` (Twoje nazwy zostają), robi kopię kluczy w arkuszu i od razu pokazuje kafelek. Prąd liczy się sam.
+3. DomHub pobiera z chmury klucze lokalne (jak `tinytuya wizard`), szuka urządzeń w sieci (IP, wersja protokołu), dopisuje je do `devices.json` (Twoje nazwy zostają), zapisuje kopię kluczy w folderze KLUCZE i od razu pokazuje kafelek. Prąd liczy się sam.
 
 Gdy urządzenie po ponownym sparowaniu odrzuca klucz, panel pokazuje „🔑 … nie przyjmuje klucza” z przyciskiem **Napraw**. Po złym haśle 5 razy z rzędu szukanie blokuje się na 15 minut.
 
 Warunki: konto aplikacji musi być połączone z projektem (iot.tuya.com → Devices → Link Tuya App Account), a darmowy okres usługi IoT Core trzeba co kilka miesięcy przedłużać (Cloud → Cloud Services → IoT Core → Extend Trial Period; panel podpowie przy błędzie). Urządzenia już dodane działają bez chmury. W konsoli to samo robią `hubctl tuya-cloud-setup` i `hubctl tuya-sync`.
 
-Po założeniu sejfu jawny plik `.txt` z Dysku można usunąć. Arkusz kluczy potrzebuje przy wdrożeniu zgody na dostęp do Dysku (akcja `sekrety` czyta tylko najnowszy plik `.txt` z folderu arkusza).
+Po założeniu sejfu jawny plik `.txt` z Dysku można usunąć. Skrypt kluczy potrzebuje przy wdrożeniu zgody na dostęp do Dysku: pisze i czyta tylko w folderze KLUCZE.
+
+**Kopie kluczy na Dysku.** W folderze KLUCZE leżą pliki `devices-RRRR-MM-DD_GGMMSS.json` (10 najnowszych, starsze idą do kosza Dysku) i zaszyfrowany `sejf.json`. Kopia robi się sama po `hubctl import-devices`, `hubctl tuya-wizard` i po „Szukaj nowych” w panelu; ręcznie: `hubctl keys-backup`. Po reinstalacji: `hubctl sheet-setup` (połączenie z Dyskiem), potem `hubctl keys-restore`. Plik z kopii działa też bez DomHub: `hubctl import-devices` albo tinytuya na Windowsie. Niezależną kopię trzymaj dalej na komputerze (`C:\domhub`), bo Dysk to to samo konto Google.
 
 ## Aktualizacja
 

@@ -4,9 +4,9 @@ Jak to dziala:
   1. Dane projektu iot.tuya.com (Access ID, Access Secret, region) leza w "sejfie": pliku zaszyfrowanym
      haslem Piotra (scrypt -> klucz 256 bit, AES-GCM). Haslo nie jest nigdzie zapisywane, wpisuje sie je
      w panelu przy kazdym dodawaniu urzadzen. Kopia sejfu (dalej zaszyfrowana) trafia do arkusza
-     "DomHub - klucze", wiec po reinstalacji wystarczy haslo.
+     KLUCZE na Dysku (plik sejf.json przez skrypt arkusza "DomHub - klucze"), wiec po reinstalacji wystarczy haslo.
   2. Sejf zaklada sie raz: z pliku .txt w folderze KLUCZE na Dysku (przez Apps Script arkusza kluczy),
-     z kopii w arkuszu albo wpisujac dane recznie.
+     z kopii sejf.json albo wpisujac dane recznie.
   3. "Szukaj nowych": chmura Tuya zwraca liste urzadzen z kluczami lokalnymi (to samo co tinytuya wizard),
      skan sieci dopisuje IP i wersje protokolu, devices.json jest scalany (nazwy zmienione recznie
      zostaja), kopia kluczy idzie do arkusza, usluga wczytuje urzadzenia ponownie.
@@ -307,7 +307,7 @@ class TuyaCloud:
         self.fails: list[float] = []
         self.busy = False
 
-    # --- arkusz "DomHub - klucze" ---------------------------------------------
+    # --- skrypt kluczy (pliki w folderze KLUCZE) ---------------------------------------------
     def keys_ready(self) -> bool:
         return bool(self.keys.get("url") and self.keys.get("secret"))
 
@@ -318,7 +318,7 @@ class TuyaCloud:
         except SystemExit as exc:          # keysync zglasza bledy przez SystemExit (CLI)
             raise TuyaCloudError(str(exc), "sheet") from None
         except Exception as exc:  # noqa: BLE001
-            raise TuyaCloudError(f"Arkusz kluczy nie odpowiada: {exc}", "sheet") from None
+            raise TuyaCloudError(f"Skrypt kluczy na Dysku nie odpowiada: {exc}", "sheet") from None
 
     # --- blokada po zlych haslach ---------------------------------------------
     def blocked(self) -> int:
@@ -377,17 +377,17 @@ class TuyaCloud:
         password = body.get("password") or ""
         if source == "sheet":
             if not self.keys_ready():
-                raise TuyaCloudError("Arkusz kluczy nie jest skonfigurowany ([keys] w config.toml).", "sheet")
+                raise TuyaCloudError("Kopia na Dysku nie jest skonfigurowana ([keys] w config.toml, hubctl sheet-setup).", "sheet")
             blob = (self.keys_call({"action": "sejf_wczytaj"}) or {}).get("sejf")
             if not isinstance(blob, dict):
-                raise TuyaCloudError("W arkuszu kluczy nie ma kopii sejfu.", "sheet")
+                raise TuyaCloudError("W folderze KLUCZE nie ma pliku sejf.json.", "sheet")
             creds = check_creds(self._open(blob, password))
             self._save_vault(blob)
             return {"ok": True, "region": creds["region"], "source": source, "sheet_saved": True}
         check_password(password, body.get("password2"))
         if source == "drive":
             if not self.keys_ready():
-                raise TuyaCloudError("Arkusz kluczy nie jest skonfigurowany ([keys] w config.toml), "
+                raise TuyaCloudError("Kopia na Dysku nie jest skonfigurowana ([keys] w config.toml, hubctl sheet-setup), "
                                      "więc DomHub nie ma dostępu do Dysku.", "sheet")
             res = self.keys_call({"action": "sekrety"}) or {}
             found = parse_secrets_txt(res.get("text") or "")

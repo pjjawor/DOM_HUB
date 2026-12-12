@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""DomHub - kopia kluczy Tuya (devices.json) w osobnym arkuszu Google "DomHub – klucze".
+"""DomHub - kopia kluczy Tuya (devices.json) jako pliki w folderze KLUCZE na Dysku (skrypt arkusza "DomHub – klucze").
 
-    python3 keysync.py backup    wyslij /etc/domhub/devices.json do arkusza kluczy
+Kazda kopia to plik devices-RRRR-MM-DD_GGMMSS.json (format tinytuya wizard), trzymane 10 najnowszych.
+Kopia robi sie sama po: hubctl import-devices, hubctl tuya-wizard, "Szukaj nowych" w panelu (tuya_cloud.py).
+
+    python3 keysync.py backup    wyslij /etc/domhub/devices.json do folderu KLUCZE
     python3 keysync.py restore   pobierz najnowsza kopie i zapisz devices.json (stary -> .bak)
-    python3 keysync.py status    czy kopia jest skonfigurowana i co jest w arkuszu
+    python3 keysync.py status    czy kopia jest skonfigurowana i jaka jest najnowsza
 
 Konfiguracja w /etc/domhub/config.toml:
     [keys]
@@ -43,9 +46,9 @@ def call(keys: dict, payload: dict, timeout: int = 60) -> dict:
     try:
         data = json.loads(text)
     except ValueError:
-        raise SystemExit(f"Arkusz kluczy nie zwrocil JSON (zle wdrozenie Web App?): {text[:200]}") from None
+        raise SystemExit(f"Skrypt kluczy nie zwrocil JSON (zle wdrozenie Web App?): {text[:200]}") from None
     if not data.get("ok"):
-        raise SystemExit(f"Arkusz kluczy odrzucil zadanie: {data.get('error')}")
+        raise SystemExit(f"Skrypt kluczy odrzucil zadanie: {data.get('error')}")
     return data
 
 
@@ -60,7 +63,7 @@ def restore(keys: dict, devices_file: Path) -> dict:
     data = call(keys, {"action": "load"})
     devices = data.get("devices") or []
     if not devices or not all(isinstance(d, dict) and d.get("id") and d.get("key") for d in devices):
-        raise SystemExit("Kopia w arkuszu jest pusta albo uszkodzona - nic nie zmieniam")
+        raise SystemExit("Najnowsza kopia w folderze KLUCZE jest pusta albo uszkodzona - nic nie zmieniam")
     if devices_file.exists():
         bak = devices_file.with_suffix(".json.bak")
         bak.write_bytes(devices_file.read_bytes())
@@ -77,7 +80,7 @@ def main(argv: list[str]) -> int:
     keys, devices_file = load_cfg()
     if cmd == "backup":
         r = backup(keys, devices_file)
-        print(f"Kopia kluczy zapisana w arkuszu: {r.get('devices')} urzadzen (kopia {r.get('backup')})")
+        print(f"Kopia kluczy zapisana w folderze KLUCZE: {r.get('backup')} ({r.get('devices')} urzadzen)")
     elif cmd == "restore":
         r = restore(keys, devices_file)
         print(f"Przywrocono {len(r['devices'])} urzadzen z kopii {r.get('backup')} ({r.get('saved_at')}) do {devices_file}")

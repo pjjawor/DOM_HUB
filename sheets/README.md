@@ -5,7 +5,7 @@ Na Dysku Google, w folderze **PJ_AI_PROJECTS → DOMHUB**:
 | Folder | Plik | Skrypt z tego repo | Tajny klucz (Właściwości skryptu) |
 |---|---|---|---|
 | `ARKUSZ` | **DomHub – zużycie prądu**: główny panel z kosztami | `sheets/odbior.gs` | `DOMHUB_SECRET` |
-| `KLUCZE` | **DomHub – klucze**: kopia `devices.json` (klucze Tuya) | `sheets/klucze.gs` | `DOMHUB_KEYS_SECRET` (inny!) |
+| `KLUCZE` | **DomHub – klucze**: arkusz tylko jako miejsce skryptu; kopie leżą obok jako pliki `devices-….json` i `sejf.json` | `sheets/klucze.gs` | `DOMHUB_KEYS_SECRET` (inny!) |
 
 Arkusze są już utworzone, zakładki i formuły są gotowe. Do zrobienia zostaje wklejenie dwóch skryptów i ich wdrożenie (ok. 10 minut). Tego nie da się zrobić za Ciebie, bo Google wymaga zgody właściciela konta.
 
@@ -42,7 +42,12 @@ Polecenie wypisze dwa wygenerowane tajne klucze. Potem zapyta o dwa adresy i spr
 5. Google poprosi o autoryzację. Wybierz swoje konto. Na ekranie „Google nie zweryfikował tej aplikacji” kliknij **Zaawansowane → Przejdź do… (niebezpieczne)**. To Twój własny skrypt.
 6. Skopiuj **adres aplikacji internetowej**, kończący się na `/exec`, i wklej go w `hubctl sheet-setup`.
 
-**2. Arkusz kluczy:** to samo w **DomHub – klucze** z plikiem [`klucze.gs`](klucze.gs) i właściwością `DOMHUB_KEYS_SECRET` (drugi klucz). Przy pierwszym uruchomieniu Google poprosi też o zgodę na **dostęp do Dysku**: skrypt czyta wtedy tylko najnowszy plik `.txt` z folderu KLUCZE, żeby DomHub mógł raz założyć sejf z danymi chmury Tuya (⚙ → Dodaj urządzenia). Zakładka **Sejf** trzyma te dane wyłącznie zaszyfrowane Twoim hasłem. Jeśli wkleiłeś wcześniejszą wersję skryptu, wklej nową i zrób **Wdróż → Zarządzaj wdrożeniami → Edytuj → Nowa wersja** (adres zostaje ten sam).
+**2. Arkusz kluczy:** to samo w **DomHub – klucze** z plikiem [`klucze.gs`](klucze.gs) i właściwością `DOMHUB_KEYS_SECRET` (drugi klucz). Przy pierwszym uruchomieniu Google poprosi też o zgodę na **dostęp do Dysku**. Skrypt pisze i czyta tylko w folderze, w którym leży arkusz (KLUCZE):
+- `devices-RRRR-MM-DD_GGMMSS.json` – kopie kluczy w formacie tinytuya wizard, 10 najnowszych (starsze do kosza). Kopia robi się sama po `hubctl import-devices`, `hubctl tuya-wizard` i „Szukaj nowych” w panelu; ręcznie `hubctl keys-backup`, stan `hubctl keys-status`, przywrócenie po reinstalacji `hubctl keys-restore`.
+- `sejf.json` – dane projektu Tuya zaszyfrowane Twoim hasłem (skrypt nie umie ich odczytać).
+- najnowszy Twój plik `.txt` – czytany tylko raz, żeby założyć sejf (⚙ → Dodaj urządzenia); potem można go usunąć.
+
+Arkusz zostaje pusty, służy tylko jako miejsce dla skryptu. Ręcznie wrzucony `devices.json` w tym folderze nie jest już potrzebny. Jeśli wkleiłeś wcześniejszą wersję skryptu, wklej nową i zrób **Wdróż → Zarządzaj wdrożeniami → Edytuj → Nowa wersja** (adres zostaje ten sam).
 
 Po zapisaniu `hubctl sheet-setup` restartuje usługę. Pierwsze dane pojawią się w arkuszu po ok. 30 s, potem co 5 minut. Kopię kluczy zrób od razu: `hubctl keys-backup`.
 

@@ -3,12 +3,12 @@
 'use strict';
 const http = require('http');
 const path = require('path');
-const {Sheet, loadGas} = require('./gas_mock');
+const {Sheet, loadGas, makeDrive} = require('./gas_mock');
 const [port, secret] = [Number(process.argv[2] || 18765), process.argv[3] || 'tajne'];
 const sheets = [new Sheet('Pulpit', 60, 12), new Sheet('Godziny', 2, 12), new Sheet('5 minut', 2, 6), new Sheet('Urządzenia', 30, 7), new Sheet('Info', 30, 2)];
 const g = loadGas(path.resolve(__dirname, '..', '..', 'sheets/odbior.gs'), sheets, {DOMHUB_SECRET: secret});
-const kopie = new Sheet('Kopie', 2, 4);
-const k = loadGas(path.resolve(__dirname, '..', '..', 'sheets/klucze.gs'), [kopie], {DOMHUB_KEYS_SECRET: secret + '-klucze'});
+const drive = makeDrive([['DomHub - klucze', 'x', 'application/vnd.google-apps.spreadsheet']]);
+const k = loadGas(path.resolve(__dirname, '..', '..', 'sheets/klucze.gs'), [], {DOMHUB_KEYS_SECRET: secret + '-klucze'}, {DriveApp: drive.DriveApp});
 const answers = new Map(); let n = 0;
 http.createServer((req, res) => {
   let body = '';

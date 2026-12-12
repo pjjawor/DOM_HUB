@@ -2,8 +2,9 @@
 
 - Repo jest PUBLICZNE. Nigdy nie commituj sekretow: devices.json (klucze Tuya), config.toml, hasel Wi-Fi,
   klucza Gemini, sheet_secret. Sekrety zyja tylko na Chromebooku w /etc/domhub. Pilnuje tego .gitignore i CI.
-- Kopia kluczy Tuya: osobny arkusz Google "DomHub - klucze" z wlasnym Apps Script i wlasnym tajnym kluczem.
-  Nigdy w glownym arkuszu z kosztami (ten bywa udostepniany i czyta go Claude). Claude nie czyta arkusza kluczy.
+- Kopia kluczy Tuya: pliki devices-*.json i sejf.json w folderze KLUCZE, pisane przez Apps Script osobnego arkusza
+  "DomHub - klucze" (wlasny tajny klucz).
+  Nigdy w glownym arkuszu z kosztami (ten bywa udostepniany i czyta go Claude). Claude nie czyta folderu KLUCZE.
 - Stan projektu, decyzje i architektura: plik 00-ustalenia-projektu.md w projekcie claude.ai
   "DomHub - Chromebook i zuzycie pradu". Kontrakt paczki do Apps Script: KOLEKTOR.md.
 - Zasady: Chromebook mierzy (parametry fizyczne), arkusz Google interpretuje (zlotowki). Bez dodatkowego serwera.
@@ -22,8 +23,8 @@
 - Glos: slowa budzace w wake.py (Mochi -> polskie warianty ze slownika Vosk, fraza z brakujacym slowem nie wchodzi do
   gramatyki); mikrofon/glosnik w audio.py ("auto" = USB, gdy podlaczony; glosnik przez wpctl set-default).
 - Nowe urzadzenia Tuya: tuya_cloud.py - sejf (scrypt + AES-GCM) z Access ID/Secret, haslo wpisywane przy kazdym
-  szukaniu (klawiatura ekranowa w panelu), kopia sejfu i devices.json w arkuszu kluczy. Plik .txt z Dysku tylko do
-  zalozenia sejfu (akcja "sekrety" w klucze.gs). Claude nie czyta tego pliku ani arkusza kluczy.
+  szukaniu (klawiatura ekranowa w panelu), kopia sejf.json i devices-*.json w folderze KLUCZE. Plik .txt z Dysku tylko do
+  zalozenia sejfu (akcja "sekrety" w klucze.gs). Claude nie czyta tego pliku ani folderu KLUCZE.
 - Wyglad: motywy w panel.css (body[data-theme]), czcionki OFL w app/web/fonts; motyw zapisany w panel.json -> theme.
 - Dostep zdalny: osobny port [remote] (8443, HTTPS, logowanie); kiosk 127.0.0.1:8080 bez hasla. O logowaniu decyduje
   port, nie IP. Haslo tylko jako skrot scrypt. Opis: docs/ZDALNY-DOSTEP.md. Krotka instalacja: docs/i (GitHub Pages).

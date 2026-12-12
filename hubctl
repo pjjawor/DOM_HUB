@@ -24,7 +24,7 @@ try: r=json.load(sys.stdin)
 except Exception: print("Usluga nie odpowiada"); sys.exit(1)
 if not r.get("ok"): print("BLAD:", r.get("error")); sys.exit(1)
 if "added" not in r:
-    print("Sejf zapisany (region %s)%s" % (r.get("region"), ", kopia w arkuszu kluczy" if r.get("sheet_saved") else "")); sys.exit(0)
+    print("Sejf zapisany (region %s)%s" % (r.get("region"), ", kopia sejf.json w folderze KLUCZE" if r.get("sheet_saved") else "")); sys.exit(0)
 print("Dodano:", ", ".join("%s (%s)" % (a["name"], a.get("ip") or "bez IP") for a in r["added"]) or "nic nowego")
 if r["updated"]: print("Odswiezone klucze:", ", ".join(r["updated"]))
 if r["no_ip"]: print("Bez IP ze skanu:", ", ".join(r["no_ip"]))
@@ -62,7 +62,7 @@ for x in s["devices"]:
 # automatyczna kopia kluczy po zmianie devices.json (tylko gdy [keys] jest skonfigurowane)
 keys_auto() {
   grep -qE '^\s*url\s*=\s*"https' <(sed -n '/^\[keys\]/,/^\[/p' "$CFG" 2>/dev/null) || return 0
-  "$PY" /opt/domhub/app/keysync.py backup || echo "UWAGA: kopia kluczy do arkusza nie powiodla sie (hubctl keys-backup)"
+  "$PY" /opt/domhub/app/keysync.py backup || echo "UWAGA: kopia kluczy na Dysk nie powiodla sie (hubctl keys-backup)"
 }
 
 usage() {
@@ -94,8 +94,8 @@ hubctl - DomHub
     hubctl import-devices P  wgraj devices.json (klucze) przyniesiony z komputera, np. /tmp/devices.json
     hubctl tuya-wizard       pobranie kluczy lokalnych z konta Tuya (tworzy devices.json)
     hubctl tuya-scan         skan sieci w poszukiwaniu urzadzen Tuya
-    hubctl keys-backup       kopia devices.json do arkusza "DomHub - klucze" (robi sie tez sama po imporcie)
-    hubctl keys-restore      przywroc devices.json z arkusza kluczy (np. po reinstalacji)
+    hubctl keys-backup       kopia devices.json do folderu KLUCZE na Dysku (robi sie sama po imporcie i szukaniu)
+    hubctl keys-restore      przywroc devices.json z najnowszej kopii w KLUCZE (np. po reinstalacji)
     hubctl keys-status       stan kopii kluczy
     hubctl tuya-cloud-setup  sejf z danymi chmury Tuya (Access ID/Secret) zaszyfrowany Twoim haslem (lub w panelu)
     hubctl tuya-sync         szukaj nowych urzadzen w chmurze Tuya i w sieci (pyta o haslo sejfu; lub w panelu)
@@ -184,7 +184,7 @@ print("IP:", s["ip"])' ;;
     post /api/reload '{}'
     keys_auto ;;
   tuya-cloud-setup)
-    echo "Skad wziac Access ID i Secret?  1) plik .txt w folderze KLUCZE na Dysku  2) kopia sejfu z arkusza  3) wpisze recznie"
+    echo "Skad wziac Access ID i Secret?  1) plik .txt w folderze KLUCZE na Dysku  2) sejf.json z folderu KLUCZE  3) wpisze recznie"
     read -r -p "Wybor [1]: " w; w="${w:-1}"
     case "$w" in 1) src=drive;; 2) src=sheet;; 3) src=manual;; *) echo "Nieznany wybor"; exit 1;; esac
     key=""; sec=""; reg="eu"

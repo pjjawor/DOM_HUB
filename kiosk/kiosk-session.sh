@@ -36,10 +36,10 @@ while true; do
     "$PROFILE/Default/Preferences" 2>/dev/null
   chromium --kiosk --app="$URL" --user-data-dir="$PROFILE" \
     --no-first-run --noerrdialogs --disable-infobars --disable-session-crashed-bubble \
-    --disable-translate --disable-features=Translate,TranslateUI \
+    --disable-translate --disable-features=Translate,TranslateUI,Vulkan \
     --overscroll-history-navigation=0 --disable-pinch --touch-events=enabled \
     --autoplay-policy=no-user-gesture-required --password-store=basic \
     --check-for-update-interval=31536000 --force-device-scale-factor=1 --lang=pl \
-    --disable-features=Vulkan ${CHROMIUM_FLAGS}
+    ${CHROMIUM_FLAGS}
   sleep 2
 done

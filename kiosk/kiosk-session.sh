@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sesja X: obrot ekranu, dotyk, Chromium na pelnym ekranie.
-ROTATE=normal; DISABLE_KEYBOARD=0; URL="http://127.0.0.1:8080/"
+ROTATE=normal; DISABLE_KEYBOARD=0; URL="http://127.0.0.1:8080/"; CHROMIUM_FLAGS=""
 [ -f /etc/domhub/kiosk.env ] && . /etc/domhub/kiosk.env
 
 xset s off; xset s noblank; xset -dpms     # wygaszaniem steruje panel (podswietlenie)
@@ -39,6 +39,7 @@ while true; do
     --disable-translate --disable-features=Translate,TranslateUI \
     --overscroll-history-navigation=0 --disable-pinch --touch-events=enabled \
     --autoplay-policy=no-user-gesture-required --password-store=basic \
-    --check-for-update-interval=31536000 --force-device-scale-factor=1 --lang=pl
+    --check-for-update-interval=31536000 --force-device-scale-factor=1 --lang=pl \
+    --disable-features=Vulkan ${CHROMIUM_FLAGS}
   sleep 2
 done

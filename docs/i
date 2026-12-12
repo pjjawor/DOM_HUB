@@ -1,11 +1,17 @@
 #!/bin/sh
-# DomHub - instalacja i ponowna instalacja jedna komenda (na swiezym Debianie 13):
-#   wget -qO- pjjawor.github.io/DOM_HUB/i | sudo sh
-# Pobiera bootstrap.sh z GitHuba i uruchamia go (klon do /opt/domhub/src, install.sh).
+# wget -qO- pjjawor.github.io/DOM_HUB/i | sudo sh
 set -e
 URL=https://raw.githubusercontent.com/pjjawor/DOM_HUB/main/bootstrap.sh
 f=$(mktemp)
-if ! wget -qO "$f" "$URL"; then
-  echo "Nie moge pobrac $URL - sprawdz internet (ping github.com)."; exit 1
+echo "==> Pobieram instalator DomHub z GitHuba..."
+if ! wget -q -T 15 -t 2 -O "$f" "$URL"; then
+  # czesta przyczyna "wiszenia": siec ma IPv6, ktore nie dziala - probujemy przez IPv4
+  if wget -q -4 -T 15 -t 2 -O "$f" "$URL"; then
+    echo "IPv6 w tej sieci nie dziala - ustawiam pierwszenstwo IPv4 dla calego systemu (/etc/gai.conf)"
+    grep -q '^precedence ::ffff:0:0/96 100' /etc/gai.conf 2>/dev/null || echo 'precedence ::ffff:0:0/96 100' >> /etc/gai.conf
+  else
+    echo "Nie moge pobrac $URL - sprawdz internet (ping -c3 github.com)."
+    exit 1
+  fi
 fi
 if [ -r /dev/tty ]; then exec bash "$f" </dev/tty; else exec bash "$f"; fi

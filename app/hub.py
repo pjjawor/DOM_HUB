@@ -26,6 +26,7 @@ from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
 import assistant
 import audio
+import discovery
 import energy
 import inputs
 import intents
@@ -53,7 +54,8 @@ DEFAULTS = {
               "model_dir": "/var/lib/domhub/vosk/vosk-model-small-pl-0.22",
               "tts": "piper", "piper_voice": "/var/lib/domhub/piper/pl_PL-gosia-medium.onnx"},
     "gemini": {"api_key": "", "model": "gemini-3.1-flash-lite"},
-    "tuya": {"devices_file": "/etc/domhub/devices.json", "poll_seconds": 20, "updatedps": True},
+    "tuya": {"devices_file": "/etc/domhub/devices.json", "poll_seconds": 20, "updatedps": True,
+             "discovery": True},   # nasluch rozgloszen: urzadzenie znajduje sie samo po zmianie adresu IP
     "energy": {},
     "devices": {},
 }
@@ -111,6 +113,7 @@ class TuyaDevice:
         self.dps: dict = {}
         self.online = False
         self.key_error = False    # urzadzenie odrzuca klucz (np. po ponownym sparowaniu w aplikacji)
+        self.woken = 0.0          # kiedy ostatnio odczyt wymusilo rozgloszenie (discovery)
         self.kind = self.forced_kind or ("bulb" if self.category in BULB_CATEGORIES else "switch")
         self.bulb_type = "B"
         self._dev = None
@@ -132,6 +135,21 @@ class TuyaDevice:
             dev.set_socketPersistent(False)
             self._dev = dev
         return self._dev
+
+    def set_address(self, ip: str, version: str = "") -> bool:
+        """Nowy adres z rozgloszenia; True, gdy cos sie zmienilo (polaczenie tworzone od nowa)."""
+        changed = ip != self.ip
+        self.ip = ip
+        if version:
+            try:
+                v = float(version)
+            except ValueError:
+                v = self.version
+            if v != self.version:
+                self.version, changed = v, True
+        if changed:
+            self._dev = None
+        return changed
 
     def _maybe_meter(self) -> bool:
         return self.power_dps in self.dps or (not self.dps and self.category in PLUG_CATEGORIES)
@@ -506,6 +524,7 @@ class Backlight:
             except OSError:
                 self.dir = None
         self.asleep = False
+        self.mode = "on"          # on | dim (wygaszacz) | off
 
     def set_percent(self, pct: int):
         if not self.dir or not self.max:
@@ -653,6 +672,24 @@ class Hub:
         self.updater = updater.Updater(cfg["update"], notify=self.notify)
         self.remote = remote.Remote(cfg["remote"])
         self.tuya = tuya_cloud.TuyaCloud(cfg)
+        # urzadzenia Tuya rozpoznawane po ID z rozgloszen w sieci - zmiana adresu IP ich nie gubi
+        self.discovery = (discovery.Discovery(self.device_seen, need_fast=self.devices_missing)
+                          if cfg["tuya"].get("discovery", True) else None)
+        self._adopting: set[str] = set()
+        self._ips_task: asyncio.Task | None = None
+        if self.discovery:
+            scan = self.tuya.scan
+
+            def scan_with_heard(devices, seconds=10):
+                # odpowiedzi 3.5 na zapytanie trafiaja tylko do jednego gniazda - dolacz to, co slyszal nasluch
+                found = scan(devices, seconds)
+                for dev_id, info in self.discovery.recent().items():
+                    found.setdefault(dev_id, info)
+                return found
+            self.tuya.scan = scan_with_heard
+        # kiosk (Chromium na ekranie): czy panel naprawde sie zaladowal - pilnuje tego kiosk-session.sh
+        self.kiosk_ws: set = set()
+        self.kiosk_since = time.time()
         self.inputs = inputs.InputControl(cfg["input"])
         self.news = news.News(cfg["news"])
         self.interim_said, self._speak_now = False, False
@@ -677,6 +714,86 @@ class Hub:
                 self.energy = energy.EnergyCollector(
                     ecfg, get_tuya_devices=lambda: self.devices.devices.values(),
                     tuya_overrides=cfg.get("devices", {}))
+
+    # --- urzadzenia odnajduja sie same po zmianie adresu IP (discovery.py) -----------
+    def devices_missing(self) -> bool:
+        return any(isinstance(d, TuyaDevice) and not d.online and not d.key_error
+                   for d in self.devices.devices.values())
+
+    def device_seen(self, dev_id: str, ip: str, version: str = ""):
+        """Rozgloszenie urzadzenia (wywolywane w petli zdarzen, nawet co kilka sekund - musi byc lekkie)."""
+        dev = self.devices.devices.get(dev_id)
+        if not isinstance(dev, TuyaDevice) or dev_id in self._adopting:
+            return
+        moved = ip != dev.ip
+        wake = not dev.online and time.monotonic() - dev.woken > 15
+        if moved or wake:
+            self._adopting.add(dev_id)
+            asyncio.get_running_loop().create_task(self._adopt(dev, ip, version))
+
+    def apply_discovered(self):
+        """Po wczytaniu devices.json od nowa: od razu adresy uslyszane w sieci."""
+        if self.discovery:
+            for dev_id, info in self.discovery.recent().items():
+                self.device_seen(dev_id, info["ip"], info["version"])
+
+    async def _adopt(self, dev: TuyaDevice, ip: str, version: str):
+        try:
+            lock = self.devices.locks.get(dev.id)
+            if lock is None or self.devices.devices.get(dev.id) is not dev:
+                return
+            async with lock:
+                old = dev.ip
+                changed = dev.set_address(ip, version)
+                if changed:
+                    log.info("Tuya %s: nowy adres %s -> %s (z rozgloszenia)", dev.name, old or "-", ip)
+                    self._schedule_ip_save()
+                if changed or not dev.online:        # nowy adres albo powrot pradu: sprawdz od razu
+                    was = dev.online
+                    dev.woken = time.monotonic()
+                    await self.devices._run(dev.poll)
+                    if dev.online and not was:
+                        log.info("Tuya %s: znow odpowiada", dev.name)
+            if changed or dev.online:
+                await self.broadcast()
+        except Exception:  # noqa: BLE001
+            log.exception("Tuya %s: obsluga rozgloszenia", dev.name)
+        finally:
+            self._adopting.discard(dev.id)
+
+    def _schedule_ip_save(self, delay: float = 10):
+        if self._ips_task is None or self._ips_task.done():
+            async def later():
+                await asyncio.sleep(delay)
+                await self.devices._run(self.save_ips)
+            self._ips_task = asyncio.get_running_loop().create_task(later())
+
+    def save_ips(self) -> int:
+        """Adresy (i wersje protokolu) z pamieci do devices.json; klucze i reszta pliku bez zmian."""
+        path = Path(self.cfg["tuya"]["devices_file"])
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            log.warning("Nie zapisuje adresow urzadzen: %s", exc)
+            return 0
+        if not isinstance(data, list):
+            return 0
+        n = 0
+        for e in data:
+            dev = self.devices.devices.get(e.get("id")) if isinstance(e, dict) else None
+            if not isinstance(dev, TuyaDevice) or not dev.ip:
+                continue
+            ver = f"{dev.version:.1f}"
+            if e.get("ip") != dev.ip:
+                e["ip"] = dev.ip
+                n += 1
+            if str(e.get("version") or "") not in ("", ver):
+                e["version"] = ver
+                n += 1
+        if n:
+            tuya_cloud.write_devices(path, data)
+            log.info("Zapisano nowe adresy urzadzen w %s", path)
+        return n
 
     def poll_seconds(self) -> int:
         if self.energy:
@@ -752,7 +869,7 @@ class Hub:
                 "version": self.updater.current[:7], "update": self.updater.brief(),
                 "weather": self.weather.data, "voice": self.voice,
                 "screen": {"idle_seconds": sc["idle_seconds"], "asleep": self.backlight.asleep,
-                           "saver": sc.get("saver", "news"),
+                           "saver": sc.get("saver", "news"), "saver_night_off": bool(sc.get("saver_night_off", True)),
                            "slides": {k: sc.get(k) for k in ("saver_seconds", "saver_news", "saver_weather_every",
                                                              "saver_energy_every")},
                            "night": in_night(datetime.now(), sc["night_start"], sc["night_end"])},
@@ -761,6 +878,7 @@ class Hub:
                 "gemini": bool(self.cfg["gemini"]["api_key"]), "ip": self.ip,
                 "energy": self.energy.brief() if self.energy else None,
                 "key_errors": sorted({e["name"] for e in self.devices.entities() if e.get("key_error")}),
+                "discovery": bool(self.discovery and self.discovery.listening),
                 "ts": int(time.time())}
 
     async def broadcast(self):
@@ -903,16 +1021,20 @@ class Hub:
         night = in_night(datetime.now(), sc["night_start"], sc["night_end"])
         self.backlight.set_percent(sc["brightness_night"] if night else sc["brightness_day"])
         self.backlight.asleep = False
+        self.backlight.mode = "on"
 
     def screen_dim(self):
         """Wygaszacz z zegarem/wiadomosciami: przyciemnij zamiast wylaczac (w nocy wylacz, jesli tak ustawiono)."""
         sc = self.cfg["screen"]
         night = in_night(datetime.now(), sc["night_start"], sc["night_end"])
         if sc.get("saver", "news") == "off" or (night and sc.get("saver_night_off", True)):
-            return self.screen_sleep()
+            self.screen_sleep()
+            self.backlight.mode = "dim"      # zgaszony przez wygaszacz: rano wraca wygaszacz, nie pelny ekran
+            return
         self.backlight.set_percent(min(int(sc.get("saver_brightness", 30)),
                                        sc["brightness_night"] if night else sc["brightness_day"]))
         self.backlight.asleep = False
+        self.backlight.mode = "dim"
 
     def quiet_now(self) -> bool:
         so = self.cfg["sound"]
@@ -954,6 +1076,27 @@ class Hub:
     def screen_sleep(self):
         self.backlight.set_percent(0)
         self.backlight.asleep = True
+        self.backlight.mode = "off"
+
+    async def screen_loop(self):
+        """Poczatek i koniec nocy: jasnosc dzienna/nocna bez dotykania ekranu, wygaszacz <-> zgaszony ekran."""
+        sc = self.cfg["screen"]
+        was = in_night(datetime.now(), sc["night_start"], sc["night_end"])
+        while True:
+            await asyncio.sleep(30)
+            try:
+                sc = self.cfg["screen"]
+                night = in_night(datetime.now(), sc["night_start"], sc["night_end"])
+                if night != was:
+                    was = night
+                    log.info("Ekran: %s", "noc" if night else "dzien")
+                    if self.backlight.mode == "on":
+                        self.screen_wake()
+                    elif self.backlight.mode == "dim":
+                        self.screen_dim()
+                    await self.broadcast()
+            except Exception:  # noqa: BLE001
+                log.exception("screen_loop")
 
     # --- polecenia ----------------------------------------------------------
     async def say(self, text: str):
@@ -1122,6 +1265,7 @@ class Hub:
         while True:
             ts = time.time()
             try:
+                self.ip = local_ip() or self.ip      # adres Chromebooka tez potrafi sie zmienic (Stan systemu)
                 await self.devices.poll_all()
                 if self.energy:
                     await self.energy.tick(ts)
@@ -1156,6 +1300,10 @@ class Hub:
                         asyncio.create_task(self.updater.loop(self.session)),
                         asyncio.create_task(self.weather_loop())]
         app["tasks"].append(asyncio.create_task(self.audio_loop()))
+        app["tasks"].append(asyncio.create_task(self.screen_loop()))
+        if self.discovery:
+            await self.discovery.start()
+            app["tasks"].append(asyncio.create_task(self.discovery.loop()))
         self.start_listener()
 
     def start_listener(self):
@@ -1230,6 +1378,14 @@ class Hub:
             t.cancel()
         if self.listener:
             self.listener.stop()
+        if self.discovery:
+            self.discovery.stop()
+        if self._ips_task and not self._ips_task.done():   # nowe adresy nie moga przepasc przy restarcie
+            self._ips_task.cancel()
+            try:
+                self.save_ips()
+            except Exception:  # noqa: BLE001
+                log.exception("Zapis adresow urzadzen")
         if self.energy:
             await self.energy.stop()
         await self.session.close()
@@ -1299,6 +1455,9 @@ def make_app(hub: Hub) -> web.Application:
         ws = web.WebSocketResponse(heartbeat=30)
         await ws.prepare(request)
         hub.ws.add(ws)
+        kiosk = not (rem and rem.is_remote(request)) and remote.Remote.client_ip(request) in ("127.0.0.1", "::1")
+        if kiosk:
+            hub.kiosk_ws.add(ws)
         await ws.send_str(json.dumps(hub.state(), ensure_ascii=False))
         try:
             async for msg in ws:
@@ -1306,7 +1465,17 @@ def make_app(hub: Hub) -> web.Application:
                     break
         finally:
             hub.ws.discard(ws)
+            if kiosk:
+                hub.kiosk_ws.discard(ws)
+                if not hub.kiosk_ws:
+                    hub.kiosk_since = time.time()
         return ws
+
+    @r.get("/api/kiosk")
+    async def kiosk_alive(_):
+        # kiosk-session.sh: panel na ekranie zyje, gdy ma otwarte polaczenie WebSocket z tego komputera
+        n = len(hub.kiosk_ws)
+        return web.json_response({"clients": n, "idle": 0 if n else int(time.time() - hub.kiosk_since)})
 
     @r.get("/api/devices/prefs")
     async def prefs_get(_):
@@ -1440,6 +1609,8 @@ def make_app(hub: Hub) -> web.Application:
             hub.save_section("input", new)
         except (ValueError, OSError) as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        if "disabled" in new and any(d["type"] == "keyboard" and d["name"] not in new["disabled"] for d in hub.inputs.devices):
+            hub.inputs.clear_kiosk_keyboard()
         await hub.inputs.apply()
         return web.json_response(dict(hub.inputs.status(), ok=True))
 
@@ -1558,6 +1729,7 @@ def make_app(hub: Hub) -> web.Application:
         if res.get("changed"):
             hub.devices.load()
             hub.apply_prefs()
+            hub.apply_discovered()
             await hub.devices.poll_all()
             await hub.broadcast()
         res["devices"] = len(hub.devices.devices)
@@ -1567,6 +1739,7 @@ def make_app(hub: Hub) -> web.Application:
     async def reload(_):
         hub.devices.load()
         hub.apply_prefs()
+        hub.apply_discovered()
         await hub.devices.poll_all()
         await hub.broadcast()
         return web.json_response({"ok": True, "devices": len(hub.devices.devices),

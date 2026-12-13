@@ -81,6 +81,43 @@ ic.tablet = True
 ok(ic.wanted_off(list(devs.values())) == {"Cypress APA Trackpad (cyapa)", "AT Translated Set 2 keyboard"}, "auto: tablet wylacza klawiature i touchpad")
 ic.cfg["mode"] = "manual"
 ok(ic.wanted_off(list(devs.values())) == {"Logitech USB Mouse"}, "manual: lista z ustawien")
+# wylaczone urzadzenia xinput pokazuje jako "floating slave" - musza zostac na liscie, inaczej nie da sie ich wlaczyc
+XL_OFF = XL.replace("    ↳ AT Translated Set 2 keyboard            \tid=12\t[slave  keyboard (3)]",
+                    "∼ AT Translated Set 2 keyboard            \tid=12\t[floating slave]")
+XL_OFF = XL_OFF.replace("⎜   ↳ Cypress APA Trackpad (cyapa)            \tid=10\t[slave  pointer  (2)]\n", "") + \
+    "\n∼ Cypress APA Trackpad (cyapa)            \tid=10\t[floating slave]\n∼ Logitech USB Mouse 2 \tid=15\t[floating slave]"
+off = {d["name"]: d for d in inputs.parse_xinput(XL_OFF, {"Logitech USB Mouse 2": "mouse"})}
+ok(off["AT Translated Set 2 keyboard"]["type"] == "keyboard" and off["AT Translated Set 2 keyboard"]["ids"] == [12]
+   and off["Cypress APA Trackpad (cyapa)"]["type"] == "touchpad" and off["Logitech USB Mouse 2"]["type"] == "mouse",
+   ("wylaczone zostaja na liscie", off))
+
+
+async def _inputs_reenable():
+    ic2 = inputs.InputControl({"mode": "manual", "disabled": []})
+    ran = []
+
+    async def fake_run(*args):
+        ran.append(args)
+        if args[0] == "list":
+            return 0, XL_OFF
+        if args[0] == "list-props":
+            return 0, "Device Enabled (152):\t" + ("0" if args[1] in ("10", "12", "15") else "1")
+        return 0, ""
+    ic2._run = fake_run
+    await ic2.apply()
+    return ran
+import tempfile  # noqa: E402
+kenv = Path(tempfile.mkdtemp()) / "kiosk.env"
+kenv.write_text("ROTATE=normal\nDISABLE_KEYBOARD=1\nURL=x\n")
+ick = inputs.InputControl({"mode": "manual", "disabled": [], "kiosk_env": str(kenv)})
+ick.devices = list(devs.values())
+ok(ick.wanted_off(ick.devices) == {"AT Translated Set 2 keyboard"} and ick.status()["disabled"] == ["AT Translated Set 2 keyboard"],
+   "hubctl keyboard off = to samo ustawienie co w panelu (panel nie wlacza jej z powrotem)")
+ok(ick.clear_kiosk_keyboard() and "DISABLE_KEYBOARD=0" in kenv.read_text() and "ROTATE=normal" in kenv.read_text()
+   and ick.wanted_off(ick.devices) == set(), "wlaczenie w panelu kasuje DISABLE_KEYBOARD=1")
+ok(not ick.clear_kiosk_keyboard() and inputs.InputControl({"kiosk_env": "/nie/ma"}).kiosk_keyboard_off() is False, "brak pliku = nic")
+ran = asyncio.run(_inputs_reenable())
+ok({("enable", "12"), ("enable", "10"), ("enable", "15")} <= set(ran), ("wylaczone z listy daje sie wlaczyc", ran))
 t = sheet_setup.set_value("[input]\nmode = \"manual\"\ndisabled = []  # lista\n", "input", "disabled", ["A b", "C\"d"])
 import tomllib  # noqa: E402
 ok(tomllib.loads(t)["input"]["disabled"] == ["A b", 'C"d'] and "# lista" in t, t)

@@ -157,13 +157,18 @@ async def fake_get(url, limit=3_000_000):
 
 async def fake_xinput(*args):
     if args[0] == "list":
+        # jak prawdziwy xinput: wylaczone urzadzenie przechodzi na koniec jako "floating slave"
+        on = lambda n: XINPUT[n][1]  # noqa: E731
         lines = ["⎡ Virtual core pointer                    \tid=2\t[master pointer  (3)]",
                  "⎜   ↳ Virtual core XTEST pointer              \tid=4\t[slave  pointer  (2)]",
-                 "⎜   ↳ Elan Touchscreen                        \tid=10\t[slave  pointer  (2)]",
-                 "⎜   ↳ Elan Touchpad                           \tid=11\t[slave  pointer  (2)]",
-                 "⎣ Virtual core keyboard                   \tid=3\t[master keyboard (2)]",
-                 "    ↳ Power Button                            \tid=6\t[slave  keyboard (3)]",
-                 "    ↳ AT Translated Set 2 keyboard            \tid=13\t[slave  keyboard (3)]"]
+                 "⎜   ↳ Elan Touchscreen                        \tid=10\t[slave  pointer  (2)]"]
+        if on("Elan Touchpad"):
+            lines.append("⎜   ↳ Elan Touchpad                           \tid=11\t[slave  pointer  (2)]")
+        lines += ["⎣ Virtual core keyboard                   \tid=3\t[master keyboard (2)]",
+                  "    ↳ Power Button                            \tid=6\t[slave  keyboard (3)]"]
+        if on("AT Translated Set 2 keyboard"):
+            lines.append("    ↳ AT Translated Set 2 keyboard            \tid=13\t[slave  keyboard (3)]")
+        lines += [f"∼ {n:<40}\tid={XINPUT[n][0]}\t[floating slave]" for n in XINPUT if not on(n)]
         return 0, "\n".join(lines)
     by_id = {v[0]: k for k, v in XINPUT.items()}
     name = by_id.get(int(args[1]))
@@ -205,6 +210,8 @@ mascot_dir = "{d / 'mascot'}"
 enabled = false
 [screen]
 idle_seconds = 0
+night_start = "23:59"
+night_end = "23:59"
 [tuya]
 devices_file = "{d / 'devices.json'}"
 cloud_vault = "{d / 'tuya_cloud.enc'}"

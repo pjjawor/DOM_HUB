@@ -63,6 +63,7 @@ refresh_minutes = 20
 [tuya]
 devices_file = "/etc/domhub/devices.json"   # tworzy go: hubctl tuya-wizard
 updatedps = true            # prosba o swiezy pomiar mocy przed odczytem (czesc gniazdek tego wymaga)
+discovery = true            # urzadzenia znajduja sie same po zmianie adresu IP (rozgloszenia UDP 6666/6667/7000)
 
 # Zuzycie pradu. Kazde urzadzenie z pomiarem mocy jest zliczane automatycznie od pierwszego odczytu.
 [energy]

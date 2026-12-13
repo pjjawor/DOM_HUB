@@ -24,12 +24,16 @@ INPUT_DEFAULTS = {
     "disabled": [],            # nazwy urzadzen xinput wylaczonych w trybie manual
     "tablet_angle": 200,       # kat zawiasu (stopnie), od ktorego to tryb tabletu
     "display": ":0",
+    "kiosk_env": "/etc/domhub/kiosk.env",   # DISABLE_KEYBOARD=1 (hubctl keyboard off) tez wylacza klawiature
 }
 TOUCHSCREEN = re.compile(r"touchscreen|maxtouch|atmel|goodix|raydium|wacom|elan.*(touch|ts)|ts$", re.I)
 TOUCHPAD = re.compile(r"touchpad|trackpad|synaptics|cypress|elan.*pad|glidepoint|\bpad\b", re.I)
 SKIP = re.compile(r"virtual core|xtest|power button|sleep button|video bus|lid switch|intel hid|headset|"
                   r"webcam|camera|hdmi|jack|consumer control|system control|wireless hotkey", re.I)
-LINE = re.compile(r"↳\s*(.+?)\s+id=(\d+)\s+\[slave\s+(pointer|keyboard)", re.I)
+# wlaczone: "↳ Nazwa  id=12 [slave pointer (2)]"; WYLACZONE: "∼ Nazwa  id=12 [floating slave]"
+# (wczesniej wylaczone urzadzenia znikaly z listy i nie dalo sie ich wlaczyc z powrotem)
+LINE = re.compile(r"[↳∼~]\s*(.+?)\s+id=(\d+)\s+\[(?:slave\s+(pointer|keyboard)|(floating)\s+slave)", re.I)
+KEYBOARD = re.compile(r"keyboard|kbd|keypad|at translated|cros.ec", re.I)
 
 
 def classify(name: str, kind: str) -> str | None:
@@ -37,22 +41,30 @@ def classify(name: str, kind: str) -> str | None:
         return None
     if TOUCHSCREEN.search(name) and not TOUCHPAD.search(name):
         return "touchscreen"
+    if kind == "floating":      # wylaczone: rodzaj tylko z nazwy (Hub pamieta tez typ sprzed wylaczenia)
+        if TOUCHPAD.search(name):
+            return "touchpad"
+        return "keyboard" if KEYBOARD.search(name) else "mouse"
     if kind == "pointer":
         return "touchpad" if TOUCHPAD.search(name) else "mouse"
     return "keyboard"
 
 
-def parse_xinput(text: str, enabled_ids: set[int] | None = None) -> list[dict]:
-    """Parsuje 'xinput list'. Jedno urzadzenie moze miec kilka id (pointer i keyboard) - laczymy po nazwie."""
+def parse_xinput(text: str, known: dict[str, str] | None = None) -> list[dict]:
+    """Parsuje 'xinput list'. Jedno urzadzenie moze miec kilka id (pointer i keyboard) - laczymy po nazwie.
+    known: nazwa -> typ z poprzedniej listy (wylaczone urzadzenie zachowuje swoj typ)."""
     out: dict[str, dict] = {}
     for line in text.splitlines():
         m = LINE.search(line)
         if not m:
             continue
-        name, did, kind = m.group(1).strip(), int(m.group(2)), m.group(3).lower()
+        name, did = m.group(1).strip(), int(m.group(2))
+        kind = (m.group(3) or m.group(4) or "").lower()
         typ = classify(name, kind)
         if not typ:
             continue
+        if kind == "floating" and known and known.get(name):
+            typ = known[name]
         d = out.setdefault(name, {"name": name, "type": typ, "ids": []})
         if typ == "touchscreen" or d["type"] == "touchscreen":
             d["type"] = "touchscreen"
@@ -94,7 +106,8 @@ class InputControl:
             self.error = "Brak sesji ekranu (X) albo programu xinput" if rc != 0 else ""
             return []
         self.error = ""
-        devs = parse_xinput(out)
+        known = {d["name"]: d["type"] for d in self.devices}
+        devs = parse_xinput(out, known)
         for d in devs:
             rc2, props = await self._run("list-props", str(d["ids"][0]))
             d["enabled"] = not re.search(r"Device Enabled \(\d+\):\s*0", props or "")
@@ -111,13 +124,40 @@ class InputControl:
             pass
         return None
 
+    # --- hubctl keyboard off (kiosk.env) i panel to jedno ustawienie, nie dwa walczace ze soba ---------
+    def _kiosk_env(self) -> Path:
+        return Path(self.cfg.get("kiosk_env") or INPUT_DEFAULTS["kiosk_env"])
+
+    def kiosk_keyboard_off(self) -> bool:
+        try:
+            return bool(re.search(r"^DISABLE_KEYBOARD=1\s*$", self._kiosk_env().read_text(encoding="utf-8"), re.M))
+        except OSError:
+            return False
+
+    def clear_kiosk_keyboard(self) -> bool:
+        """Klawiatura wlaczona w panelu: kasuj DISABLE_KEYBOARD=1, inaczej po restarcie ekranu znow by zgasla."""
+        path = self._kiosk_env()
+        try:
+            text = path.read_text(encoding="utf-8")
+            new = re.sub(r"^DISABLE_KEYBOARD=1\s*$", "DISABLE_KEYBOARD=0", text, flags=re.M)
+            if new != text:
+                path.write_text(new, encoding="utf-8")
+                log.info("Klawiatura wlaczona w panelu - DISABLE_KEYBOARD=0 w %s", path)
+                return True
+        except OSError as exc:
+            log.warning("Nie zmienie %s: %s", path, exc)
+        return False
+
     def wanted_off(self, devs: list[dict]) -> set[str]:
         mode = self.cfg.get("mode", "manual")
         if mode == "off":
             return set()
         if mode == "auto":
             return {d["name"] for d in devs if d["type"] in ("keyboard", "touchpad")} if self.tablet else set()
-        return {n for n in self.cfg.get("disabled", [])}
+        off = {n for n in self.cfg.get("disabled", [])}
+        if self.kiosk_keyboard_off():
+            off |= {d["name"] for d in devs if d["type"] == "keyboard"}
+        return off
 
     async def apply(self) -> dict:
         devs = await self.list()
@@ -138,7 +178,10 @@ class InputControl:
         return {"changed": changed}
 
     def status(self) -> dict:
-        return {"mode": self.cfg.get("mode", "manual"), "disabled": list(self.cfg.get("disabled", [])),
+        disabled = list(self.cfg.get("disabled", []))
+        if self.cfg.get("mode", "manual") == "manual" and self.kiosk_keyboard_off():
+            disabled += [d["name"] for d in self.devices if d["type"] == "keyboard" and d["name"] not in disabled]
+        return {"mode": self.cfg.get("mode", "manual"), "disabled": disabled,
                 "tablet": self.tablet, "lid_angle": self.lid_angle(), "devices": self.devices, "error": self.error,
                 "tablet_angle": int(self.cfg.get("tablet_angle", 200))}
 

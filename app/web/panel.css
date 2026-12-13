@@ -574,3 +574,18 @@ body[data-theme="terminal"] .mod-body { font-size: 1.12em; }
   padding: 10px 12px; font-size: 16px; flex-wrap: wrap; }
 .wake-row input { width: 24px; height: 24px; accent-color: var(--amber); }
 .wake-row span { font-size: 13px; }
+
+/* Pola liczb i godzin pod dotyk (ustawienia): duze -/+ i gotowe wartosci */
+.form .step, .form .tstep { display: flex; align-items: center; gap: 10px; }
+.form .step input[type=number] { width: 110px; flex: 0 0 auto; text-align: center; font-size: 22px; font-weight: 700;
+  padding: 10px 6px; -moz-appearance: textfield; }
+.form .step input::-webkit-outer-spin-button, .form .step input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.st-b { width: 60px; height: 56px; flex: 0 0 auto; border-radius: 14px; border: 1px solid var(--line); background: var(--card2, var(--card));
+  color: var(--text); font-size: 30px; font-weight: 700; line-height: 1; touch-action: manipulation; user-select: none; }
+.st-b:active { transform: scale(.94); background: var(--amber); color: #111; }
+.st-u { color: var(--muted); font-size: 18px; }
+.tstep b { min-width: 52px; text-align: center; font-size: 28px; font-variant-numeric: tabular-nums; }
+.tstep .colon { font-size: 28px; font-weight: 700; color: var(--muted); }
+.form .presets { grid-column: 2; margin-top: -4px; }
+.form .presets .chip { padding: 12px 16px; font-size: 15px; }
+.form .presets .chip.on { background: var(--amber); color: #111; border-color: var(--amber); }

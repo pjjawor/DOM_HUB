@@ -8,7 +8,7 @@
 - Stan projektu, decyzje i architektura: plik 00-ustalenia-projektu.md w projekcie claude.ai
   "DomHub - Chromebook i zuzycie pradu". Kontrakt paczki do Apps Script: KOLEKTOR.md.
 - Zasady: Chromebook mierzy (parametry fizyczne), arkusz Google interpretuje (zlotowki). Bez dodatkowego serwera.
-- Przed commitem: python -I tests/test_energy.py && python -I tests/test_hub.py && python -I tests/test_devices_sp6.py && python -I tests/test_panel.py && python -I tests/test_assistant.py && python -I tests/test_remote.py && python -I tests/test_tuya_cloud.py && python -I tests/test_voice.py && python -I tests/test_panel_ui.py && sudo python3 -I tests/test_update_runner.py ; bash -n na skryptach.
+- Przed commitem: python -I tests/test_energy.py && python -I tests/test_hub.py && python -I tests/test_devices_sp6.py && python -I tests/test_panel.py && python -I tests/test_assistant.py && python -I tests/test_remote.py && python -I tests/test_tuya_cloud.py && python -I tests/test_voice.py && python -I tests/test_discovery.py && python -I tests/test_kiosk.py && python -I tests/test_panel_ui.py && sudo python3 -I tests/test_update_runner.py ; bash -n na skryptach.
   Te same testy uruchamia GitHub Actions (.github/workflows/testy.yml) przy kazdym pushu.
 - Komunikaty i komentarze po polsku bez ogonkow w kodzie (konsola Chromebooka), interfejs panelu z ogonkami.
 - Mow wprost, co jest przetestowane, a co nie (prawdziwy sprzet: Chromebook Lenovo Yoga 11e, gniazdka Gosund SP6 Tuya 3.5).
@@ -28,3 +28,11 @@
 - Wyglad: motywy w panel.css (body[data-theme]), czcionki OFL w app/web/fonts; motyw zapisany w panel.json -> theme.
 - Dostep zdalny: osobny port [remote] (8443, HTTPS, logowanie); kiosk 127.0.0.1:8080 bez hasla. O logowaniu decyduje
   port, nie IP. Haslo tylko jako skrot scrypt. Opis: docs/ZDALNY-DOSTEP.md. Krotka instalacja: docs/i (GitHub Pages).
+- Urzadzenia Tuya po ID, nie po IP: discovery.py slucha rozgloszen (UDP 6666/6667/7000, SO_REUSEPORT jak tinytuya scanner),
+  co 60 s (co 10 s, gdy ktos nie odpowiada) wysyla zapytanie "from: app" dla 3.5. Nowy adres -> Hub._adopt (od razu odczyt)
+  -> devices.json (tylko ip/version, klucze bez zmian). Adres w devices.json to tylko podpowiedz na start.
+- Kiosk: straznik bialego ekranu w kiosk-session.sh pyta /api/kiosk (polaczenie WebSocket panelu z 127.0.0.1); brak panelu
+  -> restart Chromium, po 2 porazkach czyszczenie cache, po 4 restart X. Polityka Chromium: kiosk/chromium-policy.json
+  (bez tlumaczenia). Aktualizacja ze zmienionym kiosk-session.sh sama restartuje X.
+- Wygaszacz liczy od ostatniego dotyku (S.lastInput), nie od aktualizacji stanu. Noc: usluga (Hub.screen_loop, screen_dim)
+  gasi ekran i przelacza jasnosc dzien/noc bez dotyku.

@@ -58,9 +58,15 @@ echo "Wersja: $rev"
 
 # --- 3. Instalacja ------------------------------------------------------------------
 say "3/4 Instaluje (install.sh)"
+ks_old="$(sha256sum /opt/domhub/kiosk-session.sh 2>/dev/null | cut -d' ' -f1)"
 bash "$DEST/install.sh"
 echo "$rev" > /opt/domhub/VERSION
 git -C "$DEST" rev-parse HEAD > /opt/domhub/REVISION
+# aktualizacja z nowym skryptem ekranu: uruchom ekran od nowa (pierwsza instalacja: ekranu jeszcze nie ma)
+ks_new="$(sha256sum /opt/domhub/kiosk-session.sh 2>/dev/null | cut -d' ' -f1)"
+if [ -n "$ks_old" ] && [ "$ks_old" != "$ks_new" ] && [ -n "${SUDO_USER:-}" ]; then
+  pkill -u "$SUDO_USER" -x Xorg 2>/dev/null && echo "Nowy skrypt ekranu - ekran uruchomi sie ponownie"
+fi
 
 # --- 4. Podsumowanie ------------------------------------------------------------------
 say "4/4 Gotowe"

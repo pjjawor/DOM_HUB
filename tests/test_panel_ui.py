@@ -188,6 +188,47 @@ async def main():
         ok("kWh dziś" in await pg.inner_text("#sv-news"), "slajd pradu")
         await pg.evaluate("S.forceSlide = null; wake()")
 
+        # noc: wygaszacz = zgaszony ekran (bez przewijania slajdow); koniec nocy w trakcie -> z powrotem wygaszacz
+        sc = h.cfg["screen"]
+        sc.update(night_start="00:00", night_end="23:59", saver_night_off=True)   # (prawie) cala doba = noc
+        await h.broadcast(); await pg.wait_for_timeout(300)
+        await pg.evaluate("sleep()")
+        await pg.wait_for_timeout(300)
+        dbg = (await pg.evaluate("[S.sleepMode, S.state.screen.night, S.state.screen.saver_night_off, document.querySelector('#saver').className]"),
+               h.backlight.mode, h.backlight.asleep)
+        ok(await pg.evaluate("S.sleepMode") == "off" and await pg.locator(".saver.show.dark").count() == 1
+           and h.backlight.mode == "dim" and h.backlight.asleep, ("noc: zgaszony ekran zamiast wygaszacza", dbg))
+        sc.update(night_start="23:59", night_end="23:59")
+        await h.broadcast(); await pg.wait_for_timeout(400)
+        ok(await pg.evaluate("S.sleepMode") == "news" and await pg.locator(".saver.show.dark").count() == 0
+           and await pg.locator(".saver.show").count() == 1, "koniec nocy: wraca wygaszacz z wiadomosciami")
+        await pg.evaluate("wake()")
+
+        # wygaszacz po czasie BEZ dotyku, choc stan z uslugi przychodzi co chwile (dawniej kazdy stan odkladal wygaszanie)
+        sc["idle_seconds"] = 3
+        await pg.evaluate("touched(); wake(false)")
+        t0 = asyncio.get_running_loop().time()
+        for _ in range(12):
+            await h.broadcast()
+            await pg.wait_for_timeout(500)
+            if await pg.locator(".saver.show").count():
+                break
+        took = asyncio.get_running_loop().time() - t0
+        ok(await pg.locator(".saver.show").count() == 1 and 2.5 < took < 5, ("wygaszacz ruszyl mimo aktualizacji stanu", took))
+        await pg.mouse.click(200, 400)
+        await pg.wait_for_timeout(400)
+        ok(await pg.locator(".saver.show").count() == 0, "dotyk budzi")
+        await pg.wait_for_timeout(1500)
+        await h.broadcast(); await pg.wait_for_timeout(300)
+        ok(await pg.locator(".saver.show").count() == 0, "dotyk liczy czas od nowa")
+        await pg.click("#btn-settings")                 # zostawione okno ustawien nie trzyma ekranu
+        await pg.wait_for_timeout(3600)
+        ok(await pg.locator(".saver.show").count() == 1 and await pg.locator("#modal:not([hidden])").count() == 0,
+           "otwarte okno nie blokuje wygaszacza")
+        sc["idle_seconds"] = 0
+        await pg.evaluate("wake()")
+        await h.broadcast(); await pg.wait_for_timeout(300)
+
         # klawiatura i touchpad
         await pg.click("#btn-settings")
         await pg.click("[data-m=input]")
@@ -198,16 +239,49 @@ async def main():
         await pg.wait_for_timeout(600)
         ok(panel_demo.XINPUT["AT Translated Set 2 keyboard"][1] is False and panel_demo.XINPUT["Elan Touchpad"][1] is True,
            "klawiatura wylaczona z panelu")
+        # wylaczona klawiatura (w xinput "floating slave") nie moze zniknac z ustawien - wlaczamy ja z powrotem
+        await pg.click("#btn-settings")
+        await pg.click("[data-m=input]")
+        await pg.wait_for_selector("[data-inp]")
+        ok(await pg.locator("[data-inp]").count() == 2 and await pg.locator("[data-inp='AT Translated Set 2 keyboard']").count() == 1,
+           "wylaczona klawiatura dalej na liscie")
+        await pg.click("[data-inp='AT Translated Set 2 keyboard']")
+        await pg.click("#inp-save")
+        await pg.wait_for_timeout(600)
+        ok(panel_demo.XINPUT["AT Translated Set 2 keyboard"][1] is True, "klawiatura wlaczona z powrotem")
 
         await pg.click("#btn-settings")
         await pg.click("[data-m=screen]")
         await pg.wait_for_selector("#f_idle_seconds")
         await pg.fill("#f_saver_weather_every", "2")
         await pg.fill("#f_idle_seconds", "240")
+        # duze przyciski pod palec: -/+ (krok 10 s), gotowe wartosci, godziny nocy
+        st_b = await pg.locator(".step .st-b[data-for=f_idle_seconds]").first.bounding_box()
+        ok(st_b["width"] >= 56 and st_b["height"] >= 52, ("przycisk -/+ wielkosci palca", st_b))
+        await pg.locator(".st-b[data-for=f_idle_seconds][data-st='10']").tap()
+        ok(await pg.input_value("#f_idle_seconds") == "250", "plus: +10 s")
+        await pg.locator(".st-b[data-for=f_idle_seconds][data-st='-10']").tap()
+        await pg.locator(".st-b[data-for=f_idle_seconds][data-st='-10']").tap()
+        ok(await pg.input_value("#f_idle_seconds") == "230", "minus: -10 s")
+        await pg.locator(".pv[data-for=f_idle_seconds][data-pv='300']").tap()
+        ok(await pg.input_value("#f_idle_seconds") == "300" and await pg.locator(".pv.on[data-pv='300']").count() == 1, "gotowe: 5 min")
+        await pg.locator(".st-b[data-for=f_brightness_day][data-st='5']").tap()
+        bd = int(await pg.input_value("#f_brightness_day"))
+        ok(bd % 5 == 0, ("jasnosc co 5%", bd))
+        before = await pg.input_value("#f_night_start")
+        await pg.locator(".tstep[data-time=f_night_start] [data-th='1']").tap()
+        await pg.locator(".tstep[data-time=f_night_start] [data-tm='5']").tap()
+        after = await pg.input_value("#f_night_start")
+        bh, bm = map(int, before.split(":"))
+        exp = (bh * 60 + bm + 60) // 5 * 5 + 5
+        ok(after == f"{exp // 60 % 24:02d}:{exp % 60:02d}", ("godzina +1 h i +5 min", before, after))
+        ok(await pg.inner_text(".tstep[data-time=f_night_start] .hh") == after[:2], "godzina na ekranie")
+        await pg.locator(".st-b[data-for=f_saver_energy_every][data-st='1']").first.tap()
         await pg.click("#form-ok")
         await pg.wait_for_timeout(500)
         cfgt = (d / "config.toml").read_text(encoding="utf-8")
-        ok("idle_seconds = 240" in cfgt and "saver_weather_every = 2" in cfgt, "ustawienia zapisane")
+        ok("idle_seconds = 300" in cfgt and "saver_weather_every = 2" in cfgt and f'night_start = "{after}"' in cfgt,
+           ("ustawienia zapisane", cfgt[:400]))
 
         # dodawanie urzadzen: sejf z pliku na Dysku, haslo z klawiatury ekranowej, szukanie
         async def osk_type(text):

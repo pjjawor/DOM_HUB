@@ -15,7 +15,7 @@ const pad = (n) => String(n).padStart(2, '0');
 const S = {
   state: null, panel: null, draft: null, page: 0, edit: false, connected: false,
   summary: null, hold: null, holdUntil: 0, pending: new Map(), sw: {}, chart: {}, chartRange: {},
-  mascotFiles: [], popup: null, longPress: false, version: '', lastRunner: '', happyUntil: 0, lastFlash: 0, stateAt: Date.now(), asleep: false, idleTimer: null,
+  mascotFiles: [], popup: null, longPress: false, version: '', lastRunner: '', happyUntil: 0, lastFlash: 0, stateAt: Date.now(), asleep: false, idleTimer: null, lastInput: Date.now(),
 };
 
 async function api(path, body, method) {
@@ -97,8 +97,9 @@ function targetIds(target) {
   return e ? [e.id] : [];
 }
 function tempName(t) { return t === null || t === undefined ? '' : t < 30 ? 'ciepła' : t < 70 ? 'neutralna' : 'zimna'; }
+function offText(e) { return e.key_error ? 'zły klucz' : 'brak prądu?'; }
 function devStatus(e) {
-  if (!e.online) return 'niedostępne';
+  if (!e.online) return offText(e);
   if (!e.on) return 'wyłączone';
   if (e.kind === 'bulb') {
     const b = e.brightness ? e.brightness + '%' : 'włączone';
@@ -290,7 +291,7 @@ const MODULES = {
         return '<div class="dev-tile' + (e.on ? ' on' : '') + (plug ? ' plug' : '') + (e.online ? '' : ' offline') +
           '" data-a="toggle" data-id="' + esc(e.id) + '"><div class="dev-ico' + (plug ? ' plug' : '') + (e.on ? ' on' : '') + '">' +
           (plug ? I.plug : I.bulb) + '</div><div class="dev-text"><div class="dev-name">' + esc(e.name) + '</div><div class="dev-st">' +
-          lockMark(e) + esc(plug ? (e.online ? (e.on ? 'włączone' : 'wyłączone') : 'niedostępne') : devStatus(e)) + '</div></div>' + pw + '</div>';
+          lockMark(e) + esc(plug ? (e.online ? (e.on ? 'włączone' : 'wyłączone') : offText(e)) : devStatus(e)) + '</div></div>' + pw + '</div>';
       }).join('') + '</div>';
     },
   },
@@ -929,7 +930,7 @@ function deviceHtml(id) {
   } else {
     const d = (S.summary && S.summary.devices || []).find((x) => x.id === 'tuya:' + e.device);
     h += '<div class="dev-head"><div class="dev-ico plug' + (e.on ? ' on' : '') + '">' + I.plug + '</div><div class="dev-text"><div class="dev-name">' +
-      esc(e.name) + '</div><div class="dev-st">' + lockMark(e) + esc(e.online ? (e.on ? 'włączone' : 'wyłączone') : 'niedostępne') +
+      esc(e.name) + '</div><div class="dev-st">' + lockMark(e) + esc(e.online ? (e.on ? 'włączone' : 'wyłączone') : offText(e)) +
       '</div></div><button class="switch teal' + (e.on ? ' on' : '') + '" data-a="toggle" data-id="' + esc(e.id) + '" aria-label="Przełącz"></button></div>';
     h += '<div class="vals" style="--vc:3;margin-top:14px"><div><div class="n">' + fmt(e.power_w, e.power_w < 10 ? 1 : 0) + '<span class="u">W</span></div><div class="l">moc teraz</div></div>' +
       '<div><div class="n">' + fmt(d && d.today_kwh, 2) + '<span class="u">kWh</span></div><div class="l">dziś</div></div>' +
@@ -1111,6 +1112,71 @@ function confirmBox(text, yes, yesLabel) {
     '<button class="btn big" data-close>Anuluj</button><button class="btn primary big" id="cf-yes">' + esc(yesLabel || 'Tak') + '</button>');
   $('cf-yes').onclick = () => { closeModal(); yes(); };
 }
+/* Pola liczb i godzin pod dotyk: duze przyciski -/+ (przytrzymanie = szybciej) i gotowe wartosci. */
+function numStep(f) {
+  if (f.step) return f.step;
+  const span = (f.max ?? 100) - (f.min ?? 0);
+  return span > 1000 ? 10 : span > 200 ? 5 : 1;
+}
+function numStepHtml(f, id, v) {
+  const lim = (f.min !== undefined ? ' min="' + f.min + '"' : '') + (f.max !== undefined ? ' max="' + f.max + '"' : '');
+  let h = '<div class="step"><button type="button" class="st-b" data-st="-' + numStep(f) + '" data-for="' + id + '" aria-label="Mniej">−</button>' +
+    '<input type="number" inputmode="numeric" id="' + id + '" value="' + esc(v ?? '') + '"' + lim + '>' +
+    '<button type="button" class="st-b" data-st="' + numStep(f) + '" data-for="' + id + '" aria-label="Więcej">+</button>' + (f.unit ? '<span class="st-u">' + esc(f.unit) + '</span>' : '') + '</div>';
+  if (f.presets) h += '<div class="presets">' + f.presets.map(([val, l]) => '<button type="button" class="chip pv' + (Number(v) === val ? ' on' : '') +
+    '" data-pv="' + val + '" data-for="' + id + '">' + esc(l) + '</button>').join('') + '</div>';
+  return h;
+}
+function timeStepHtml(id, v) {
+  const [hh, mm] = /^\d{1,2}:\d{2}$/.test(v || '') ? v.split(':').map(Number) : [22, 0];
+  const p2 = (n) => String(n).padStart(2, '0');
+  return '<div class="tstep" data-time="' + id + '"><input type="hidden" id="' + id + '" value="' + p2(hh) + ':' + p2(mm) + '">' +
+    '<button type="button" class="st-b" data-th="-1" aria-label="Godzina wcześniej">−</button><b class="hh">' + p2(hh) + '</b><button type="button" class="st-b" data-th="1" aria-label="Godzina później">+</button>' +
+    '<span class="colon">:</span>' +
+    '<button type="button" class="st-b" data-tm="-5" aria-label="5 minut wcześniej">−</button><b class="mm">' + p2(mm) + '</b><button type="button" class="st-b" data-tm="5" aria-label="5 minut później">+</button></div>';
+}
+function stepOnce(b) {
+  if (b.dataset.for) {
+    const el = $(b.dataset.for), d = Number(b.dataset.st);
+    const min = el.min === '' ? -1e9 : Number(el.min), max = el.max === '' ? 1e9 : Number(el.max);
+    const cur = el.value === '' ? (min > -1e9 ? min : 0) : Number(el.value);
+    const next = Math.max(min, Math.min(max, d > 0 ? Math.floor(cur / d) * d + d : Math.ceil(cur / -d) * -d + d));
+    el.value = next;
+    el.dispatchEvent(new Event('input'));
+    return;
+  }
+  const box = b.closest('.tstep'), inp = box.querySelector('input');
+  let [hh, mm] = inp.value.split(':').map(Number);
+  if (b.dataset.th) hh = (hh + Number(b.dataset.th) + 24) % 24;
+  if (b.dataset.tm) {
+    const d = Number(b.dataset.tm);
+    let tot = hh * 60 + (d > 0 ? Math.floor(mm / d) * d + d : Math.ceil(mm / -d) * -d + d);
+    tot = (tot + 1440) % 1440; hh = Math.floor(tot / 60); mm = tot % 60;
+  }
+  const p2 = (n) => String(n).padStart(2, '0');
+  inp.value = p2(hh) + ':' + p2(mm);
+  box.querySelector('.hh').textContent = p2(hh); box.querySelector('.mm').textContent = p2(mm);
+}
+function bindSteppers(root) {
+  root.querySelectorAll('.st-b').forEach((b) => {
+    let t1 = null, t2 = null;
+    const stop = () => { clearTimeout(t1); clearInterval(t2); t1 = t2 = null; };
+    b.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault(); stepOnce(b);
+      t1 = setTimeout(() => { t2 = setInterval(() => stepOnce(b), 90); }, 450);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach((n) => b.addEventListener(n, stop));
+    b.addEventListener('click', (ev) => ev.preventDefault());
+  });
+  root.querySelectorAll('.pv').forEach((b) => b.addEventListener('click', () => {
+    $(b.dataset.for).value = b.dataset.pv;
+    b.parentElement.querySelectorAll('.pv').forEach((x) => x.classList.toggle('on', x === b));
+  }));
+  root.querySelectorAll('.step input').forEach((el) => el.addEventListener('input', () => {
+    const pv = el.closest('.step').nextElementSibling;
+    if (pv && pv.classList.contains('presets')) pv.querySelectorAll('.pv').forEach((x) => x.classList.toggle('on', x.dataset.pv === el.value));
+  }));
+}
 function openForm(title, fields, values, onOk, extraFoot) {
   let h = '<div class="form">';
   for (const f of fields) {
@@ -1119,8 +1185,8 @@ function openForm(title, fields, values, onOk, extraFoot) {
     h += '<label for="' + id + '">' + esc(f.l) + '</label>';
     if (f.t === 'text') h += '<input type="text" id="' + id + '" value="' + esc(v ?? '') + '">';
     else if (f.t === 'area') h += '<textarea id="' + id + '">' + esc(v ?? '') + '</textarea>';
-    else if (f.t === 'num') h += '<input type="number" id="' + id + '" value="' + esc(v ?? '') + '"' + (f.min !== undefined ? ' min="' + f.min + '"' : '') + (f.max !== undefined ? ' max="' + f.max + '"' : '') + '>';
-    else if (f.t === 'time') h += '<input type="time" id="' + id + '" value="' + esc(v ?? '') + '">';
+    else if (f.t === 'num') h += numStepHtml(f, id, v);
+    else if (f.t === 'time') h += timeStepHtml(id, v);
     else if (f.t === 'range') h += '<div class="rng"><input type="range" id="' + id + '" min="' + f.min + '" max="' + f.max + '" step="' + (f.step || 1) +
       '" value="' + esc(v ?? f.min) + '" oninput="this.nextElementSibling.textContent=this.value+\'' + (f.unit || '') + '\'"><output>' + esc(v ?? f.min) + (f.unit || '') + '</output></div>';
     else if (f.t === 'color') h += '<input type="color" id="' + id + '" value="' + esc(v || '#ffb547') + '">';
@@ -1137,6 +1203,7 @@ function openForm(title, fields, values, onOk, extraFoot) {
   }
   h += '</div>';
   showModal(title, h, (extraFoot || '') + '<button class="btn" data-close>Anuluj</button><button class="btn primary" id="form-ok">Zastosuj</button>');
+  bindSteppers($('modal-body'));
   $('form-ok').onclick = () => {
     const out = Object.assign({}, values);
     for (const f of fields) {
@@ -1388,9 +1455,11 @@ async function openRemote() {
 async function openScreen() {
   const st = await api('/api/settings');
   if (!st.screen) return toast('Nie można wczytać ustawień', 'err');
-  const fields = [F.head('Ekran'), F.num('brightness_day', 'Jasność w dzień [%]', 5, 100), F.num('brightness_night', 'Jasność w nocy [%]', 0, 100),
+  const fields = [F.head('Ekran'), Object.assign(F.num('brightness_day', 'Jasność w dzień', 5, 100), {step: 5, unit: '%'}),
+    Object.assign(F.num('brightness_night', 'Jasność w nocy', 0, 100, '0 = w nocy ekran zgaszony także po dotknięciu — lepiej 5–15%'), {step: 5, unit: '%'}),
     {k: 'night_start', l: 'Noc od', t: 'time'}, {k: 'night_end', l: 'Noc do', t: 'time'},
-    F.num('idle_seconds', 'Wygaszanie po [s]', 0, 3600, '0 = nigdy; dotyk budzi ekran'),
+    Object.assign(F.num('idle_seconds', 'Wygaszacz po', 0, 3600, 'Bez dotyku przez tyle sekund włącza się wygaszacz (w nocy: zgaszony ekran). Dotyk albo „Hej Mochi” budzi.'),
+      {step: 10, unit: 's', presets: [[0, 'nigdy'], [30, '30 s'], [60, '1 min'], [120, '2 min'], [300, '5 min'], [900, '15 min']]}),
     F.head('Wygaszacz'), F.sel('saver', 'Na wygaszaczu', [['news', 'Zegar i wiadomości z Poznania'], ['clock', 'Duży zegar'], ['mochi', 'Zegar i Mochi'], ['off', 'Wyłącz ekran']]),
     {k: 'saver_brightness', l: 'Jasność wygaszacza', t: 'range', min: 5, max: 100, step: 5, unit: '%'},
     F.check('saver_night_off', 'W nocy wyłączaj ekran zamiast wygaszacza'),
@@ -1657,14 +1726,26 @@ function toast(text, kind, sticky, action) {
 }
 
 /* --- wygaszanie ekranu ----------------------------------------------------- */
+/* Wygaszacz liczy czas od ostatniego DOTYKU (S.lastInput). Stan z uslugi przychodzi co ~20 s i nie moze
+   odkladac wygaszania - wczesniej kazda aktualizacja zaczynala odliczanie od nowa i wygaszacz nigdy nie ruszal. */
+function touched() { S.lastInput = Date.now(); }
 function armIdle() {
   clearTimeout(S.idleTimer);
-  const secs = S.state && S.state.screen ? S.state.screen.idle_seconds : 0;
-  // wygaszanie tylko na samym Chromebooku, nie w podgladzie przez tunel SSH
-  if (secs > 0 && !S.asleep && !S.edit && location.hostname === '127.0.0.1') S.idleTimer = setTimeout(sleep, secs * 1000);
+  const secs = Number(S.state && S.state.screen ? S.state.screen.idle_seconds : 0);
+  // wygaszanie tylko na samym Chromebooku, nie w podgladzie z innego komputera
+  if (!(secs > 0) || S.asleep || S.edit || !isKiosk()) return;
+  const left = secs * 1000 - (Date.now() - (S.lastInput || Date.now()));
+  S.idleTimer = setTimeout(() => {
+    if (S.asleep || S.edit) return;
+    if (anyModalOpen()) closeModal();       // zostawione okno ustawien nie moze trzymac ekranu cala noc
+    sleep();
+  }, Math.max(250, left));
 }
+function isKiosk() { return location.hostname === '127.0.0.1' || location.hostname === 'localhost'; }
+function anyModalOpen() { return !$('modal').hidden; }
 function saverMode() {
   const sc = (S.state && S.state.screen) || {};
+  if (sc.night && sc.saver_night_off !== false) return 'off';   // w nocy zgaszony ekran zamiast wygaszacza
   return sc.saver || 'news';
 }
 function sleep() {
@@ -1674,12 +1755,16 @@ function sleep() {
   sv.className = 'saver show' + (mode === 'clock' ? ' only-clock' : mode === 'mochi' ? ' only-mochi' : mode === 'off' ? ' dark only-clock' : '');
   renderSaver();
   if (mode === 'news' && !(S.news || []).length) loadNews();
-  api('/api/screen', {action: mode === 'off' ? 'sleep' : 'dim'});
+  // usluga sama gasi ekran w nocy albo przy wygaszaczu "Wyłącz ekran" i pilnuje przejscia noc/dzien
+  api('/api/screen', {action: 'dim'});
+  S.sleepMode = mode;
   clearInterval(S.saverTimer);
+  if (mode === 'off') return;                     // zgaszony ekran: bez przewijania slajdow (mniej pracy procesora)
   const secs = Math.max(5, Number(slidesCfg().saver_seconds) || 12);
   S.saverTimer = setInterval(() => { S.slideIdx = (S.slideIdx || 0) + 1; renderSaver(); }, secs * 1000);
 }
 function wake(tell = true) {
+  touched();
   S.asleep = false; $('saver').className = 'saver';
   clearInterval(S.saverTimer);
   if (tell) api('/api/screen', {action: 'wake'});
@@ -1828,7 +1913,8 @@ $('saver').addEventListener('pointerdown', (ev) => {
   if (n) { openReader(n.dataset.news); return; }
   setTimeout(wake, 150);
 });
-document.addEventListener('pointerdown', () => { if (!S.asleep) armIdle(); }, true);
+document.addEventListener('pointerdown', () => { touched(); if (!S.asleep) armIdle(); }, true);
+document.addEventListener('keydown', () => { touched(); if (!S.asleep) armIdle(); }, true);
 
 async function openReader(url) {
   const r = $('reader');
@@ -1889,6 +1975,8 @@ function onState(s) {
   const v = s.voice && s.voice.state;
   if (S.asleep && (v === 'listening' || v === 'speaking')) wake(false);
   renderBodies();
+  // poczatek albo koniec nocy w trakcie wygaszacza: przejdz miedzy wygaszaczem a zgaszonym ekranem
+  if (S.asleep && saverMode() !== S.sleepMode) sleep();
   armIdle();
 }
 async function refresh() {

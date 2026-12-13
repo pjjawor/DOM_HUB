@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Sesja X: obrot ekranu, dotyk, Chromium na pelnym ekranie.
 ROTATE=normal; DISABLE_KEYBOARD=0; URL="http://127.0.0.1:8080/"; CHROMIUM_FLAGS=""
-[ -f /etc/domhub/kiosk.env ] && . /etc/domhub/kiosk.env
+KIOSK_ENV="${KIOSK_ENV:-/etc/domhub/kiosk.env}"
+# shellcheck disable=SC1090
+[ -f "$KIOSK_ENV" ] && . "$KIOSK_ENV"
 
 xset s off; xset s noblank; xset -dpms     # wygaszaniem steruje panel (podswietlenie)
 
@@ -24,22 +26,92 @@ fi
 openbox &
 
 # poczekaj na usluge (maks. 60 s)
-for _ in $(seq 60); do
+for _ in $(seq "${KIOSK_SERVICE_WAIT:-60}"); do
   curl -fs -o /dev/null "${URL}api/state" && break
   sleep 1
 done
 
 PROFILE="$HOME/.config/domhub-chromium"
+LOAD_SECONDS="${KIOSK_LOAD_SECONDS:-45}"     # tyle czeka na panel po starcie Chromium
+CHECK_SECONDS="${KIOSK_CHECK_SECONDS:-20}"   # co tyle sprawdza, czy panel dalej jest na ekranie
+log() { echo "[$(date '+%F %T')] kiosk: $*"; }
+
+# Chromium bierze tylko OSTATNIE --disable-features: wlasne z CHROMIUM_FLAGS dolaczamy do naszej listy
+FEATURES="Translate,TranslateUI,Vulkan,OptimizationGuideModelDownloading,OptimizationHintsFetching,OptimizationTargetPrediction,OptimizationHints,MediaRouter"
+EXTRA=()
+for f in ${CHROMIUM_FLAGS}; do
+  case "$f" in
+    --disable-features=*) FEATURES="$FEATURES,${f#--disable-features=}" ;;
+    *) EXTRA+=("$f") ;;
+  esac
+done
+
+# Stan panelu z uslugi: down (usluga nie odpowiada) | 0 (Chromium nie ma panelu) | 1 (panel dziala)
+kiosk_state() {
+  local out
+  out="$(curl -fs -m 3 "${URL}api/kiosk" 2>/dev/null)" || { echo down; return; }
+  if echo "$out" | grep -Eq '"clients": *[1-9]'; then echo 1; else echo 0; fi
+}
+
+stop_chromium() {
+  kill "$CPID" 2>/dev/null
+  for _ in $(seq 10); do kill -0 "$CPID" 2>/dev/null || break; sleep 0.5; done
+  kill -9 "$CPID" 2>/dev/null
+  pkill -9 -u "$(id -u)" -f -- "--user-data-dir=$PROFILE" 2>/dev/null
+  wait "$CPID" 2>/dev/null
+}
+
+fails=0
 while true; do
   # po twardym wylaczeniu Chromium pokazuje dymek "przywroc strony" - kasujemy flage
   sed -i 's/"exited_cleanly":false/"exited_cleanly":true/; s/"exit_type":"Crashed"/"exit_type":"Normal"/' \
     "$PROFILE/Default/Preferences" 2>/dev/null
   chromium --kiosk --app="$URL" --user-data-dir="$PROFILE" \
     --no-first-run --noerrdialogs --disable-infobars --disable-session-crashed-bubble \
-    --disable-translate --disable-features=Translate,TranslateUI,Vulkan \
+    --disable-translate --disable-features="$FEATURES" \
+    --disable-background-networking --disable-component-update --disable-sync --no-default-browser-check \
     --overscroll-history-navigation=0 --disable-pinch --touch-events=enabled \
     --autoplay-policy=no-user-gesture-required --password-store=basic \
     --check-for-update-interval=31536000 --force-device-scale-factor=1 --lang=pl \
-    ${CHROMIUM_FLAGS}
+    "${EXTRA[@]}" &
+  CPID=$!
+
+  # Straznik bialego ekranu: panel musi polaczyc sie z usluga w ciagu 45 s (liczone, gdy usluga dziala).
+  # Potem: 3 kolejne kontrole co 20 s bez panelu = restart Chromium. Dotad trzeba bylo recznie: hubctl kiosk-restart.
+  ok=0; waited=0
+  while kill -0 "$CPID" 2>/dev/null && [ "$waited" -lt "$LOAD_SECONDS" ]; do
+    sleep 1
+    st="$(kiosk_state)"
+    [ "$st" = 1 ] && { ok=1; break; }
+    [ "$st" = down ] || waited=$((waited + 1))
+  done
+  if [ "$ok" = 1 ]; then
+    [ "$fails" -gt 0 ] && log "panel dziala (po $fails nieudanych probach)"
+    fails=0; miss=0
+    while kill -0 "$CPID" 2>/dev/null; do
+      sleep "$CHECK_SECONDS"
+      case "$(kiosk_state)" in
+        1|down) miss=0 ;;                       # usluga w restarcie to nie wina Chromium
+        0) miss=$((miss + 1)) ;;
+      esac
+      if [ "$miss" -ge 3 ]; then log "panel zniknal z ekranu (3 kontrole) - restart Chromium"; break; fi
+    done
+  elif kill -0 "$CPID" 2>/dev/null; then
+    fails=$((fails + 1))
+    log "bialy ekran: panel nie zaladowal sie w $LOAD_SECONDS s (proba $fails) - restart Chromium"
+  else
+    fails=$((fails + 1))
+    log "Chromium zakonczyl sie (proba $fails)"
+  fi
+  stop_chromium
+  if [ "$fails" -ge 2 ]; then   # zepsuta pamiec podreczna potrafi dawac bialy ekran przy kazdym starcie
+    log "czyszcze pamiec podreczna Chromium"
+    rm -rf "$PROFILE/Default/Cache" "$PROFILE/Default/Code Cache" "$PROFILE/Default/GPUCache" \
+      "$PROFILE/GPUCache" "$PROFILE/ShaderCache" "$PROFILE/GrShaderCache" "$PROFILE/Default/Service Worker/CacheStorage"
+  fi
+  if [ "$fails" -ge 4 ]; then
+    log "4 nieudane proby - uruchamiam caly ekran (X) od nowa"
+    exit 1
+  fi
   sleep 2
 done

@@ -37,7 +37,7 @@ apt-get install -y --no-install-recommends \
   pipewire pipewire-pulse pipewire-alsa wireplumber libspa-0.2-bluetooth \
   bluez alsa-utils alsa-ucm-conf dbus-user-session rtkit \
   python3 python3-venv python3-pip libportaudio2 espeak-ng \
-  git curl wget unzip ca-certificates nano sqlite3 tzdata iw unattended-upgrades openssl \
+  git curl wget unzip ca-certificates nano sqlite3 tzdata iw unattended-upgrades openssl avahi-daemon \
   fonts-inter fonts-noto-color-emoji zram-tools
 for pkg in firmware-intel-sound firmware-sof-signed firmware-misc-nonfree; do
   apt-get install -y --no-install-recommends "$pkg" >/dev/null 2>&1 \
@@ -57,6 +57,9 @@ rm -rf /opt/domhub/app
 cp -r "$SRC/app" /opt/domhub/app
 install -m 644 "$SRC/requirements.txt" /opt/domhub/requirements.txt
 install -m 755 "$SRC/kiosk/kiosk-start.sh" "$SRC/kiosk/kiosk-session.sh" "$SRC/kiosk/wifi-nopowersave.sh" /opt/domhub/
+# Polityka Chromium w kiosku: bez pytania o tlumaczenie strony, hasel, logowania, pobierania modeli AI w tle
+install -d /etc/chromium/policies/managed
+install -m 644 "$SRC/kiosk/chromium-policy.json" /etc/chromium/policies/managed/domhub.json
 install -m 755 "$SRC/hubctl" /usr/local/bin/hubctl
 [ -x /opt/domhub/venv/bin/python ] || python3 -m venv /opt/domhub/venv
 /opt/domhub/venv/bin/pip install --quiet --upgrade pip

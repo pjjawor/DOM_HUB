@@ -57,7 +57,7 @@ new="$(git -C "$NEW" rev-parse HEAD)"
 
 status running "Testy nowej wersji na Chromebooku" "$new"
 cd "$NEW" || fail "Brak katalogu $NEW"
-for t in ${DOMHUB_TESTS:-tests/test_energy.py tests/test_hub.py tests/test_devices_sp6.py tests/test_panel.py tests/test_assistant.py tests/test_remote.py tests/test_tuya_cloud.py tests/test_voice.py}; do
+for t in ${DOMHUB_TESTS:-tests/test_energy.py tests/test_hub.py tests/test_devices_sp6.py tests/test_panel.py tests/test_assistant.py tests/test_remote.py tests/test_tuya_cloud.py tests/test_voice.py tests/test_discovery.py tests/test_kiosk.py}; do
   [ -f "$t" ] || continue
   echo "--- $t"
   timeout 600 runuser -u "$HUB_USER" -- "$PY" -I "$t" > "$NEW.test.log" 2>&1 \
@@ -75,6 +75,7 @@ install_rev() {
   git -C "$SRC" log -1 --format='%h %cs %s' > "$OPT/VERSION"
   git -C "$SRC" rev-parse HEAD > "$OPT/REVISION"
 }
+ks_old="$(sha256sum "$OPT/kiosk-session.sh" 2>/dev/null | cut -d' ' -f1)"
 install_rev || echo "install.sh zakonczyl sie bledem - sprawdzam usluge"
 
 status running "Sprawdzam, czy usługa działa" "$new"
@@ -85,6 +86,12 @@ for _ in $(seq 1 "${DOMHUB_HEALTH_TRIES:-45}"); do
   if wget -q -O /dev/null --timeout=3 "${DOMHUB_HEALTH_URL:-http://127.0.0.1:${PORT:-8080}/api/state}"; then ok=1; break; fi
 done
 if [ "$ok" = 1 ]; then
+  # nowy skrypt ekranu (kiosk) dziala dopiero po starcie X od nowa - zrob to sam, bez hubctl kiosk-restart
+  ks_new="$(sha256sum "$OPT/kiosk-session.sh" 2>/dev/null | cut -d' ' -f1)"
+  if [ -n "$ks_new" ] && [ "$ks_old" != "$ks_new" ] && [ "${DOMHUB_KIOSK_RESTART:-1}" = 1 ]; then
+    echo "Nowy skrypt ekranu - uruchamiam ekran od nowa"
+    pkill -u "$HUB_USER" -x Xorg 2>/dev/null || true
+  fi
   status ok "Zaktualizowano" "$new"
   echo "OK: $(cat "$OPT/VERSION")"
   rm -rf "$NEW" "$NEW.test.log"

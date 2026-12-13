@@ -225,7 +225,7 @@ PYEOF2
   gemini-key)
     [ -w "$CFG" ] || { echo "Uruchom jako wlasciciel konfiguracji (bez sudo) albo: sudo -u $(stat -c %U "$CFG") hubctl gemini-key"; exit 1; }
     echo "Klucz utworzysz na aistudio.google.com -> Get API key (darmowy plan; Google moze uzyc rozmow do ulepszania modeli)."
-    printf "Klucz Gemini API: "; read -rs key; echo
+    printf "Klucz Gemini API (wklej prawym przyciskiem myszy i Enter - znakow nie widac): "; read -rs key; echo
     case "$key" in *" "*|"") echo "Pusty albo z odstepami - nic nie zmieniam"; exit 1;; esac
     [ "${#key}" -ge 30 ] || { echo "Za krotki jak na klucz Gemini"; exit 1; }
     case "$key" in AIza*) ;; *) echo "Uwaga: klucze Gemini zwykle zaczynaja sie od AIza - zapisuje mimo to";; esac

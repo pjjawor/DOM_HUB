@@ -37,6 +37,10 @@ jobs:
         run: python -I tests/test_assistant.py
       - name: Glos (slowa budzace Hej Mochi, mikrofon/glosnik USB, nasluch na atrapach, API)
         run: python -I tests/test_voice.py
+      - name: Urzadzenia Tuya same sie odnajduja (rozgloszenia UDP, nowy adres IP, noc bez pradu), straznik kiosku, noc ekranu
+        run: python -I tests/test_discovery.py
+      - name: Kiosk - straznik bialego ekranu (prawdziwy kiosk-session.sh na atrapach), polityka Chromium bez tlumaczenia
+        run: python -I tests/test_kiosk.py
       - name: Nowe urzadzenia Tuya (sejf scrypt+AES-GCM, plik z Dysku, scalanie devices.json, blokada hasel)
         run: python -I tests/test_tuya_cloud.py
       - name: Dostep zdalny (HTTPS, logowanie, blokada, CSRF, tokeny)

@@ -128,13 +128,22 @@ function panelBrakiWykresow_(zadania, odp) {
 
 function panelApi_(ss, req) {
   if (!req.length) return {replies: []};
+  // Usluga zaawansowana "Google Sheets API" (Uslugi + w edytorze): sama wlacza API w projekcie skryptu
+  if (typeof Sheets !== 'undefined' && Sheets.Spreadsheets && Sheets.Spreadsheets.batchUpdate) {
+    return Sheets.Spreadsheets.batchUpdate({requests: req}, ss.getId()) || {replies: []};
+  }
   var resp = UrlFetchApp.fetch('https://sheets.googleapis.com/v4/spreadsheets/' + ss.getId() + ':batchUpdate', {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     headers: {Authorization: 'Bearer ' + ScriptApp.getOAuthToken()},
     payload: JSON.stringify({requests: req})
   });
-  if (resp.getResponseCode() !== 200) throw new Error('Sheets API ' + resp.getResponseCode() + ': ' + resp.getContentText().slice(0, 600));
-  return JSON.parse(resp.getContentText() || '{}');
+  var kod = resp.getResponseCode(), tresc = resp.getContentText() || '';
+  if (kod === 403 && tresc.indexOf('SERVICE_DISABLED') >= 0) {
+    throw new Error('Sheets API jest wyłączone w projekcie skryptu. W edytorze Apps Script: po lewej „Usługi” (+) → ' +
+      '„Google Sheets API” → Dodaj. Potem uruchom zbudujPanel jeszcze raz.');
+  }
+  if (kod !== 200) throw new Error('Sheets API ' + kod + ': ' + tresc.slice(0, 600));
+  return JSON.parse(tresc || '{}');
 }
 
 /** Ustawienia regionalne arkusza (osobne zapytanie przed i po budowie, patrz zbudujPanel). */

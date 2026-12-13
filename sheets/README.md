@@ -34,8 +34,9 @@ Stary układ (zakładki Dni i Miesiące, poprzedni Pulpit) panel usuwa przy pier
 1. W **DomHub – zużycie prądu** otwórz **Rozszerzenia → Apps Script**.
 2. Wklej nowy [`odbior.gs`](odbior.gs) w miejsce starego (wywołuje panel po odebraniu danych).
 3. **Plik → + → Skrypt**, nazwa `panel`, wklej całe [`panel.gs`](panel.gs). Zapisz.
-4. Na górze wybierz funkcję **zbudujPanel** i kliknij **Uruchom**. Google zapyta o zgodę (nowe uprawnienie: połączenie z Sheets API). Budowa trwa kilkanaście sekund.
-5. Dopiero teraz **Wdróż → Zarządzaj wdrożeniami → ołówek → Nowa wersja → Wdróż**. Kolejność ma znaczenie: wdrożenie przed zgodą z punktu 4 zatrzymałoby odbiór danych do czasu jej udzielenia.
+4. Po lewej **Usługi (+) → Google Sheets API → Dodaj**. To włącza Sheets API w projekcie skryptu; bez tego budowa kończy się błędem 403 „SERVICE_DISABLED”.
+5. Na górze wybierz funkcję **zbudujPanel** i kliknij **Uruchom**. Google zapyta o zgodę (nowe uprawnienie: połączenie z Sheets API). Budowa trwa kilkanaście sekund.
+6. Dopiero teraz **Wdróż → Zarządzaj wdrożeniami → ołówek → Nowa wersja → Wdróż**. Kolejność ma znaczenie: wdrożenie przed zgodą z punktu 5 zatrzymałoby odbiór danych do czasu jej udzielenia.
 
 Potem panel przebudowuje się sam: po nowej wersji `panel.gs` i gdy DomHub przyśle nowe urządzenie (dochodzi seria na wykresach). Ręcznie: menu **DomHub → Odbuduj panel**. Twój wybór w Statystykach i Twoje wiersze Cennika zostają. Błąd budowy nie blokuje odbioru danych; jego opis jest w zakładce Info.
 

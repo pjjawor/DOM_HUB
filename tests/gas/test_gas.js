@@ -246,4 +246,24 @@ wywolania.length = 0; zepsuj = 0;
 pg.post({secret: 'tajne', batch: 'p4', hour: [], min: [], devices: []});
 check(wywolania.length === 0, 'kolejna paczka nie probuje znowu (menu "Odbuduj panel")');
 
+// API wylaczone w projekcie skryptu: zrozumiala instrukcja zamiast surowego bledu 403
+pg.ctx.UrlFetchApp = {fetch: () => ({getResponseCode: () => 403,
+  getContentText: () => '{"error":{"code":403,"status":"PERMISSION_DENIED","details":[{"reason":"SERVICE_DISABLED"}]}}'})};
+let komunikat = '';
+try { pg.ctx.panelApi_(pg.ss, [{}]); } catch (e) { komunikat = String(e.message); }
+check(komunikat.includes('Usługi') && komunikat.includes('Google Sheets API') && komunikat.includes('zbudujPanel'), 'SERVICE_DISABLED -> instrukcja wlaczenia uslugi');
+// usluga zaawansowana Sheets (gdy dodana): te same zapytania, bez UrlFetch
+const przezUsluge = [];
+pg.ctx.UrlFetchApp = {fetch: () => { throw new Error('UrlFetch nie powinien byc uzyty'); }};
+pg.ctx.Sheets = {Spreadsheets: {batchUpdate: (body, id) => {
+  przezUsluge.push([id, body.requests]);
+  return {replies: body.requests.map((q, i) => q.addChart ? {addChart: {chart: {chartId: 2000 + i, spec: q.addChart.chart.spec}}} : {})};
+}}};
+props.PANEL_STAN = '';
+pg.ctx.zbudujPanel();
+check(przezUsluge.length === 4 && przezUsluge[0][0] === pg.ss.getId() &&
+  przezUsluge[3][1][0].updateSpreadsheetProperties.properties.locale === 'pl_PL' &&
+  String(pg.ss.getSheetByName('Info').get(10, 2)).startsWith('zbudowany'), 'budowa przez usluge Sheets: region, zakladki, wykresy, region');
+delete pg.ctx.Sheets;
+
 console.log(`\nWSZYSTKO OK: ${ok} sprawdzen`);

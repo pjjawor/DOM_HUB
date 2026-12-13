@@ -22,12 +22,13 @@ from tinytuya.core import udp_helper
 
 CURRENT = {"bf_bulb": "10.0.0.99", "bf_pc": "10.0.0.3"}   # gdzie urzadzenia sa naprawde
 UNPOWERED: set[str] = set()                                # "wylaczone przelacznikiem"
+KEYS = {"bf_bulb": "kb", "bf_pc": "kp", "bf_new": "kn"}     # klucz, ktory urzadzenie przyjmuje
 calls = {"status": 0, "made": []}
 
 
 class FakeDevice:
     def __init__(self, dev_id, ip, key, version=3.3):
-        self.id, self.ip, self.version = dev_id, ip, version
+        self.id, self.ip, self.version, self.key = dev_id, ip, version, key
         calls["made"].append((dev_id, ip, version))
     def set_socketTimeout(self, *a): pass
     def set_socketRetryLimit(self, *a): pass
@@ -37,6 +38,8 @@ class FakeDevice:
         calls["status"] += 1
         if self.id in UNPOWERED or self.ip != CURRENT.get(self.id):
             return {"Error": "Network Error: Device Unreachable", "Err": "905"}
+        if self.key != KEYS.get(self.id):
+            return {"Error": "Check device key or version", "Err": "914"}
         if self.id == "bf_bulb":
             return {"dps": {"20": True, "21": "white", "22": 500}}
         return {"dps": {"1": True, "19": 1200, "20": 2300}}
@@ -57,6 +60,15 @@ def ok(cond, msg):
     if not cond:
         raise SystemExit(f"BLAD: {msg}")
     n_ok += 1
+
+
+async def _await_for(cond, timeout):
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return True
+        await asyncio.sleep(0.05)
+    return False
 
 
 def pkt(dev_id, ip, version="3.5"):
@@ -99,6 +111,8 @@ port = 18656
 enabled = false
 [tuya]
 devices_file = "{d / 'devices.json'}"
+cloud_vault = "{d / 'tuya_cloud.enc'}"
+cloud_state = "{d / 'tuya_cloud.json'}"
 poll_seconds = 60
 [energy]
 enabled = false
@@ -231,7 +245,70 @@ state_dir = "{d}"
         async with cs.get(api + "/api/state") as r:
             ok((await r.json())["screen"]["saver_night_off"] is True, "panel zna ustawienie nocy")
 
-        # --- 11. nowy adres zapisany takze przy zatrzymaniu uslugi (zanim minie opoznienie zapisu)
+        # --- 11. automatyczne dodawanie: sparowane w aplikacji -> odzywa sie w sieci -> samo w DomHub
+        ok(h.tuya.auto_ready() is False, "bez sejfu automat wylaczony")
+        before = set(h.devices.devices)
+        send(pkt("bf_new", "10.0.0.50"))
+        await asyncio.sleep(0.3)
+        ok(set(h.devices.devices) == before, "bez wlaczonej opcji nic sie nie dzieje")
+        h._auto_tried.clear()
+        creds = {"api_key": "abcd1234efgh5678ijkl", "api_secret": "0123456789abcdef0123456789abcdef", "region": "eu"}
+        (d / "tuya_cloud.enc").write_text(json.dumps(tuya_cloud.seal(creds, "dlugie-haslo-1")))
+        ok(h.tuya.set_auto(True, "dlugie-haslo-1")["auto"] and h.tuya.auto_ready(), "wlaczone haslem")
+        CLOUD = [{"id": "bf_bulb", "key": "kb", "name": "Zarowka", "category": "dj"},
+                 {"id": "bf_pc", "key": "kp", "name": "Gniazdko", "category": "cz"},
+                 {"id": "bf_new", "key": "kn", "name": "NOWE GNIAZDKO", "category": "cz",
+                  "mapping": {"1": {"code": "switch_1"}, "19": {"code": "cur_power"}}}]
+        fetches = []
+
+        def fake_fetch(c, old):
+            fetches.append(c["api_key"])
+            return [dict(x) for x in CLOUD]
+        h.tuya.fetch = fake_fetch
+        h.auto_delay, h.AUTO_MIN_GAP = 0.2, 0
+        CURRENT["bf_new"] = "10.0.0.50"
+        send(pkt("bf_new", "10.0.0.50"))
+        send(pkt("bf_new", "10.0.0.50"))            # kilka rozgloszen naraz = jedno szukanie
+        ok(await _await_for(lambda: "bf_new" in h.devices.devices and h.devices.devices["bf_new"].online, 5), "nowe urzadzenie dodane samo")
+        await asyncio.sleep(0.3)
+        ok(len(fetches) == 1 and fetches[0] == creds["api_key"], ("jedno zapytanie do chmury, bez hasla", fetches))
+        ok(h.flash and "Dodano: NOWE GNIAZDKO" in h.flash["text"], h.flash)
+        nd = {x["id"]: x for x in json.loads((d / "devices.json").read_text())}
+        ok(nd["bf_new"]["key"] == "kn" and nd["bf_new"]["ip"] == "10.0.0.50" and nd["bf_bulb"]["ip"] == "10.0.0.99", nd.get("bf_new"))
+        async with cs.get(api + "/api/state") as r:
+            st = await r.json()
+        ok(st["tuya_auto"] is True and any(e["device"] == "bf_new" and e["online"] for e in st["devices"]), "kafelek w panelu")
+        # urzadzenie spoza konta (np. sasiada w tej samej sieci): jedno sprawdzenie, potem 6 h spokoju
+        send(pkt("bf_obcy", "10.0.0.77"))
+        ok(await _await_for(lambda: len(fetches) == 2, 5), "nieznane: jedno sprawdzenie")
+        await asyncio.sleep(0.3)
+        for _ in range(3):
+            send(pkt("bf_obcy", "10.0.0.77"))
+        await asyncio.sleep(0.5)
+        ok(len(fetches) == 2 and "bf_obcy" not in h.devices.devices, "obce urzadzenie nie zasypuje chmury")
+        # ponowne sparowanie w aplikacji = nowy klucz: urzadzenie go odrzuca -> DomHub sam pobiera nowy
+        KEYS["bf_pc"] = "kp2"
+        CLOUD[1]["key"] = "kp2"
+        await h.devices.poll_all()
+        ok(h.devices.devices["bf_pc"].key_error, "zly klucz wykryty")
+        h.check_key_errors()
+        ok(await _await_for(lambda: not h.devices.devices["bf_pc"].key_error and h.devices.devices["bf_pc"].online, 5), "klucz naprawiony sam")
+        ok(len(fetches) == 3 and "Odświeżono klucze" in h.flash["text"], (fetches, h.flash))
+        # blad chmury (np. wygasl darmowy okres IoT Core): jedno czytelne powiadomienie, bez petli
+        def cloud_down(c, old):
+            fetches.append("x")
+            raise tuya_cloud.TuyaCloudError("Wygasł darmowy okres usługi IoT Core.", "cloud")
+        h.tuya.fetch = cloud_down
+        send(pkt("bf_inny", "10.0.0.88"))
+        ok(await _await_for(lambda: "IoT Core" in (h.flash or {}).get("text", ""), 5), "blad chmury w panelu")
+        h._auto_tried.clear()
+        send(pkt("bf_inny2", "10.0.0.89"))
+        await asyncio.sleep(0.6)
+        ok(fetches.count("x") == 2 and "bf_inny2" not in h.devices.devices, "drugi blad bez drugiego powiadomienia w ciagu doby")
+        h.tuya.set_auto(False)
+        bulb = h.devices.devices["bf_bulb"]
+
+        # --- 12. nowy adres zapisany takze przy zatrzymaniu uslugi (zanim minie opoznienie zapisu)
         h._schedule_ip_save = lambda delay=30: hub.Hub._schedule_ip_save(h, delay)
         CURRENT["bf_bulb"] = "10.0.0.123"
         send(pkt("bf_bulb", "10.0.0.123"))

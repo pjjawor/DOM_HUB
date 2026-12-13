@@ -49,6 +49,8 @@ port = 18555
 enabled = false
 [tuya]
 devices_file = "{d / 'devices.json'}"
+cloud_vault = "{d / 'tuya_cloud.enc'}"
+discovery = false
 [energy]
 poll_seconds = 5
 send_minutes = 1

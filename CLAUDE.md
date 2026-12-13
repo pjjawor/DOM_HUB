@@ -25,6 +25,9 @@
 - Nowe urzadzenia Tuya: tuya_cloud.py - sejf (scrypt + AES-GCM) z Access ID/Secret, haslo wpisywane przy kazdym
   szukaniu (klawiatura ekranowa w panelu), kopia sejf.json i devices-*.json w folderze KLUCZE. Plik .txt z Dysku tylko do
   zalozenia sejfu (akcja "sekrety" w klucze.gs). Claude nie czyta tego pliku ani folderu KLUCZE.
+  Opcja "Dodawaj automatycznie" (wybor Piotra, domyslnie zaznaczona przy zakladaniu sejfu): dane chmury dodatkowo w
+  tuya_cloud_auto.json obok sejfu (600). Wtedy Hub.auto_add: nieznane ID w rozgloszeniach albo zly klucz (914) -> sync bez
+  hasla (najwyzej co 2 min, to samo ID co 6 h, blad chmury raz na dobe) -> kafelek + powiadomienie "Dodano: ...".
 - Wyglad: motywy w panel.css (body[data-theme]), czcionki OFL w app/web/fonts; motyw zapisany w panel.json -> theme.
 - Dostep zdalny: osobny port [remote] (8443, HTTPS, logowanie); kiosk 127.0.0.1:8080 bez hasla. O logowaniu decyduje
   port, nie IP. Haslo tylko jako skrot scrypt. Opis: docs/ZDALNY-DOSTEP.md. Krotka instalacja: docs/i (GitHub Pages).

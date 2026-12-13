@@ -196,7 +196,7 @@ print("IP:", s["ip"])' ;;
     SRC="$src" KEY="$key" SEC="$sec" REG="$reg" PW="$pw" PW2="$pw2" "$PY" -c 'import json,os; print(json.dumps({"source":os.environ["SRC"],"api_key":os.environ["KEY"],"api_secret":os.environ["SEC"],"region":os.environ["REG"],"password":os.environ["PW"],"password2":os.environ["PW2"]}))' \
       | curl -s -m 120 -X POST "$API/api/tuya/cloud/setup" -H 'Content-Type: application/json' --data-binary @- | tuya_out ;;
   tuya-sync)
-    read -r -s -p "Haslo sejfu: " pw; echo
+    read -r -s -p "Haslo sejfu (Enter = bez hasla, gdy wlaczone automatyczne dodawanie): " pw; echo
     echo "Szukam w chmurze Tuya i w sieci (do ok. 30 s)..."
     PW="$pw" "$PY" -c 'import json,os; print(json.dumps({"password":os.environ["PW"]}))' \
       | curl -s -m 180 -X POST "$API/api/tuya/sync" -H 'Content-Type: application/json' --data-binary @- | tuya_out ;;

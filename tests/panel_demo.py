@@ -215,6 +215,7 @@ night_end = "23:59"
 [tuya]
 devices_file = "{d / 'devices.json'}"
 cloud_vault = "{d / 'tuya_cloud.enc'}"
+discovery = false
 cloud_state = "{d / 'tuya_cloud.json'}"
 scan_seconds = 1
 [energy]

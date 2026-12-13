@@ -7,6 +7,9 @@ Jak to dziala:
      KLUCZE na Dysku (plik sejf.json przez skrypt arkusza "DomHub - klucze"), wiec po reinstalacji wystarczy haslo.
   2. Sejf zaklada sie raz: z pliku .txt w folderze KLUCZE na Dysku (przez Apps Script arkusza kluczy),
      z kopii sejf.json albo wpisujac dane recznie.
+  2a. Opcja "dodawaj automatycznie" (wybor Piotra przy zakladaniu sejfu albo pozniej, haslem): dane chmury zostaja
+     dodatkowo na tym Chromebooku w cloud_auto (/etc/domhub, prawa 600 - jak klucze lokalne w devices.json).
+     Wtedy usluga sama szuka, gdy w sieci odezwie sie nieznane urzadzenie albo ktores odrzuca klucz.
   3. "Szukaj nowych": chmura Tuya zwraca liste urzadzen z kluczami lokalnymi (to samo co tinytuya wizard),
      skan sieci dopisuje IP i wersje protokolu, devices.json jest scalany (nazwy zmienione recznie
      zostaja), kopia kluczy idzie do arkusza, usluga wczytuje urzadzenia ponownie.
@@ -298,6 +301,8 @@ class TuyaCloud:
     def __init__(self, cfg: dict):
         tcfg = dict(CLOUD_DEFAULTS, **(cfg.get("tuya") or {}))
         self.vault_path = Path(tcfg["cloud_vault"])
+        # zawsze obok sejfu: testy z tymczasowym sejfem nie moga dotknac prawdziwego pliku w /etc/domhub
+        self.auto_path = Path(tcfg.get("cloud_auto") or self.vault_path.with_name("tuya_cloud_auto.json"))
         self.state_path = Path(tcfg["cloud_state"])
         self.devices_file = Path(tcfg.get("devices_file") or "/etc/domhub/devices.json")
         self.scan_seconds = int(tcfg.get("scan_seconds") or 10)
@@ -356,9 +361,40 @@ class TuyaCloud:
         except (OSError, ValueError):
             return {}
 
+    # --- automatyczne dodawanie: dane chmury zapamietane na tym Chromebooku ------------------
+    def auto_creds(self) -> dict | None:
+        try:
+            return check_creds(json.loads(self.auto_path.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TuyaCloudError):
+            return None
+
+    def auto_ready(self) -> bool:
+        return bool(self.vault()) and self.auto_creds() is not None
+
+    def _save_auto(self, creds: dict) -> None:
+        self.auto_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.auto_path.with_suffix(".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # od razu 600, bez chwili z prawami 644
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({k: creds[k] for k in ("api_key", "api_secret", "region")} |
+                      {"saved_at": datetime.now().isoformat(timespec="seconds")}, fh)
+        os.chmod(tmp, 0o600)
+        tmp.replace(self.auto_path)
+
+    def set_auto(self, on: bool, password: str = "") -> dict:
+        """Wlacz (haslem sejfu) albo wylacz automatyczne dodawanie."""
+        if not on:
+            self.auto_path.unlink(missing_ok=True)
+            return {"ok": True, "auto": False}
+        blob = self.vault()
+        if not blob:
+            raise TuyaCloudError("Najpierw załóż sejf z danymi chmury Tuya.", "setup")
+        self._save_auto(check_creds(self._open(blob, password)))
+        return {"ok": True, "auto": True}
+
     def status(self) -> dict:
         v = self.vault()
-        return {"ok": True, "configured": bool(v), "region": (v or {}).get("region", ""),
+        return {"ok": True, "configured": bool(v), "auto": self.auto_ready(), "region": (v or {}).get("region", ""),
                 "region_name": REGIONS.get((v or {}).get("region", ""), ""),
                 "saved_at": (v or {}).get("saved_at", ""), "keys_sheet": self.keys_ready(),
                 "last_sync": self.last(), "busy": self.busy, "blocked_seconds": self.blocked(),
@@ -383,7 +419,8 @@ class TuyaCloud:
                 raise TuyaCloudError("W folderze KLUCZE nie ma pliku sejf.json.", "sheet")
             creds = check_creds(self._open(blob, password))
             self._save_vault(blob)
-            return {"ok": True, "region": creds["region"], "source": source, "sheet_saved": True}
+            self._apply_auto_choice(body, creds)
+            return {"ok": True, "region": creds["region"], "source": source, "sheet_saved": True, "auto": self.auto_ready()}
         check_password(password, body.get("password2"))
         if source == "drive":
             if not self.keys_ready():
@@ -404,6 +441,7 @@ class TuyaCloud:
             raise TuyaCloudError("Nieznane źródło: " + str(source), "input")
         blob = seal(creds, password)
         self._save_vault(blob)
+        self._apply_auto_choice(body, creds)
         sheet_saved, sheet_error = False, ""
         if self.keys_ready():
             try:
@@ -412,7 +450,14 @@ class TuyaCloud:
             except TuyaCloudError as exc:
                 sheet_error = str(exc)
         return {"ok": True, "region": creds["region"], "source": source, "file": file_name,
-                "sheet_saved": sheet_saved, "sheet_error": sheet_error}
+                "sheet_saved": sheet_saved, "sheet_error": sheet_error, "auto": self.auto_ready()}
+
+    def _apply_auto_choice(self, body: dict, creds: dict) -> None:
+        # nowe dane chmury: zapamietane tylko, jesli Piotr tak wybral; stare zapamietane nie moga zostac
+        if body.get("auto"):
+            self._save_auto(creds)
+        else:
+            self.auto_path.unlink(missing_ok=True)
 
     def forget(self, password: str) -> dict:
         blob = self.vault()
@@ -420,6 +465,7 @@ class TuyaCloud:
             return {"ok": True}
         self._open(blob, password)
         self.vault_path.unlink(missing_ok=True)
+        self.auto_path.unlink(missing_ok=True)
         return {"ok": True}
 
     # --- szukanie nowych urzadzen (blokujace: chmura, skan) -----------------------
@@ -431,7 +477,11 @@ class TuyaCloud:
             raise TuyaCloudError("Szukanie już trwa.", "busy")
         self.busy = True
         try:
-            creds = check_creds(self._open(blob, password))
+            # bez hasla tylko przy wlaczonym automatycznym dodawaniu (wtedy dane chmury sa na Chromebooku)
+            auto = None if password else self.auto_creds()
+            if auto is None and not password:
+                raise TuyaCloudError("Wpisz hasło sejfu (automatyczne dodawanie jest wyłączone).", "password")
+            creds = auto or check_creds(self._open(blob, password))
             old = []
             if self.devices_file.exists():
                 try:

@@ -676,6 +676,12 @@ class Hub:
         self.discovery = (discovery.Discovery(self.device_seen, need_fast=self.devices_missing)
                           if cfg["tuya"].get("discovery", True) else None)
         self._adopting: set[str] = set()
+        # automatyczne dodawanie: nieznane ID w sieci / zly klucz -> chmura Tuya sama (tuya_cloud.auto_ready)
+        self._auto_tried: dict[str, float] = {}      # id -> kiedy probowano (6 h przerwy dla tego samego)
+        self._auto_task: asyncio.Task | None = None
+        self._auto_last = 0.0
+        self._auto_err_told = 0.0
+        self.auto_delay = 5.0                         # sekundy: chmura i siec dostaja chwile po sparowaniu
         self._ips_task: asyncio.Task | None = None
         if self.discovery:
             scan = self.tuya.scan
@@ -723,6 +729,9 @@ class Hub:
     def device_seen(self, dev_id: str, ip: str, version: str = ""):
         """Rozgloszenie urzadzenia (wywolywane w petli zdarzen, nawet co kilka sekund - musi byc lekkie)."""
         dev = self.devices.devices.get(dev_id)
+        if dev is None:
+            self.auto_add(dev_id)                      # nowe urzadzenie sparowane w aplikacji Tuya Smart?
+            return
         if not isinstance(dev, TuyaDevice) or dev_id in self._adopting:
             return
         moved = ip != dev.ip
@@ -730,6 +739,58 @@ class Hub:
         if moved or wake:
             self._adopting.add(dev_id)
             asyncio.get_running_loop().create_task(self._adopt(dev, ip, version))
+
+    # --- automatyczne dodawanie nowych urzadzen (bez hasla, jesli Piotr to wlaczyl) -------------
+    AUTO_RETRY_SAME = 6 * 3600        # to samo nieznane ID (np. urzadzenie z innego konta) - nie czesciej
+    AUTO_MIN_GAP = 120                # zapytania do chmury Tuya (darmowy limit) - nie czesciej niz co 2 min
+
+    def auto_add(self, reason: str):
+        """Nieznane urzadzenie w sieci albo zly klucz: zaplanuj szukanie w chmurze (z ograniczeniami)."""
+        now = time.time()
+        if now - self._auto_tried.get(reason, 0) < self.AUTO_RETRY_SAME:
+            return
+        if self._auto_task and not self._auto_task.done():
+            return
+        if not self.tuya.auto_ready():
+            return
+        self._auto_tried[reason] = now
+        delay = max(self.auto_delay, self.AUTO_MIN_GAP - (now - self._auto_last))
+        self._auto_task = asyncio.get_running_loop().create_task(self._auto_sync(delay, reason))
+
+    def check_key_errors(self):
+        for dev in list(self.devices.devices.values()):
+            if getattr(dev, "key_error", False):     # sparowane ponownie w aplikacji -> nowy klucz z chmury
+                self.auto_add("klucz:" + dev.id)
+
+    async def _auto_sync(self, delay: float, reason: str):
+        await asyncio.sleep(delay)
+        self._auto_last = time.time()
+        log.info("Automatyczne dodawanie: szukam w chmurze Tuya (%s)", reason)
+        try:
+            res = await self.devices._run(self.tuya.sync, "")
+        except tuya_cloud.TuyaCloudError as exc:
+            log.warning("Automatyczne dodawanie: %s", exc)
+            if exc.code in ("busy", "password", "setup"):       # trwa reczne szukanie / opcje wylaczono
+                return
+            if time.time() - self._auto_err_told > 86400:      # o bledzie chmury mow raz na dobe
+                self._auto_err_told = time.time()
+                await self.notify("Automatyczne dodawanie urządzeń: " + str(exc), "err")
+            return
+        except Exception:  # noqa: BLE001
+            log.exception("Automatyczne dodawanie")
+            return
+        if res.get("changed"):
+            self.devices.load()
+            self.apply_prefs()
+            self.apply_discovered()
+            await self.devices.poll_all()
+            await self.broadcast()
+        added = [a["name"] for a in res.get("added", [])]
+        if added:
+            await self.notify("➕ Dodano: " + ", ".join(added) + ". Nazwę i pokój zmienisz w „Urządzenia i ochrona”.", "info")
+        elif res.get("updated"):
+            await self.notify("🔑 Odświeżono klucze: " + ", ".join(res["updated"]), "info")
+        log.info("Automatyczne dodawanie: dodano %d, odswiezono %d", len(added), len(res.get("updated", [])))
 
     def apply_discovered(self):
         """Po wczytaniu devices.json od nowa: od razu adresy uslyszane w sieci."""
@@ -879,6 +940,7 @@ class Hub:
                 "energy": self.energy.brief() if self.energy else None,
                 "key_errors": sorted({e["name"] for e in self.devices.entities() if e.get("key_error")}),
                 "discovery": bool(self.discovery and self.discovery.listening),
+                "tuya_auto": self.tuya.auto_ready(),
                 "ts": int(time.time())}
 
     async def broadcast(self):
@@ -1267,6 +1329,7 @@ class Hub:
             try:
                 self.ip = local_ip() or self.ip      # adres Chromebooka tez potrafi sie zmienic (Stan systemu)
                 await self.devices.poll_all()
+                self.check_key_errors()
                 if self.energy:
                     await self.energy.tick(ts)
                 await self.broadcast()
@@ -1719,6 +1782,12 @@ def make_app(hub: Hub) -> web.Application:
     @r.post("/api/tuya/cloud/forget")
     async def tuya_forget(request):
         res, err = await tuya_run(hub.tuya.forget, str((await body_of(request)).get("password") or ""))
+        return err or web.json_response(res)
+
+    @r.post("/api/tuya/auto")
+    async def tuya_auto(request):
+        body = await body_of(request)
+        res, err = await tuya_run(hub.tuya.set_auto, bool(body.get("on")), str(body.get("password") or ""))
         return err or web.json_response(res)
 
     @r.post("/api/tuya/sync")

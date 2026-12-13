@@ -1233,7 +1233,7 @@ $('btn-settings').addEventListener('click', () => {
     '<button data-m="voice"><span class="e">🎤</span><b>Głos i mikrofon</b><span>' + esc((S.state && S.state.wake_words || []).length ? '„' + S.state.wake_words[0] + '”' : 'słowo budzące, mikrofon USB') + '</span></button>' +
     '<button data-m="assistant"><span class="e">🎙️</span><b>Asystent</b><span>' + esc({claude: 'Claude', gemini: 'Gemini', local: 'tylko lokalne polecenia'}[S.state && S.state.assistant] || '') + '</span></button>' +
     '<button data-m="devices"><span class="e">🔒</span><b>Urządzenia i ochrona</b><span>co pyta, co zablokowane</span></button>' +
-    '<button data-m="tuya"><span class="e">➕</span><b>Dodaj urządzenia</b><span>' + ((S.state && S.state.key_errors || []).length ? '⚠️ ' + esc(S.state.key_errors.join(', ')) + ': zły klucz' : 'nowe z aplikacji Tuya Smart') + '</span></button>' +
+    '<button data-m="tuya"><span class="e">➕</span><b>Dodaj urządzenia</b><span>' + ((S.state && S.state.key_errors || []).length ? '⚠️ ' + esc(S.state.key_errors.join(', ')) + ': zły klucz' : (S.state && S.state.tuya_auto ? 'automatycznie po sparowaniu ✓' : 'nowe z aplikacji Tuya Smart')) + '</span></button>' +
     '<button data-m="update"><span class="e">⬆️</span><b>Aktualizacje</b><span>' + (u.available ? 'dostępna nowa wersja' : 'wersja ' + esc(S.state && S.state.version || '?')) + '</span></button>' +
     '<button data-m="remote"><span class="e">🌐</span><b>Dostęp zdalny</b><span>' + (S.who && !S.who.local ? 'jesteś połączony zdalnie' : 'komputer, telefon, VPN') + '</span></button>' +
     (S.who && !S.who.local ? '<button data-m="logout"><span class="e">🚪</span><b>Wyloguj</b><span>to urządzenie</span></button>' : '') +
@@ -1614,14 +1614,15 @@ function tuyaChooseSource(st, again) {
   let h = '<p class="lead">' + (again
     ? 'Zapiszesz nowe dane chmury Tuya. Nowe hasło zastąpi poprzednie.'
     : 'Najpierw jednorazowo zapiszę dane Twojego projektu Tuya w <b>sejfie zaszyfrowanym Twoim hasłem</b>. ' +
-      'Potem nowe urządzenie dodasz tak: sparujesz je w aplikacji Tuya Smart, tu dotkniesz „Szukaj nowych” i wpiszesz hasło.') + '</p>';
+      'Potem nowe urządzenie wystarczy sparować w aplikacji Tuya Smart — przy włączonym <b>automatycznym dodawaniu</b> kafelek pojawi się sam.') + '</p>';
   h += '<div class="types tuya-src">' + TUYA_SOURCES.map(([k, e, t, d]) => {
     const off = (k === 'drive' || k === 'sheet') && !st.keys_sheet;
     return '<button data-src="' + k + '"' + (off ? ' disabled' : '') + '><span class="e">' + e + '</span><span><b>' + esc(t) + '</b><span>' +
       esc(off ? 'Wymaga połączenia z Dyskiem (skrypt „DomHub – klucze”, hubctl sheet-setup).' : d) + '</span></span></button>';
   }).join('') + '</div>';
   h += '<div class="info-box">Dane chmury pozwalają sterować urządzeniami przez internet, dlatego DomHub trzyma je tylko zaszyfrowane ' +
-    '(na Chromebooku i jako plik sejf.json w folderze KLUCZE). <b>Hasła nie zapisuję nigdzie</b> — bez niego nie dodasz urządzeń, ale te, które już masz, działają dalej.</div>';
+    '(na Chromebooku i jako plik sejf.json w folderze KLUCZE). <b>Hasła nie zapisuję nigdzie.</b> Jeśli wybierzesz automatyczne dodawanie, ' +
+    'dane chmury zostaną też na tym Chromebooku, chronione tak samo jak klucze urządzeń.</div>';
   showModal('Dodawanie urządzeń — sejf', h, '<button class="btn" data-close>Anuluj</button>');
   document.querySelectorAll('#modal [data-src]').forEach((b) => b.addEventListener('click', () => tuyaSetupForm(st, b.dataset.src)));
 }
@@ -1638,9 +1639,10 @@ function tuyaSetupForm(st, src) {
   if (src === 'sheet') {
     h += '<div class="span2 help-lg">Wpisz hasło, którym zabezpieczyłeś sejf przy pierwszej konfiguracji.</div>' + pwField('tc_pw', 'Hasło');
   } else {
-    h += pwField('tc_pw', 'Nowe hasło', 'Co najmniej ' + st.min_password + ' znaków. Wpiszesz je przy każdym dodawaniu urządzeń.') +
+    h += pwField('tc_pw', 'Nowe hasło', 'Co najmniej ' + st.min_password + ' znaków. Potrzebne po ponownej instalacji i do zmian sejfu.') +
       pwField('tc_pw2', 'Powtórz hasło');
   }
+  h += autoChoiceHtml(true);
   h += '</div>' + oskHtml();
   showModal('Sejf: ' + title, h, '<button class="btn" id="tc-back">← Wstecz</button><span style="flex:1"></span>' +
     '<button class="btn" data-close>Anuluj</button><button class="btn primary osk-enter" id="tc-save">Zapisz sejf</button>');
@@ -1648,7 +1650,7 @@ function tuyaSetupForm(st, src) {
   oskBind(body); bindEyes(body);
   $('tc-back').onclick = () => tuyaChooseSource(st);
   $('tc-save').onclick = async () => {
-    const req = {source: src, password: $('tc_pw').value};
+    const req = {source: src, password: $('tc_pw').value, auto: $('tc_auto').checked};
     if ($('tc_pw2')) req.password2 = $('tc_pw2').value;
     if (src === 'manual') Object.assign(req, {api_key: $('tc_key').value.trim(), api_secret: $('tc_secret').value.trim(), region: $('tc_region').value});
     const btn = $('tc-save');
@@ -1658,10 +1660,42 @@ function tuyaSetupForm(st, src) {
     const fresh = await api('/api/tuya/cloud');
     tuyaSearchView(fresh, '<div class="ok-box">✅ Sejf zapisany' + (res.file ? ' (dane z pliku ' + esc(res.file) + ')' : '') + '.' +
       (res.sheet_saved ? ' Zaszyfrowana kopia (sejf.json) jest też w folderze KLUCZE.' : res.sheet_error ? ' Kopii na Dysku nie udało się zapisać: ' + esc(res.sheet_error) : '') +
-      (src === 'drive' ? '<br>Jawny plik .txt możesz teraz usunąć z Dysku — DomHub już go nie potrzebuje.' : '') + '</div>');
+      (src === 'drive' ? '<br>Jawny plik .txt możesz teraz usunąć z Dysku — DomHub już go nie potrzebuje.' : '') +
+      (res.auto ? '<br><b>Automatyczne dodawanie włączone</b> — od teraz wystarczy sparować urządzenie w aplikacji.' : '') + '</div>');
+  };
+}
+function autoChoiceHtml(checked) {
+  return '<label class="span2 auto-choice"><input type="checkbox" id="tc_auto"' + (checked ? ' checked' : '') + '><span><b>Dodawaj nowe urządzenia automatycznie</b>' +
+    '<small>Po sparowaniu w aplikacji Tuya Smart DomHub sam zauważy urządzenie w sieci, pobierze jego klucz i doda kafelek — bez hasła. ' +
+    'Sam też naprawi urządzenie sparowane ponownie. Dane chmury zostają wtedy na tym Chromebooku.</small></span></label>';
+}
+function tuyaAutoView(st, banner) {
+  const ls = st.last_sync || {};
+  let h = (banner || '') + '<div id="tuya-msg"></div>';
+  h += '<div class="auto-on">✨ <b>Automatyczne dodawanie jest włączone</b></div>';
+  h += '<ol class="steps big"><li><b>Sparuj</b> urządzenie w aplikacji <b>Tuya Smart</b> na telefonie (jak zwykle).</li>' +
+    '<li><b>To wszystko.</b> W ciągu ok. minuty DomHub sam je znajdzie, doda kafelek i pokaże powiadomienie „Dodano: …”.</li></ol>';
+  h += '<div class="info-box">Nie pojawia się po kilku minutach? Dotknij <b>Szukaj teraz</b>. Urządzenie musi być włączone i w tej samej sieci Wi-Fi.</div>';
+  h += '<div class="stat small"><div><span>Ostatnie szukanie</span><b>' + (ls.at ? esc(fmtWhen(ls.at)) + ' · ' + (ls.added && ls.added.length ? 'dodano: ' + esc(ls.added.join(', ')) : 'bez nowych') : 'jeszcze nie') + '</b></div>' +
+    '<div><span>Sejf</span><b>' + esc(st.region_name || st.region) + ' · ' + esc(fmtWhen(st.saved_at)) + '</b></div></div>';
+  showModal('Dodawanie urządzeń', h, '<button class="btn" id="tc-auto-off">Wyłącz automatyczne</button><button class="btn" id="tc-change">Zmień dane chmury</button><span style="flex:1"></span>' +
+    '<button class="btn" data-close>Zamknij</button><button class="btn primary" id="tc-sync">🔍 Szukaj teraz</button>');
+  $('tc-change').onclick = () => tuyaChooseSource(st, true);
+  $('tc-auto-off').onclick = async () => {
+    await api('/api/tuya/auto', {on: false});
+    tuyaSearchView(await api('/api/tuya/cloud'), '<div class="info-box">Automatyczne dodawanie wyłączone. Dane chmury zostały tylko w sejfie (z hasłem).</div>');
+  };
+  $('tc-sync').onclick = async () => {
+    const btn = $('tc-sync');
+    btn.disabled = true; btn.textContent = 'Szukam…';
+    $('tuya-msg').innerHTML = '<div class="info-box busy">⏳ Pytam chmurę Tuya o urządzenia i szukam ich w sieci domowej. To trwa do ok. 30 s…</div>';
+    const res = await api('/api/tuya/sync', {password: ''});
+    if (!res.ok) { btn.disabled = false; btn.textContent = '🔍 Szukaj teraz'; $('tuya-msg').innerHTML = tuyaError(res); return; }
+    tuyaResult(res);
   };
 }
 function tuyaSearchView(st, banner) {
+  if (st.auto) return tuyaAutoView(st, banner);
   const ls = st.last_sync || {};
   let h = (banner || '') + '<div id="tuya-msg"></div>';
   if (st.key_errors && st.key_errors.length) {
@@ -1671,7 +1705,7 @@ function tuyaSearchView(st, banner) {
   h += '<ol class="steps"><li><b>Sparuj</b> nowe urządzenie w aplikacji <b>Tuya Smart</b> na telefonie (jak zwykle).</li>' +
     '<li><b>Wpisz hasło</b> sejfu i dotknij <b>Szukaj nowych</b>.</li>' +
     '<li>Gotowe — kafelek pojawi się sam, a prąd zacznie się liczyć.</li></ol>';
-  h += '<div class="form">' + pwField('tc_pw', 'Hasło sejfu') + '</div>' + oskHtml();
+  h += '<div class="form">' + pwField('tc_pw', 'Hasło sejfu') + autoChoiceHtml(false) + '</div>' + oskHtml();
   h += '<div class="stat small"><div><span>Sejf</span><b>' + esc(st.region_name || st.region) + ' · ' + esc(fmtWhen(st.saved_at)) + '</b></div>' +
     '<div><span>Ostatnie szukanie</span><b>' + (ls.at ? esc(fmtWhen(ls.at)) + ' · ' + (ls.added && ls.added.length ? 'dodano: ' + esc(ls.added.join(', ')) : 'bez nowych') : 'jeszcze nie') + '</b></div></div>';
   showModal('Dodawanie urządzeń', h, '<button class="btn" id="tc-change">Zmień dane chmury</button><span style="flex:1"></span>' +
@@ -1686,6 +1720,10 @@ function tuyaSearchView(st, banner) {
     btn.disabled = true; $('tc-change').disabled = true;
     btn.textContent = 'Szukam…';
     $('tuya-msg').innerHTML = '<div class="info-box busy">⏳ Pytam chmurę Tuya o urządzenia i szukam ich w sieci domowej. To trwa do ok. 30 s…</div>';
+    if ($('tc_auto').checked) {        // wlaczenie automatycznego dodawania tym samym haslem
+      const a = await api('/api/tuya/auto', {on: true, password: pw});
+      if (!a.ok) { btn.disabled = false; $('tc-change').disabled = false; btn.textContent = '🔍 Szukaj nowych'; $('tuya-msg').innerHTML = tuyaError(a); return; }
+    }
     const res = await api('/api/tuya/sync', {password: pw});
     if (!res.ok) { btn.disabled = false; $('tc-change').disabled = false; btn.textContent = '🔍 Szukaj nowych'; $('tuya-msg').innerHTML = tuyaError(res); return; }
     tuyaResult(res);

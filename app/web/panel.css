@@ -589,3 +589,12 @@ body[data-theme="terminal"] .mod-body { font-size: 1.12em; }
 .form .presets { grid-column: 2; margin-top: -4px; }
 .form .presets .chip { padding: 12px 16px; font-size: 15px; }
 .form .presets .chip.on { background: var(--amber); color: #111; border-color: var(--amber); }
+
+/* Dodawanie urzadzen: wybor "automatycznie" i widok wlaczonego trybu */
+.form .auto-choice { display: flex; gap: 12px; align-items: flex-start; background: var(--card); border: 1px solid var(--line);
+  border-radius: 14px; padding: 14px; color: var(--text); font-size: 16px; cursor: pointer; }
+.form .auto-choice input { flex: 0 0 auto; margin-top: 2px; }
+.form .auto-choice small { display: block; color: var(--muted); font-size: 13.5px; line-height: 1.4; margin-top: 4px; }
+.auto-on { font-size: 18px; padding: 12px 14px; border-radius: 14px; margin-bottom: 10px;
+  background: color-mix(in srgb, var(--amber) 16%, transparent); border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent); }
+.steps.big li { font-size: 17px; margin: 8px 0; }

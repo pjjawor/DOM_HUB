@@ -566,20 +566,34 @@ function mobileInit() {
   box.id = 'mobile';
   box.innerHTML = '<header class="mb-top"><b>DomHub</b><span class="mb-wx" id="mb-wx"></span><span class="conn" id="mb-conn"></span>' +
     '<button class="btn small" id="mb-full">Pełny panel</button></header><div id="mb-dyn"></div>' +
-    '<section class="mb-card mb-ask" id="mb-ask" data-v="idle"><h3>🎙️ Mochi</h3>' +
+    '<section class="mb-card mb-ask" id="mb-ask" data-v="idle"><h3>🎙️ Mochi<span class="mb-orb" id="mb-orb" aria-hidden="true"><i></i></span></h3>' +
     '<button class="mb-wake" id="mb-wake" aria-pressed="false"><span class="mb-ear">👂</span><span class="mb-wake-t"><b>Nasłuch „Hej Mochi”</b>' +
     '<small id="mb-wake-st">wyłączony — dotknij, aby włączyć</small></span><span class="switch" aria-hidden="true"></span></button>' +
+    '<div class="mb-chat" id="mb-reply" aria-live="polite"></div><div class="mb-live" id="mb-live" hidden></div>' +
     '<div class="mb-ask-row"><input type="text" id="mb-q" placeholder="np. zgaś światło, ile kosztował prąd?" enterkeyhint="send">' +
-    '<button class="btn" id="mb-mic" aria-label="Mów" hidden>🎤</button><button class="btn primary" id="mb-send">Wyślij</button></div>' +
-    '<div class="mb-live" id="mb-live" hidden></div><div class="mb-reply" id="mb-reply"></div>' +
-    '<details class="mb-opts"><summary>⚙️ Głos i odpowiedzi</summary>' +
+    '<button class="btn" id="mb-mic" aria-label="Mów">🎤</button><button class="btn primary" id="mb-send">Wyślij</button></div>' +
+    '<details class="mb-opts"><summary>⚙️ Głos i rozmowa</summary>' +
+    '<h4>Odpowiedzi</h4>' +
     '<label class="mb-opt"><input type="checkbox" id="mb-tts"><span><b>🔊 Czytaj odpowiedzi na telefonie</b><small>Mochi powie odpowiedź przez głośnik telefonu.</small></span></label>' +
     '<label class="mb-opt sel"><span><b>Głos</b></span><select id="mb-vsel"><option value="auto">Automatycznie</option><option value="phone">Głos telefonu (szybszy)</option>' +
     '<option value="hub">Mochi z DomHuba (jak w domu)</option></select></label>' +
     '<label class="mb-opt"><input type="checkbox" id="mb-home"><span><b>🏠 Mów też w domu</b><small>Odpowiedź dodatkowo z głośnika DomHuba w mieszkaniu — np. gdy chcesz, żeby usłyszał ją ktoś w domu.</small></span></label>' +
+    '<h4>Rozmowa</h4>' +
+    '<label class="mb-opt sel col"><span><b>Po odpowiedzi</b><small>Bez ponownego „Hej Mochi” — jak „Dalsza rozmowa” w Google. Zakończysz słowem „dziękuję” albo ciszą.</small></span>' +
+    '<select id="mb-follow"><option value="question">Słuchaj dalej, gdy Mochi o coś pyta</option><option value="always">Zawsze słuchaj jeszcze 8 sekund</option>' +
+    '<option value="never">Nie słuchaj dalej</option></select></label>' +
+    '<label class="mb-opt sel col"><span><b>Rozpoznawanie pytania</b><small id="mb-stt-h"></small></span><select id="mb-stt">' +
+    '<option value="google">Google — najdokładniej</option><option value="local" hidden>Na telefonie — bez wysyłania nagrań</option>' +
+    '<option value="hub">DomHub — prywatnie, bez internetu</option></select></label>' +
+    '<label class="mb-opt sel col"><span><b>Czułość „Hej Mochi”</b><small>Gdy Mochi budzi się sam (np. od telewizora), wybierz niższą.</small></span><select id="mb-level">' +
+    '<option value="high">Wysoka — reaguje najszybciej</option><option value="normal">Średnia</option><option value="low">Niska — po „Hej Mochi” zrób krótką pauzę</option></select></label>' +
+    '<h4>Dźwięki</h4>' +
+    '<label class="mb-opt"><input type="checkbox" id="mb-snd"><span><b>🔔 Sygnały słuchania</b><small>Krótki dźwięk i wibracja, gdy Mochi zaczyna i kończy słuchać.</small></span></label>' +
+    '<label class="mb-opt"><input type="checkbox" id="mb-tmr"><span><b>⏱️ Minutniki dzwonią też tutaj</b><small>Gdy minie minutnik, telefon zadzwoni, zawibruje i powie, który.</small></span></label>' +
     '<p class="mb-note">Nasłuch działa, gdy ta strona jest otwarta na ekranie — w tym czasie telefon nie wygasza ekranu. ' +
     'Po zablokowaniu telefonu albo przejściu do innej aplikacji przeglądarka wyłącza mikrofon; po powrocie nasłuch wraca sam. ' +
-    '„Hej Mochi” rozpoznaje DomHub, a samo pytanie — przeglądarka (Google), więc potrzebny jest internet.</p></details></section>';
+    'Gdy „Hej Mochi” usłyszy naraz telefon i głośnik w domu, odpowiada tylko jedno z nich. ' +
+    'Do DomHuba trafia dźwięk tylko wtedy, gdy ktoś mówi. Przytrzymaj ikonę DomHuba na ekranie głównym, żeby mieć skrót „Zapytaj Mochi”.</p></details></section>';
   document.body.appendChild(box);
   $('mb-full').onclick = () => setView('full');
   box.addEventListener('click', onAction);
@@ -591,11 +605,14 @@ function mobileInit() {
   renderMobile();
   return true;
 }
-/* --- Mochi na telefonie: nasluch "Hej Mochi", pytanie glosem, odpowiedz z glosnika telefonu ------------------
-   Nasluch: mikrofon -> wake-worklet.js (PCM 16 kHz) -> WebSocket /ws/wake -> DomHub (Vosk, te same slowa co w domu)
-   -> {"ev":"wake"} -> mikrofon zwolniony -> pytanie rozpoznaje przegladarka (Web Speech) -> /api/command
-   -> odpowiedz czytana na telefonie (speechSynthesis albo glos Mochi z /api/tts) -> powrot do nasluchu. */
-const MB_DEF = {tts: true, voice: 'auto', home: false, wake: false};
+/* --- Mochi na telefonie: nasluch "Hej Mochi", rozmowa glosem, odpowiedz z glosnika telefonu ------------------------
+   Wzorowane na Home Assistant (satelity Wyoming / Assist na Androidzie), Google Assistant i Alexie:
+   - nasluch: mikrofon -> wake-worklet.js (PCM 16 kHz) -> prog glosu (VAD, z zapasem 0,5 s) -> WebSocket /ws/wake ->
+     DomHub (Vosk, te same slowa i czulosc jak "trigger level") -> {"ev":"wake"} albo {"ev":"dup"} (odpowiada glosnik w domu)
+   - pytanie: Google (Web Speech), na telefonie (processLocally) albo DomHub (dalej ten sam strumien, ?stt=hub)
+   - odpowiedz: glos telefonu albo glos Mochi z /api/tts; potem "dalsza rozmowa" (8 s jak w Google) albo powrot do nasluchu
+   - sygnaly: start/koniec sluchania, blad, minutnik (jak dzwieki Voice PE). */
+const MB_DEF = {tts: true, voice: 'auto', home: false, wake: false, follow: 'question', stt: 'google', level: 'normal', sounds: true, timers: true};
 function mbPrefs() {
   try { return Object.assign({}, MB_DEF, JSON.parse(localStorage.getItem('domhub.mb') || '{}')); } catch (e) { return Object.assign({}, MB_DEF); }
 }
@@ -620,13 +637,18 @@ function wakeStrip(text, words) {
   }
   return t;
 }
+/* koniec dalszej rozmowy (jak "Thank you" / "I'm done" w Google) */
+const MV_END = /^(?:dzięki|dziękuję|dziekuje|dzieki|to wszystko|to tyle|stop|nic|nic więcej|koniec|wystarczy|już nic|ok dzięki|okej dzięki)[\s.!]*$/i;
 
-const MV = {state: 'idle', words: [], rec: null, ws: null, ctx: null, node: null, src: null, stream: null, lock: null,
-  paused: true, wanted: false, retry: 0, tries: 0, audio: null, token: 0};
+const MV = {state: 'idle', words: [], rec: null, ws: null, ready: false, ctx: null, node: null, src: null, stream: null, lock: null,
+  audioP: null, mode: 'off', wanted: false, keep: false, retry: 0, tries: 0, audio: null, token: 0, why: '', hubT: null,
+  vad: {floor: 0.01, hang: 0, pre: []}, hist: [], flashTs: 0, partial: '',
+  trackOk: (() => { try { return localStorage.getItem('domhub.srtrack') !== '0'; } catch (e) { return true; } })()};
 const SRClass = () => window.SpeechRecognition || window.webkitSpeechRecognition;
 const MV_TXT = {listening: 'Słucham…', thinking: 'Myślę…', speaking: 'Mówię… (dotknij, aby przerwać)'};
 
 function mvWakeLabel(text) { const el = $('mb-wake-st'); if (el) el.textContent = text; }
+function mvWaitLabel() { return 'czekam na „' + (MV.words[0] || 'hej mochi') + '”'; }
 function mvStatus(state, live) {
   MV.state = state;
   const box = $('mb-ask');
@@ -635,27 +657,80 @@ function mvStatus(state, live) {
   if (l) { const t = live || MV_TXT[state] || ''; l.textContent = t; l.hidden = !t; }
   const mic = $('mb-mic');
   if (mic) { mic.classList.toggle('rec', state === 'listening'); mic.textContent = state === 'listening' || state === 'speaking' ? '■' : '🎤'; }
-  if (state === 'idle') mvWakeLabel(MV.wanted ? (MV.paused ? 'włączam…' : 'czekam na „' + (MV.words[0] || 'hej mochi') + '”') : 'wyłączony — dotknij, aby włączyć');
+  if (state === 'idle') mvWakeLabel(MV.wanted ? (MV.mode === 'wake' ? mvWaitLabel() : 'włączam…') : 'wyłączony — dotknij, aby włączyć');
   else if (MV.wanted) mvWakeLabel({listening: 'słucham pytania…', thinking: 'myślę…', speaking: 'mówię — potem znowu nasłuch'}[state] || '');
 }
+function mvFlash(text, ms) {        // krotki komunikat w pasku stanu, gdy nic sie nie dzieje
+  mvStatus('idle', text);
+  setTimeout(() => { if (MV.state === 'idle' && $('mb-live') && $('mb-live').textContent === text) mvStatus('idle'); }, ms || 3500);
+}
+
+/* --- sygnaly (earcony) ---------------------------------------------------------------------------- */
+const MV_TONES = {wake: [[660, 0, 0.09], [990, 0.09, 0.12]], done: [[880, 0, 0.07], [620, 0.07, 0.1]], end: [[700, 0, 0.08], [470, 0.1, 0.14]],
+  error: [[320, 0, 0.14], [240, 0.18, 0.2]], timer: [[1047, 0, 0.16], [1319, 0.18, 0.16], [1568, 0.36, 0.28], [1047, 1.0, 0.16], [1319, 1.18, 0.16], [1568, 1.36, 0.28]]};
+const MV_VIB = {wake: 50, error: [80, 60, 80], timer: [300, 150, 300, 150, 300]};
+function mvTone(kind) {
+  const p = mbPrefs();
+  if (kind === 'timer' ? !p.timers : !p.sounds) return;
+  try {
+    const c = MV.ctx || MV.toneCtx || (MV.toneCtx = new AudioContext());
+    if (c.state === 'suspended') c.resume().catch(() => {});
+    const t0 = c.currentTime + 0.01;
+    for (const [f, at, d] of MV_TONES[kind]) {
+      const o = c.createOscillator(), g = c.createGain();
+      o.type = 'sine'; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t0 + at); g.gain.exponentialRampToValueAtTime(0.22, t0 + at + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + d);
+      o.connect(g); g.connect(c.destination); o.start(t0 + at); o.stop(t0 + at + d + 0.02);
+    }
+  } catch (e) { /* bez dzwieku */ }
+  if (navigator.vibrate && MV_VIB[kind]) navigator.vibrate(MV_VIB[kind]);
+}
+
+/* --- historia rozmowy (tylko na czas karty przegladarki) ----------------------------------------- */
+function mvRenderChat() {
+  const el = $('mb-reply');
+  if (!el) return;
+  el.innerHTML = MV.hist.slice(-6).map((h) => '<div class="mb-b q">' + esc(h.q) + '</div>' +
+    (h.a == null ? '<div class="mb-b a wait"><i></i><i></i><i></i></div>' : '<div class="mb-b a">' + esc(h.a) + '</div>')).join('') +
+    (MV.hist.length > 1 ? '<button class="mb-clear" id="mb-clear">Wyczyść rozmowę</button>' : '');
+  const c = $('mb-clear');
+  if (c) c.onclick = () => { MV.hist = []; mvSaveChat(); mvRenderChat(); };
+  el.scrollTop = el.scrollHeight;
+}
+function mvSaveChat() { try { sessionStorage.setItem('domhub.mbchat', JSON.stringify(MV.hist.slice(-6))); } catch (e) { /* bez zapisu */ } }
 
 function mvInit() {
-  const p = mbPrefs();
-  $('mb-tts').checked = !!p.tts; $('mb-home').checked = !!p.home; $('mb-vsel').value = p.voice;
-  $('mb-tts').onchange = (e) => mbSet('tts', e.target.checked);
-  $('mb-home').onchange = (e) => mbSet('home', e.target.checked);
-  $('mb-vsel').onchange = (e) => { mbSet('voice', e.target.value); mvSay('Tak będę teraz mówić.'); };
+  const p = mbPrefs(), SR = SRClass();
+  try { MV.hist = JSON.parse(sessionStorage.getItem('domhub.mbchat') || '[]'); } catch (e) { MV.hist = []; }
+  mvRenderChat();
+  const bind = (id, key, prop, after) => {
+    const el = $(id);
+    el[prop] = p[key];
+    el.onchange = () => { mbSet(key, el[prop]); if (after) after(el[prop]); };
+  };
+  bind('mb-tts', 'tts', 'checked');
+  bind('mb-home', 'home', 'checked');
+  bind('mb-snd', 'sounds', 'checked');
+  bind('mb-tmr', 'timers', 'checked');
+  bind('mb-vsel', 'voice', 'value', () => mvSay('Tak będę teraz mówić.'));
+  bind('mb-follow', 'follow', 'value');
+  bind('mb-level', 'level', 'value', () => mvReconnect());
+  if (SR && SR.available) $('mb-stt').querySelector('[value=local]').hidden = false;
+  if (!SR) $('mb-stt').querySelector('[value=google]').disabled = true;
+  if (p.stt === 'local' && !(SR && SR.available)) mbSet('stt', SR ? 'google' : 'hub');
+  if (!SR && p.stt !== 'hub') mbSet('stt', 'hub');
+  bind('mb-stt', 'stt', 'value', (v) => { mvSttHelp(); mvReconnect(); if (v === 'local') mvLocalCheck(true); });
+  $('mb-stt').value = mbPrefs().stt;
+  mvSttHelp();
   $('mb-send').onclick = () => mvAsk($('mb-q').value);
   $('mb-q').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') mvAsk($('mb-q').value); });
   $('mb-live').onclick = () => { if (MV.state === 'speaking') mvStopSpeaking(true); };
-  if (SRClass()) {
-    $('mb-mic').hidden = false;
-    $('mb-mic').onclick = () => {
-      if (MV.state === 'listening') { MV.tries = 9; try { MV.rec.stop(); } catch (e) { /* juz stoi */ } return; }
-      if (MV.state === 'speaking') { mvStopSpeaking(true); return; }
-      mvListen(false);
-    };
-  }
+  $('mb-mic').onclick = () => {
+    if (MV.state === 'listening') return mvStopListening();
+    if (MV.state === 'speaking') return mvStopSpeaking(true);
+    if (MV.state === 'idle') mvCapture('tap');
+  };
   $('mb-wake').onclick = () => mvWakeToggle(!MV.wanted);
   document.addEventListener('visibilitychange', () => {
     if (!MV.wanted) return;
@@ -663,8 +738,43 @@ function mvInit() {
     else if (MV.state === 'idle') mvWakeResume();
   });
   if (window.speechSynthesis) { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices(); }
+  MV.flashTs = ((S.state || {}).flash || {}).ts || 0;
   mvStatus('idle');
   if (p.wake) mvWakeToggle(true, true);
+  if (/[?&]ask=1\b/.test(location.search)) {          // skrot "Zapytaj Mochi" z ikony na ekranie glownym
+    history.replaceState(null, '', location.pathname + location.search.replace(/[?&]ask=1\b/, '').replace(/^&/, '?'));
+    setTimeout(() => { if (MV.state === 'idle') mvCapture('tap'); }, 500);
+  }
+}
+function mvSttHelp() {
+  const v = mbPrefs().stt;
+  $('mb-stt-h').textContent = {google: 'Nagranie pytania rozpoznaje Google (potrzebny internet). Najlepiej rozumie swobodną mowę.',
+    local: 'Rozpoznaje sam telefon (Chrome); za pierwszym razem pobierze polski pakiet mowy.',
+    hub: 'Rozpoznaje DomHub, nic nie wychodzi poza dom. Rozumie gorzej niż Google, ale możesz mówić jednym tchem: „Hej Mochi, zgaś światło”.'}[v] || '';
+}
+async function mvLocalCheck(install) {
+  const SR = SRClass();
+  if (!SR || !SR.available) return false;
+  try {
+    const st = await SR.available({langs: ['pl-PL'], processLocally: true});
+    if (st === 'available') return true;
+    if (st === 'unavailable') { toast('Ten telefon nie rozpoznaje polskiej mowy bez internetu — zostaje Google.', 'err', true); mbSet('stt', 'google'); $('mb-stt').value = 'google'; mvSttHelp(); return false; }
+    if (install) {
+      toast('Pobieram polski pakiet mowy do telefonu…');
+      const ok = await SR.install({langs: ['pl-PL'], processLocally: true});
+      toast(ok ? 'Gotowe — pytania rozpoznaje teraz telefon.' : 'Nie udało się pobrać pakietu mowy.', ok ? 'ok' : 'err');
+      return !!ok;
+    }
+  } catch (e) { /* starsza przegladarka */ }
+  return false;
+}
+function mvOnState(s) {             // minutnik skonczony -> dzwonek, wibracja i komunikat tez na telefonie
+  const f = (s || {}).flash;
+  if (!f || !f.ts || f.ts <= MV.flashTs) return;
+  MV.flashTs = f.ts;
+  if (f.kind !== 'timer' || !mbPrefs().timers || document.hidden || Date.now() / 1000 - f.ts > 20) return;
+  mvTone('timer');
+  if (MV.state === 'idle') setTimeout(() => { if (MV.state === 'idle') mvSay(f.text, () => mvIdle()); }, 1900);
 }
 
 /* --- odpowiedz na glos ---------------------------------------------------------------------- */
@@ -673,7 +783,7 @@ function mvStopSpeaking(user) {
   MV.token++;
   if (window.speechSynthesis) speechSynthesis.cancel();
   if (MV.audio) { MV.audio.pause(); MV.audio = null; }
-  if (user && MV.state === 'speaking') { mvStatus('idle'); mvWakeResume(); }
+  if (user && MV.state === 'speaking') mvIdle();
 }
 function mvSay(text, done) {
   const p = mbPrefs(), finish = () => { if (done) done(); };
@@ -705,31 +815,62 @@ function mvSay(text, done) {
   else phone();
 }
 
-/* --- pytanie: tekst albo glos ---------------------------------------------------------------- */
-async function mvAsk(raw) {
-  const text = wakeStrip(raw, MV.words);
+/* --- rozmowa ------------------------------------------------------------------------------- */
+function mvIdle(msg) {              // koniec rozmowy: nasluch albo zwolnienie mikrofonu
+  clearTimeout(MV.hubT);
+  MV.why = '';
+  if (msg) mvFlash(msg); else mvStatus('idle');
+  if (MV.wanted) mvWakeResume();
+  else if (MV.keep || MV.ws || MV.stream) { MV.keep = false; mvStreamDown(); }   // pytanie bez nasluchu: mikrofon zwolniony
+}
+function mvAfter(reply, voice) {    // po odpowiedzi: dalsza rozmowa bez "Hej Mochi" (Google: ok. 8 s) albo nasluch
+  const f = mbPrefs().follow;
+  if (voice && (f === 'always' || (f === 'question' && /\?["”»)\s]*$/.test(reply || '')))) return mvCapture('follow');
+  mvIdle();
+}
+async function mvAsk(raw, opts = {}) {
   if (!String(raw || '').trim()) return;
-  if (!text) { $('mb-q').value = ''; return mvListen(true); }       // samo "Hej Mochi" -> slucham pytania
+  const text = wakeStrip(raw, MV.words);
+  if (!text) { $('mb-q').value = ''; return mvCapture('again'); }      // samo "Hej Mochi" -> slucham pytania
+  if (opts.voice && MV.why === 'follow' && MV_END.test(text)) { $('mb-q').value = ''; mvTone('end'); return mvIdle('Koniec rozmowy.'); }
   mvStatus('thinking');
-  $('mb-reply').innerHTML = '<div class="q">„' + esc(text) + '”</div><span class="muted">Myślę…</span>';
-  const r = await api('/api/command', {text, speak: mbPrefs().home});
-  const reply = (r && r.reply) || (r && r.error) || 'Brak odpowiedzi';
-  $('mb-reply').innerHTML = '<div class="q">„' + esc(text) + '”</div><div>' + esc(reply) + '</div>';
+  const h = {q: text, a: null};
+  MV.hist.push(h); MV.hist = MV.hist.slice(-6); mvRenderChat();
   $('mb-q').value = '';
-  mvSay(r && r.reply, () => { mvStatus('idle'); mvWakeResume(); });
+  const r = await api('/api/command', {text, speak: mbPrefs().home});
+  h.a = (r && r.reply) || (r && r.error) || 'Brak odpowiedzi';
+  mvSaveChat(); mvRenderChat();
+  mvSay(r && r.reply, () => mvAfter(r && r.reply, !!opts.voice));
+}
+function mvCapture(why) {           // why: tap | wake | again | follow
+  if (why !== 'again') MV.tries = 0;
+  MV.why = why === 'again' ? (MV.why || 'tap') : why;
+  mvStopSpeaking();
+  if (mbPrefs().stt === 'hub') return mvHubListen(why);
+  return mvListen(why);
+}
+function mvStopListening() {        // drugie dotkniecie mikrofonu: koniec mowienia teraz
+  MV.tries = 9;
+  if (MV.rec) { try { MV.rec.stop(); } catch (e) { /* juz stoi */ } return; }
+  if (MV.mode === 'cmd') {           // DomHub: to, co juz slychac, jest pytaniem
+    mvHold();
+    const q = MV.partial;
+    MV.partial = '';
+    if (q) { mvTone('done'); mvAsk(q, {voice: true}); } else mvIdle();
+  }
 }
 
-function mvListen(fromWake) {
+/* pytanie przez rozpoznawanie mowy przegladarki (Google albo na telefonie) */
+function mvListen(why) {
   const SR = SRClass();
-  if (!SR) { toast('Ta przeglądarka nie rozpoznaje mowy — wpisz pytanie.', 'err'); mvStatus('idle'); return mvWakeResume(); }
-  mvStopSpeaking();
-  mvMicOff();                                   // Android nie daje mikrofonu dwom naraz
-  if (!fromWake) MV.tries = 0;
+  if (!SR) { toast('Ta przeglądarka nie rozpoznaje mowy — wybierz „DomHub” w ustawieniach albo wpisz pytanie.', 'err'); return mvIdle(); }
   const rec = new SR();
   MV.rec = rec;
   rec.lang = 'pl-PL'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
-  let heard = '', err = '';
-  rec.onstart = () => mvStatus('listening');
+  if (mbPrefs().stt === 'local') { try { rec.processLocally = true; } catch (e) { /* starsza przegladarka */ } }
+  let heard = '', err = '', usedTrack = false;
+  const stopT = why === 'follow' ? setTimeout(() => { try { rec.stop(); } catch (e) { /* juz stoi */ } }, 8000) : null;
+  rec.onstart = () => mvStatus('listening', why === 'follow' ? 'Słucham dalej… (powiedz „dziękuję”, żeby skończyć)' : '');
   rec.onresult = (e) => {          // caly tekst od nowa (wyniki koncowe i tymczasowe po kolei), bez dopisywania
     let all = '';
     for (let k = 0; k < e.results.length; k++) all += e.results[k][0].transcript + ' ';
@@ -740,48 +881,65 @@ function mvListen(fromWake) {
   };
   rec.onerror = (e) => { err = e.error || 'błąd'; };
   rec.onend = () => {
+    clearTimeout(stopT);
     if (MV.rec !== rec) return;
     MV.rec = null;
-    const raw = heard, q = wakeStrip(raw, MV.words);     // Android potrafi skonczyc bez wyniku koncowego
-    if (q) { MV.tries = 0; return mvAsk(q); }
+    if (usedTrack && !heard && ['audio-capture', 'not-allowed', 'service-not-allowed', 'aborted'].includes(err)) {
+      MV.trackOk = false;           // ta przegladarka nie slucha z naszego strumienia -> zwalniamy mikrofon jak dawniej
+      try { localStorage.setItem('domhub.srtrack', '0'); } catch (e) { /* bez zapisu */ }
+      return mvListen(why);
+    }
+    const q = wakeStrip(heard, MV.words);       // Android potrafi skonczyc bez wyniku koncowego
+    if (q) { MV.tries = 0; mvTone('done'); return mvAsk(q, {voice: true}); }
     // samo "Hej Mochi" (albo krotka cisza zaraz po nim) -> slucham dalej, najwyzej 2 razy
-    if (MV.tries < 2 && (raw || (fromWake && err === 'no-speech'))) { MV.tries++; return mvListen(true); }
+    if (why !== 'follow' && MV.tries < 2 && (heard || ((why === 'wake' || why === 'again') && err === 'no-speech'))) { MV.tries++; return mvListen('again'); }
     MV.tries = 0;
     const msg = {'not-allowed': 'Przeglądarka nie ma zgody na mikrofon (ikona kłódki obok adresu → Uprawnienia).',
-      'service-not-allowed': 'Rozpoznawanie mowy jest wyłączone w przeglądarce.', 'network': 'Rozpoznawanie mowy potrzebuje internetu.',
-      'audio-capture': 'Mikrofon jest zajęty przez inną aplikację.'}[err];
-    if (msg) toast(msg, 'err');
-    const miss = !msg && err !== 'aborted' && (fromWake || err === 'no-speech');
-    mvStatus('idle', miss ? 'Nie usłyszałem pytania.' : '');
-    if (miss) setTimeout(() => { if (MV.state === 'idle' && $('mb-live').textContent === 'Nie usłyszałem pytania.') mvStatus('idle'); }, 3000);
-    mvWakeResume();
+      'service-not-allowed': 'Rozpoznawanie mowy jest wyłączone w przeglądarce.', 'network': 'Rozpoznawanie mowy Google potrzebuje internetu — możesz wybrać „DomHub” w ustawieniach.',
+      'language-not-supported': 'Telefon nie ma polskiego pakietu mowy — wybierz Google albo DomHub.', 'audio-capture': 'Mikrofon jest zajęty przez inną aplikację.'}[err];
+    if (msg) { toast(msg, 'err', true); mvTone('error'); return mvIdle(); }
+    if (why === 'follow') { mvTone('end'); return mvIdle(); }          // cisza po odpowiedzi = koniec rozmowy
+    if (err !== 'aborted' && (why !== 'tap' || err === 'no-speech')) { mvTone('error'); return mvIdle('Nie usłyszałem pytania.'); }
+    mvIdle();
   };
-  try { rec.start(); } catch (e) { MV.rec = null; mvStatus('idle'); mvWakeResume(); }
+  const tr = MV.trackOk && MV.stream ? MV.stream.getAudioTracks()[0] : null;
+  try {
+    if (tr && tr.readyState === 'live') { mvHold(); usedTrack = true; rec.start(tr); }   // ten sam mikrofon, bez przerwy
+    else { mvMicOff(); rec.start(); }
+  } catch (e) {
+    try { usedTrack = false; mvMicOff(); rec.start(); } catch (e2) { MV.rec = null; mvIdle(); }
+  }
 }
 
-/* --- nasluch slowa budzacego ------------------------------------------------------------------ */
-function mvBeep() {
-  try {
-    const c = MV.ctx || new AudioContext(), o = c.createOscillator(), g = c.createGain();
-    o.frequency.value = 880; g.gain.setValueAtTime(0.0001, c.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.25, c.currentTime + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + 0.16);
-    o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + 0.18);
-  } catch (e) { /* bez dzwieku */ }
-  if (navigator.vibrate) navigator.vibrate(60);
+/* pytanie rozpoznawane na DomHubie: dalej ten sam strumien dzwieku, bez Google */
+async function mvHubListen(why) {
+  if (why !== 'wake') {
+    MV.keep = MV.keep || !MV.wanted;
+    mvStatus('listening', MV.ready ? '' : 'Łączę z DomHubem…');
+    try {
+      if (await mvStreamUp() === 'tap') { toast('Dotknij ekranu jeszcze raz, żeby włączyć mikrofon.'); return mvIdle(); }
+      await mvWsReady();
+    } catch (e) { mvMicError(e); return mvIdle(); }
+    MV.ws.send(JSON.stringify({op: 'listen', seconds: why === 'follow' ? 8 : undefined}));
+    if (why !== 'again') mvTone('wake');
+  }
+  MV.mode = 'cmd'; MV.partial = '';
+  mvStatus('listening', why === 'follow' ? 'Słucham dalej… (powiedz „dziękuję”, żeby skończyć)' : '');
+  clearTimeout(MV.hubT);
+  MV.hubT = setTimeout(() => { if (MV.state === 'listening' && MV.mode === 'cmd') { mvHold(); mvTone('error'); mvIdle('DomHub nie odpowiedział.'); } }, 25000);
 }
-async function mvWakeLock() {
-  try { if (navigator.wakeLock && !MV.lock && !document.hidden) { MV.lock = await navigator.wakeLock.request('screen'); MV.lock.onrelease = () => { MV.lock = null; }; } } catch (e) { /* bez blokady ekranu */ }
+function mvHubText(text) {
+  clearTimeout(MV.hubT);
+  if (MV.state !== 'listening') return;
+  MV.mode = 'hold'; MV.partial = '';
+  const q = wakeStrip(text, MV.words);
+  if (q) { mvTone('done'); return mvAsk(q, {voice: true}); }
+  if (MV.why === 'follow') { mvTone('end'); return mvIdle(); }
+  mvTone('error');
+  mvIdle('Nie usłyszałem pytania.');
 }
-function mvMicOff() {
-  MV.paused = true;
-  if (MV.ws && MV.ws.readyState === 1) MV.ws.send(JSON.stringify({op: 'pause'}));
-  if (MV.src) { try { MV.src.disconnect(); } catch (e) { /* juz odlaczone */ } MV.src = null; }
-  if (MV.stream) { MV.stream.getTracks().forEach((t) => t.stop()); MV.stream = null; }
-}
-function mvSend(buf) {
-  if (MV.paused || !MV.ws || MV.ws.readyState !== 1 || MV.ws.bufferedAmount > 64000) return;
-  MV.ws.send(buf);
-}
+
+/* --- mikrofon i polaczenie z DomHubem ------------------------------------------------------------ */
 function mvAudio() {          // AudioContext tworzony od razu (jeszcze w dotknieciu), modul dzwieku doladowany potem
   if (MV.audioP) return MV.audioP;
   const ctx = new AudioContext();
@@ -791,7 +949,7 @@ function mvAudio() {          // AudioContext tworzony od razu (jeszcze w dotkni
       const v = ((document.querySelector('script[src*="panel2.js"]') || {}).src || '').split('?v=')[1] || '';
       await ctx.audioWorklet.addModule('/static/wake-worklet.js?v=' + v);
       MV.node = new AudioWorkletNode(ctx, 'domhub-pcm16');
-      MV.node.port.onmessage = (e) => mvSend(e.data);
+      MV.node.port.onmessage = (e) => mvChunk(e.data);
     } catch (e) {                                      // starsza przegladarka: ScriptProcessor
       const sp = ctx.createScriptProcessor(4096, 1, 1), ratio = ctx.sampleRate / 16000;
       let pos = 0, acc = 0, n = 0, out = [];
@@ -801,7 +959,7 @@ function mvAudio() {          // AudioContext tworzony od razu (jeszcze w dotkni
           acc += ch[i]; n++; pos += 1;
           if (pos >= ratio) { pos -= ratio; const x = Math.max(-1, Math.min(1, acc / n)); out.push(x < 0 ? x * 32768 : x * 32767); acc = 0; n = 0; }
         }
-        if (out.length >= 1600) { mvSend(Int16Array.from(out).buffer); out = []; }
+        while (out.length >= 1600) { mvChunk(Int16Array.from(out.splice(0, 1600)).buffer); }
       };
       sp.connect(ctx.destination);                    // ScriptProcessor dziala tylko podlaczony (wyjscie to cisza)
       MV.node = sp;
@@ -809,94 +967,167 @@ function mvAudio() {          // AudioContext tworzony od razu (jeszcze w dotkni
   })();
   return MV.audioP;
 }
+/* porcja 100 ms: poziom glosu (kolko przy "Mochi") i prog glosu - do DomHuba idzie dzwiek tylko, gdy ktos mowi
+   (jak --vad w satelicie Wyoming), z 0,5 s zapasu przed i 1,2 s po, zeby Vosk uslyszal cale slowo i cisze za nim */
+function mvChunk(buf) {
+  const a = new Int16Array(buf);
+  let sum = 0;
+  for (let i = 0; i < a.length; i += 4) sum += a[i] * a[i];
+  const rms = Math.sqrt(sum / Math.ceil(a.length / 4)) / 32768, v = MV.vad;
+  const orb = $('mb-orb');
+  if (orb) orb.style.setProperty('--lv', Math.min(1, rms * 14).toFixed(2));
+  v.floor = rms < v.floor ? v.floor * 0.8 + rms * 0.2 : v.floor * 0.997 + rms * 0.003;
+  const speech = rms > Math.max(v.floor * 2.5, 0.004);
+  if (speech) v.hang = 12; else if (v.hang > 0) v.hang--;
+  if (!MV.ws || MV.ws.readyState !== 1 || MV.ws.bufferedAmount > 64000) return;
+  if (MV.mode === 'cmd') { MV.ws.send(buf); return; }
+  if (MV.mode !== 'wake') return;
+  if (v.hang > 0) {
+    while (v.pre.length) MV.ws.send(v.pre.shift());
+    MV.ws.send(buf);
+  } else {
+    v.pre.push(buf);
+    if (v.pre.length > 5) v.pre.shift();
+  }
+}
+async function mvWakeLock() {
+  try { if (navigator.wakeLock && !MV.lock && !document.hidden) { MV.lock = await navigator.wakeLock.request('screen'); MV.lock.onrelease = () => { MV.lock = null; }; } } catch (e) { /* bez blokady ekranu */ }
+}
+function mvHold() {                 // nie wysylaj dzwieku (mikrofon zostaje)
+  MV.mode = MV.mode === 'off' ? 'off' : 'hold';
+  if (MV.ws && MV.ws.readyState === 1) MV.ws.send(JSON.stringify({op: 'pause'}));
+}
+function mvMicOff() {               // zwolnij mikrofon (Android nie daje go dwom naraz; w tle i tak odciety)
+  mvHold();
+  if (MV.src) { try { MV.src.disconnect(); } catch (e) { /* juz odlaczone */ } MV.src = null; }
+  if (MV.stream) { MV.stream.getTracks().forEach((t) => t.stop()); MV.stream = null; }
+}
+function mvStreamDown() {
+  mvMicOff();
+  MV.mode = 'off'; MV.ready = false;
+  if (MV.ws) { const ws = MV.ws; MV.ws = null; ws.close(); }
+  if (MV.lock) { MV.lock.release().catch(() => {}); MV.lock = null; }
+  const orb = $('mb-orb');
+  if (orb) orb.style.setProperty('--lv', 0);
+}
+async function mvStreamUp() {       // mikrofon + polaczenie; 'tap', gdy przegladarka chce dotkniecia
+  if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) throw new Error('nomic');
+  await mvAudio();
+  if (MV.ctx.state === 'suspended') await MV.ctx.resume().catch(() => {});
+  if (MV.ctx.state === 'suspended') return 'tap';
+  if (!MV.stream) {
+    const st = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
+    if (MV.stream) st.getTracks().forEach((t) => t.stop());
+    else { MV.stream = st; MV.src = MV.ctx.createMediaStreamSource(st); MV.src.connect(MV.node); }
+  }
+  if (!MV.ws) mvConnect();
+  return 'ok';
+}
+function mvWsReady(ms) {
+  return new Promise((res, rej) => {
+    const t0 = Date.now();
+    const tick = () => { if (MV.ready) res(); else if (Date.now() - t0 > (ms || 8000)) rej(new Error('Brak połączenia z DomHubem.')); else setTimeout(tick, 100); };
+    tick();
+  });
+}
+function mvMicError(e) {
+  const denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
+  const nomic = e && e.message === 'nomic';
+  toast(denied ? 'Bez zgody na mikrofon to nie zadziała (kłódka obok adresu → Uprawnienia → Mikrofon).'
+    : nomic ? 'Ta przeglądarka nie daje dostępu do mikrofonu (potrzebne połączenie https).' : 'Mikrofon: ' + (e && e.message || e), 'err', true);
+}
+function mvReconnect() {            // nowa czulosc / sposob rozpoznawania -> nowe polaczenie z innymi ustawieniami
+  if (!MV.ws) return;
+  const ws = MV.ws; MV.ws = null; MV.ready = false; ws.close();
+  if (MV.wanted && MV.state === 'idle') mvWakeResume();
+}
 function mvConnect() {
-  if (MV.ws && MV.ws.readyState <= 1) return;
-  const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/wake');
+  const p = mbPrefs();
+  const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/wake?level=' +
+    encodeURIComponent(p.level) + '&stt=' + (p.stt === 'hub' ? 'hub' : 'browser'));
   ws.binaryType = 'arraybuffer';
-  MV.ws = ws;
-  ws.onopen = () => { MV.retry = 0; };
+  MV.ws = ws; MV.ready = false;
   ws.onmessage = (ev) => {
+    if (MV.ws !== ws) return;
     let m = {};
     try { m = JSON.parse(ev.data); } catch (e) { return; }
     if (m.ev === 'ready') {
-      MV.words = m.words || [];
-      if (MV.state === 'idle' && !document.hidden) mvWakeResume(); else ws.send(JSON.stringify({op: 'pause'}));
+      MV.retry = 0; MV.ready = true; MV.words = m.words || [];
+      if (MV.mode !== 'cmd') ws.send(JSON.stringify({op: 'pause'}));
+      if (MV.state === 'idle' && MV.wanted && !document.hidden) mvWakeResume();
     } else if (m.ev === 'wake') {
-      if (MV.state !== 'idle') return;
-      mvBeep();
-      $('mb-reply').innerHTML = '';
-      MV.tries = 0;
-      mvListen(true);
+      if (MV.state !== 'idle') { ws.send(JSON.stringify({op: 'pause'})); return; }
+      mvTone('wake');
+      MV.tries = 0; MV.why = 'wake';
+      if (m.listen) return mvHubListen('wake');      // DomHub rozpoznaje juz pytanie z tego samego strumienia
+      mvHold();
+      mvStatus('listening');
+      setTimeout(() => { if (MV.state === 'listening' && !MV.rec) mvListen('wake'); }, 230);   // po sygnale, zeby go nie nagrac
+    } else if (m.ev === 'dup') {
+      mvFlash('„Hej Mochi” usłyszał też głośnik w domu — odpowiada on.', 4000);
+    } else if (m.ev === 'partial') {
+      if (MV.mode === 'cmd' && MV.state === 'listening') { MV.partial = wakeStrip(m.text, MV.words); $('mb-q').value = MV.partial; mvStatus('listening', MV.partial ? '„' + MV.partial + '”' : ''); }
+    } else if (m.ev === 'text') {
+      if (MV.mode === 'cmd' || MV.state === 'listening') mvHubText(m.text || '');
     } else if (m.ev === 'error') {
-      MV.fatal = m.error;
       toast('Nasłuch: ' + m.error, 'err', true);
+      if (MV.state === 'listening') { MV.mode = 'off'; mvIdle(); }
       mvWakeToggle(false);
       mvWakeLabel('niedostępny: ' + m.error);
     }
   };
   ws.onclose = () => {
     if (MV.ws !== ws) return;
-    MV.ws = null;
+    MV.ws = null; MV.ready = false;
+    if (MV.mode === 'cmd' && MV.state === 'listening') { MV.mode = 'hold'; mvIdle('Przerwane połączenie z DomHubem.'); }
     if (!MV.wanted) return;
     MV.retry = Math.min((MV.retry || 0) + 1, 6);
     mvWakeLabel('brak połączenia z DomHubem — ponawiam…');
-    setTimeout(() => { if (MV.wanted) mvConnect(); }, 1000 * Math.pow(2, MV.retry - 1));
+    setTimeout(() => { if (MV.wanted && !MV.ws) { mvConnect(); } }, 1000 * Math.pow(2, MV.retry - 1));
   };
 }
 async function mvWakeResume() {
   if (!MV.wanted || document.hidden || MV.state !== 'idle') return;
   mvWakeLock();
-  if (!MV.ws || MV.ws.readyState !== 1) { mvConnect(); return; }     // po "ready" wroci tutaj
   try {
-    await mvAudio();
-    if (MV.ctx.state === 'suspended') await MV.ctx.resume().catch(() => {});
-    if (MV.ctx.state === 'suspended') {               // przegladarka chce dotkniecia przed wlaczeniem dzwieku
+    const r = await mvStreamUp();
+    if (r === 'tap') {                               // przegladarka chce dotkniecia przed wlaczeniem dzwieku
       mvWakeLabel('dotknij ekranu, aby wznowić nasłuch');
       document.addEventListener('pointerdown', () => mvWakeResume(), {once: true});
       return;
     }
-    if (!MV.stream) {
-      MV.stream = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
-      if (!MV.wanted || MV.state !== 'idle') { mvMicOff(); return; }
-      MV.src = MV.ctx.createMediaStreamSource(MV.stream);
-      MV.src.connect(MV.node);
-    }
-    MV.paused = false;
+    if (!MV.ready || !MV.wanted || MV.state !== 'idle') return;          // po "ready" wroci tutaj
+    MV.vad.hang = 0; MV.vad.pre = [];
+    MV.mode = 'wake';
     MV.ws.send(JSON.stringify({op: 'resume'}));
-    mvWakeLabel('czekam na „' + (MV.words[0] || 'hej mochi') + '”');
+    mvWakeLabel(mvWaitLabel());
   } catch (e) {
-    const denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
-    toast(denied ? 'Bez zgody na mikrofon nasłuch nie zadziała (kłódka obok adresu → Uprawnienia → Mikrofon).' : 'Mikrofon: ' + (e.message || e), 'err', true);
+    mvMicError(e);
     mvWakeToggle(false);
   }
 }
 function mvWakeToggle(on, auto) {
-  if (on && !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
-    toast('Ta przeglądarka nie daje dostępu do mikrofonu (potrzebne połączenie https).', 'err');
-    on = false;
-  }
+  if (on && !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) { mvMicError(new Error('nomic')); on = false; }
   MV.wanted = !!on;
   if (!auto) mbSet('wake', MV.wanted);
   const b = $('mb-wake');
   if (b) { b.setAttribute('aria-pressed', String(MV.wanted)); b.querySelector('.switch').classList.toggle('on', MV.wanted); }
   if (MV.wanted) {
-    MV.fatal = '';
-    mvWakeLabel('włączam…');
     if (!auto) {                      // dotkniecie odblokowuje dzwiek i mowe (pozniej bez dotkniecia)
       mvAudio();
       if (window.speechSynthesis) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
     }
+    mvWakeLabel('włączam…');
     mvWakeResume();
   } else {
-    mvMicOff();
-    if (MV.ws) { const ws = MV.ws; MV.ws = null; ws.close(); }
-    if (MV.lock) { MV.lock.release().catch(() => {}); MV.lock = null; }
+    if (MV.state === 'idle' || MV.mode !== 'cmd') { MV.keep = false; mvStreamDown(); }
     if (MV.state === 'idle') mvStatus('idle');
   }
 }
 
 function renderMobile() {
   if (!S.mobile || !$('mb-dyn')) return;
+  mvOnState(S.state);
   if (S.mbHold && Date.now() < S.mbHold) return;      // nie przerysowuj pod palcem przesuwajacym suwak
   const s = S.state || {}, w = s.weather, bulbs = byKind('bulb'), plugs = byKind('switch'), on = bulbs.some((e) => e.on);
   $('mb-wx').textContent = w ? w.icon + ' ' + w.temp + '°' : '';

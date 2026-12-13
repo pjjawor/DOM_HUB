@@ -63,8 +63,13 @@
   Sesja w tuya_app.json obok sejfu (600, nigdy na Dysk). TuyaCloud.sync bez hasla uzywa jej najpierw, przy bledzie
   zapasowo projekt z tuya_cloud_auto.json. Kod QR jako SVG z app/qrcodegen.py (Nayuki, MIT). Panel: openTuya w panel2.js
   (najpierw wybor drogi, QR wazny ok. 3 min, sam odswieza 3 razy). Test: tests/test_tuya_app.py (fake_tuya_app.py).
-- Mochi na telefonie (widok prosty, panel2.js mv*): nasluch "Hej Mochi" = mikrofon -> app/web/wake-worklet.js (PCM 16 kHz)
-  -> WebSocket /ws/wake -> Hub.phone_wake (speech.StreamWake: model i gramatyka z nasluchu w domu albo zaladowane osobno)
-  -> {"ev":"wake"} -> mikrofon zwolniony -> pytanie rozpoznaje przegladarka (Web Speech) -> /api/command -> odpowiedz
-  czytana na telefonie (speechSynthesis albo glos Mochi z /api/tts) -> "resume". wake.strip_wake (i wakeStrip w JS) ucina
-  "Hej Mochi"/"emoji" z poczatku polecenia. Ustawienia telefonu w localStorage domhub.mb. Dziala tylko przy otwartej stronie.
+- Mochi na telefonie (widok prosty, panel2.js mv*; wzor: satelity Wyoming / Assist w HA, Google, Alexa): nasluch "Hej Mochi"
+  = mikrofon -> app/web/wake-worklet.js (PCM 16 kHz) -> prog glosu mvChunk (cisza nie idzie, 0,5 s przed / 1,2 s po) ->
+  WebSocket /ws/wake?level=&stt= -> Hub.phone_wake (speech.StreamWake + WakeGate: czulosc high/normal/low jak trigger level;
+  model z nasluchu w domu albo zaladowany osobno) -> "wake" / "dup" (Hub.claim_wake: dom i telefon naraz -> odpowiada pierwszy,
+  okno 1,5 s; VoiceListener.allow_wake) -> pytanie: Google albo processLocally (Web Speech, start(track) gdy sie da) albo
+  DomHub (stt=hub: StreamWake.listen/feed_command, "partial"/"text", op "listen" dla dalszej rozmowy) -> /api/command ->
+  odpowiedz (speechSynthesis albo /api/tts) -> dalsza rozmowa 8 s (follow: question/always/never, "dziekuje" konczy) albo
+  "resume". Sygnaly mvTone, historia w sessionStorage, minutnik z state.flash dzwoni tez na telefonie, skrot PWA ?ask=1.
+  wake.strip_wake (i wakeStrip w JS) ucina "Hej Mochi"/"emoji". Ustawienia telefonu w localStorage domhub.mb, czulosc w domu:
+  [voice] wake_sensitivity (domyslnie high = jak dawniej). Dziala tylko przy otwartej stronie (przegladarka).

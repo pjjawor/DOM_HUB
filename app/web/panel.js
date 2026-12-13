@@ -1529,7 +1529,10 @@ async function openVoice(msg) {
     '<label for="vo-mic">Mikrofon</label><select id="vo-mic">' + micOpts + '</select>' +
     '<label for="vo-out">Głośnik</label><select id="vo-out">' + outOpts + '</select>' +
     '<label for="vo-sec">Czas na polecenie</label><div class="rng"><input type="range" id="vo-sec" min="3" max="15" value="' + esc(v.listen_seconds) +
-    '" oninput="this.nextElementSibling.textContent=this.value+\' s\'"><output>' + esc(v.listen_seconds) + ' s</output></div></div>';
+    '" oninput="this.nextElementSibling.textContent=this.value+\' s\'"><output>' + esc(v.listen_seconds) + ' s</output></div>' +
+    '<label for="vo-sens">Czułość słowa budzącego</label><select id="vo-sens">' +
+    [['high', 'Wysoka — reaguje najszybciej'], ['normal', 'Średnia — mniej fałszywych pobudek'], ['low', 'Niska — po słowie budzącym zrób krótką pauzę']]
+      .map(([k, t]) => '<option value="' + k + '"' + ((v.wake_sensitivity || 'high') === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></div>';
   h += '<div id="vo-test"></div><div class="info-box">Jak mówić: powiedz <b>„' + esc(prettyWake(words[0] || 'hej mochi')) + '”</b>, poczekaj na krótki sygnał i dopiero wtedy wydaj polecenie, np. „zgaś światło w pokoju”. ' +
     'Bez słowa budzącego: dotknij Mochi albo przycisku mikrofonu. Mikrofon i głośnik USB działają od razu po podłączeniu, gdy wybrane jest „Automatycznie”.</div>';
   showModal('Głos i mikrofon', h, '<button class="btn" id="vo-mtest">🎙 Test mikrofonu</button><button class="btn" id="vo-stest">🔊 Test głośnika</button>' +
@@ -1549,7 +1552,7 @@ async function openVoice(msg) {
     if (!sel.length) { $('vo-test').innerHTML = tuyaError({error: 'Zaznacz przynajmniej jedno słowo budzące.'}); return; }
     const b = $('vo-save'); b.disabled = true; b.textContent = 'Zapisuję…';
     const r = await api('/api/voice', {enabled: $('vo-en').checked, wake_words: sel, input_device: $('vo-mic').value,
-      output_device: $('vo-out').value, listen_seconds: Number($('vo-sec').value)}, 'PUT');
+      output_device: $('vo-out').value, listen_seconds: Number($('vo-sec').value), wake_sensitivity: $('vo-sens').value}, 'PUT');
     if (!r.ok) { b.disabled = false; b.textContent = 'Zapisz'; $('vo-test').innerHTML = tuyaError(r); return; }
     refresh();
     openVoice('<div class="ok-box">✅ Zapisano.' + (r.running ? ' Nasłuch uruchomiony ponownie.' : '') + '</div>');

@@ -116,18 +116,22 @@ class FakeRec:
         self.kind = "wake" if grammar else "cmd"
         if grammar:
             GRAMMARS.append(json.loads(grammar))
-        self.out = ""
+        self.out, self.part = "", ""
 
-    def AcceptWaveform(self, data):
+    def AcceptWaveform(self, data):     # ("p", tekst) w SCRIPT = wynik czesciowy (rozpoznawanie jeszcze trwa)
         q = SCRIPT[self.kind]
-        self.out = q.pop(0) if q else ""
+        item = q.pop(0) if q else ""
+        if isinstance(item, tuple):
+            self.out, self.part = "", item[1]
+            return False
+        self.out, self.part = item, ""
         return True
 
     def Result(self):
         return json.dumps({"text": self.out})
 
     def PartialResult(self):
-        return json.dumps({"partial": ""})
+        return json.dumps({"partial": self.part})
 
     def FinalResult(self):
         return json.dumps({"text": ""})
@@ -183,6 +187,49 @@ SCRIPT.update(wake=["", "ile mocy", "hej moczy", "hej moczy"])
 sw = speech.StreamWake(lis.model, lis.built)
 ok([sw.feed(b"\0" * 3200) for _ in range(3)] == [None, None, "hej mochi"], "telefon: slowo budzace w strumieniu PCM")
 ok(GRAMMARS[-1] == GRAMMARS[0], "telefon: ta sama gramatyka co w domu")
+
+print("czulosc slowa budzacego (jak trigger level w openWakeWord)")
+g = speech.WakeGate("high")
+ok(g.check(True, False), "wysoka: pierwsze dopasowanie czesciowe wystarcza")
+g = speech.WakeGate("normal")
+ok([g.check(True, False), g.check(True, False)] == [False, True], "srednia: dwa kolejne dopasowania czesciowe")
+ok([g.check(True, False), g.check(False, False), g.check(True, False)] == [False, False, False], "srednia: przerwa zeruje licznik")
+g.reset()
+ok(g.check(True, True), "srednia: wynik koncowy od razu")
+g = speech.WakeGate("low")
+ok([g.check(True, False), g.check(True, False), g.check(True, True)] == [False, False, True], "niska: tylko wynik koncowy")
+ok(speech.WakeGate("cos").level == "high", "nieznana czulosc -> wysoka (jak dotad)")
+SCRIPT.update(wake=[("p", "hej moczy"), ("p", "hej moczy")])
+sw = speech.StreamWake(lis.model, lis.built, "normal")
+ok([sw.feed(b"\0" * 3200) for _ in range(2)] == [None, "hej mochi"], "telefon, srednia czulosc: obudzony przy drugiej porcji")
+SCRIPT.update(wake=[("p", "hej moczy"), ("p", "hej moczy"), "hej moczy"])
+sw = speech.StreamWake(lis.model, lis.built, "low")
+ok([sw.feed(b"\0" * 3200) for _ in range(3)] == [None, None, "hej mochi"], "telefon, niska czulosc: dopiero wynik koncowy")
+
+print("pytanie rozpoznawane na DomHubie (tryb prywatny telefonu)")
+sw.listen(5)
+SCRIPT.update(cmd=[("p", "ile"), ("p", "ile prądu"), "ile prądu zużyłem"])
+ok([sw.feed_command(b"\0" * 3200) for _ in range(3)] == [(None, "ile"), (None, "ile prądu"), ("ile prądu zużyłem", "")],
+   "podglad na zywo, potem cale pytanie")
+sw.listen(5)
+SCRIPT.update(cmd=["", "zgaś"])
+ok([sw.feed_command(b"\0" * 3200) for _ in range(2)] == [(None, ""), ("zgaś", "")], "cisza przed pytaniem nie konczy sluchania")
+sw.listen(0.05)
+time.sleep(0.1)
+SCRIPT.update(cmd=[("p", "yyy")])
+ok(sw.feed_command(b"\0" * 3200) == ("", "") and sw.cmd is None, "po czasie: koniec (pusty wynik)")
+
+print("glosnik w domu milczy, gdy odpowiada telefon")
+events2 = []
+SCRIPT.update(wake=["hej moczy"] * 5, cmd=[])
+lis2 = speech.VoiceListener({"model_dir": str(tmp), "wake_words": ["hej mochi"], "input_device": "auto", "listen_seconds": 2},
+                            lambda e, t="": events2.append(e))
+lis2.allow_wake = lambda: False
+lis2.start()
+time.sleep(0.6)
+lis2.stop()
+lis2.join(3)
+ok("ready" in events2 and "wake" not in events2, f"slowo budzace przejete przez telefon: {events2}")
 SCRIPT.update(wake=["ile mocy", "hej", "", ""], cmd=["nie powinno"])
 events.clear()
 lis2 = speech.VoiceListener({"model_dir": str(tmp), "wake_words": ["hej mochi"], "input_device": ""},
@@ -219,6 +266,14 @@ async def api_test():
         async with cs.get(base + "/api/state") as r:
             s = await r.json()
         ok(s["wake_words"] == [], "nasluch wylaczony -> brak podpowiedzi slowa budzacego")
+        async with cs.put(base + "/api/voice", json={"wake_sensitivity": "bardzo"}) as r:
+            ok(r.status == 400, "zla czulosc odrzucona")
+        async with cs.put(base + "/api/voice", json={"wake_sensitivity": "normal"}) as r:
+            ok((await r.json())["wake_sensitivity"] == "normal" and h.cfg["voice"]["wake_sensitivity"] == "normal", "czulosc zapisana")
+        ok(h.claim_wake("dom") and not h.claim_wake("telefon-1") and h.claim_wake("dom"), "jedno slowo budzace = jedno urzadzenie")
+        h._wake_claim = ("dom", time.monotonic() - 2)
+        ok(h.claim_wake("telefon-1"), "po 1,5 s kolejne wolanie moze przejac inne urzadzenie")
+        h._wake_claim = ("", 0.0)
 
         # telefon: /ws/wake na modelu z dysku (nasluch w domu wylaczony), atrapa vosk
         async with cs.ws_connect(base + "/ws/wake") as ws:
@@ -234,7 +289,7 @@ async def api_test():
             await ws.send_bytes(b"\0" * 3200)
             await ws.send_bytes(b"\0" * 3200)
             m = await ws.receive_json(timeout=5)
-            ok(m == {"ev": "wake", "phrase": "hej mochi"}, m)
+            ok(m == {"ev": "wake", "phrase": "hej mochi", "listen": False}, m)
             ok(len(h.phone_wakes) == 1, "telefon zapisany na liscie nasluchujacych")
             SCRIPT.update(wake=["hej moczy"])
             await ws.send_bytes(b"\0" * 3200)                 # po budzeniu wstrzymane do "resume"
@@ -246,6 +301,42 @@ async def api_test():
             ok(m["ev"] == "wake", "po wznowieniu znowu slucha")
         await asyncio.sleep(0.2)
         ok(not h.phone_wakes, "rozlaczony telefon usuniety z listy")
+        # glosnik w domu uslyszal pierwszy -> telefon dostaje "dup" i dalej czeka na slowo budzace
+        async with cs.ws_connect(base + "/ws/wake?level=high") as ws:
+            m = await ws.receive_json(timeout=5)
+            ok(m["ev"] == "ready" and m["level"] == "high" and m["stt"] == "browser", m)
+            h._wake_claim = ("dom", time.monotonic())
+            SCRIPT.update(wake=["hej moczy", "hej moczy"])
+            await ws.send_bytes(b"\0" * 3200)
+            m = await ws.receive_json(timeout=5)
+            ok(m == {"ev": "dup"}, f"odpowiada glosnik w domu: {m}")
+            h._wake_claim = ("", 0.0)
+            await ws.send_bytes(b"\0" * 3200)
+            m = await ws.receive_json(timeout=5)
+            ok(m["ev"] == "wake" and m["listen"] is False, "bez blokady telefon budzi sie od razu (bez 'resume')")
+            ok(h._wake_claim[0].startswith("telefon-"), "telefon zapisany jako ten, ktory odpowiada")
+        h._wake_claim = ("", 0.0)
+        # pytanie rozpoznaje DomHub (?stt=hub): po slowie budzacym ten sam strumien, podglad i wynik
+        async with cs.ws_connect(base + "/ws/wake?stt=hub") as ws:
+            m = await ws.receive_json(timeout=5)
+            ok(m["stt"] == "hub" and m["level"] == "normal", m)
+            SCRIPT.update(wake=["hej moczy"], cmd=[("p", "ile prądu"), "ile prądu zużyłem"])
+            await ws.send_bytes(b"\0" * 3200)
+            ok(await ws.receive_json(timeout=5) == {"ev": "wake", "phrase": "hej mochi", "listen": True}, "obudzony, slucha pytania")
+            await ws.send_bytes(b"\0" * 3200)
+            ok(await ws.receive_json(timeout=5) == {"ev": "partial", "text": "ile prądu"}, "podglad pytania")
+            await ws.send_bytes(b"\0" * 3200)
+            ok(await ws.receive_json(timeout=5) == {"ev": "text", "text": "ile prądu zużyłem"}, "cale pytanie")
+            SCRIPT.update(wake=["hej moczy"])
+            await ws.send_bytes(b"\0" * 3200)
+            await asyncio.sleep(0.3)
+            ok(SCRIPT["wake"] == ["hej moczy"], "po pytaniu wstrzymane (telefon odpowiada)")
+            # dalsza rozmowa: pytanie bez slowa budzacego
+            SCRIPT.update(cmd=["a jutro"])
+            await ws.send_str(json.dumps({"op": "listen", "seconds": 8}))
+            await ws.send_bytes(b"\0" * 3200)
+            ok(await ws.receive_json(timeout=5) == {"ev": "text", "text": "a jutro"}, "dalsza rozmowa bez 'Hej Mochi'")
+        h._wake_claim = ("", 0.0)
         socks = [await cs.ws_connect(base + "/ws/wake") for _ in range(4)]
         msgs = [await w.receive_json(timeout=5) for w in socks]
         ok([x["ev"] for x in msgs] == ["ready", "ready", "ready", "error"], "najwyzej 3 telefony naraz")

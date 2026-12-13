@@ -55,7 +55,7 @@ Adresy Tailscale (100.64.0.0/10) są już na liście `allow`, a `hubctl remote-c
 
 ## Telefon
 
-- **Teraz:** przeglądarka na telefonie w sieci domowej, potem „Dodaj do ekranu głównego”. Na wąskim ekranie otwiera się **widok prosty** (światła, gniazdka, prąd i koszty, polecenia do Mochi tekstem albo mikrofonem telefonu, nasłuch „Hej Mochi” bez dotykania i odpowiedzi czytane przez głośnik telefonu — opcje w „⚙️ Głos i odpowiedzi”; nasłuch działa, gdy strona jest otwarta na ekranie); „Pełny panel” przełącza na zwykły widok, a na komputerze przycisk „📱 Widok prosty” robi odwrotnie. Wybór przeglądarka pamięta. Panel ma manifest aplikacji (`/manifest.webmanifest`) i ikonę.
+- **Teraz:** przeglądarka na telefonie w sieci domowej, potem „Dodaj do ekranu głównego”. Na wąskim ekranie otwiera się **widok prosty** (światła, gniazdka, prąd i koszty, polecenia do Mochi tekstem albo mikrofonem telefonu, nasłuch „Hej Mochi” bez dotykania, dalsza rozmowa bez powtarzania „Hej Mochi”, odpowiedzi czytane przez głośnik telefonu, pytanie rozpoznawane przez Google, telefon albo prywatnie przez DomHuba, minutniki dzwoniące na telefonie — opcje w „⚙️ Głos i rozmowa”; nasłuch działa, gdy strona jest otwarta na ekranie; przytrzymanie ikony DomHuba daje skrót „Zapytaj Mochi”); „Pełny panel” przełącza na zwykły widok, a na komputerze przycisk „📱 Widok prosty” robi odwrotnie. Wybór przeglądarka pamięta. Panel ma manifest aplikacji (`/manifest.webmanifest`) i ikonę.
 - **Później (aplikacja):** zamiast ciasteczka token API.
   - `hubctl remote-token telefon` pokazuje token jeden raz.
   - Aplikacja wysyła nagłówek `Authorization: Bearer <token>` na port 8443.

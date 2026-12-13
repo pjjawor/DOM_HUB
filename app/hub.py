@@ -16,6 +16,7 @@ import shutil
 import socket
 import ssl
 import sys
+import threading
 import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
@@ -53,7 +54,7 @@ DEFAULTS = {
                "saver_mochi_every": 5, "saver_mochi_topics": ["pogoda", "godzina", "ciekawostka", "prad"]},
     "sound": {"volume": 60, "timer": True, "notify": False, "voice": True,
               "quiet_start": "22:00", "quiet_end": "07:00"},
-    "voice": {"enabled": True, "wake_words": list(wake.DEFAULT_WAKE),
+    "voice": {"enabled": True, "wake_words": list(wake.DEFAULT_WAKE), "wake_sensitivity": "high",
               "listen_seconds": 7, "input_device": "auto", "output_device": "auto",
               "model_dir": "/var/lib/domhub/vosk/vosk-model-small-pl-0.22",
               "tts": "piper", "piper_voice": "/var/lib/domhub/piper/pl_PL-gosia-medium.onnx"},
@@ -776,6 +777,8 @@ class Hub:
         self.phone_wakes: set = set()          # telefony nasluchujace slowa budzacego (/ws/wake)
         self._phone_model = None               # model Vosk dla telefonow, gdy nasluch w domu wylaczony
         self._phone_lock = asyncio.Lock()
+        self._wake_claim = ("", 0.0)           # kto ostatnio uslyszal slowo budzace (dom / telefon)
+        self._wake_claim_lock = threading.Lock()
         self.ws: set[web.WebSocketResponse] = set()
         self.voice = {"state": "off", "heard": "", "said": "", "error": ""}
         self.history: list[dict] = []
@@ -1618,6 +1621,7 @@ class Hub:
             self.voice["state"] = "off"
             return
         lis = VoiceListener(self.cfg["voice"], self.voice_event)
+        lis.allow_wake = lambda: self.claim_wake("dom")
         if lis.available():
             lis.start()
             self.listener = lis
@@ -1629,7 +1633,18 @@ class Hub:
     def wake_words(self) -> list[str]:
         return [wake.canonical(w) for w in self.cfg["voice"].get("wake_words", []) if str(w).strip()]
 
-    async def phone_wake(self):
+    def claim_wake(self, source: str, window: float = 1.5) -> bool:
+        """Jedno slowo budzace = jedna odpowiedz. Gdy "Hej Mochi" uslysza naraz glosnik w domu i telefon,
+        odpowiada ten, kto uslyszal pierwszy (jak w Home Assistant), drugi milczy. Wolane tez z watku nasluchu."""
+        with self._wake_claim_lock:
+            now = time.monotonic()
+            who, when = self._wake_claim
+            if who and who != source and now - when < window:
+                return False
+            self._wake_claim = (source, now)
+            return True
+
+    async def phone_wake(self, level: str = "normal"):
         """Wykrywacz slowa budzacego dla dzwieku z telefonu: ten sam model Vosk i te same slowa co w domu.
         RuntimeError z opisem po polsku, gdy sie nie da (pokazywany na telefonie)."""
         import speech
@@ -1659,7 +1674,7 @@ class Hub:
         if not built.get("map"):
             raise RuntimeError("Żadnego słowa budzącego nie ma w słowniku rozpoznawania mowy. "
                                "Wybierz inne w Ustawieniach → Głos i mikrofon.")
-        return speech.StreamWake(model, built)
+        return speech.StreamWake(model, built, level)
 
     async def restart_listener(self):
         self._phone_model = None               # nowe slowa budzace -> telefony zbuduja gramatyke od nowa
@@ -1689,7 +1704,8 @@ class Hub:
                 "wake_words": [wake.canonical(w) for w in v["wake_words"]], "presets": ["hej mochi", "hej domu", "komputer"],
                 "wake_active": rep_["active"], "wake_missing": rep_["missing"], "mic_in_use": rep_.get("device", ""),
                 "input_device": str(v.get("input_device", "auto")), "output_device": str(v.get("output_device", "auto")),
-                "inputs": audio.list_inputs(), "outputs": sinks["sinks"], "listen_seconds": v.get("listen_seconds", 7)}
+                "inputs": audio.list_inputs(), "outputs": sinks["sinks"], "listen_seconds": v.get("listen_seconds", 7),
+                "wake_sensitivity": str(v.get("wake_sensitivity", "high"))}
 
     async def save_voice(self, body: dict) -> dict:
         changes = {}
@@ -1705,11 +1721,15 @@ class Hub:
                 changes[k] = val
         if "listen_seconds" in body:
             changes["listen_seconds"] = max(3, min(15, int(body["listen_seconds"])))
+        if "wake_sensitivity" in body:
+            if body["wake_sensitivity"] not in ("high", "normal", "low"):
+                raise ValueError("czułość: high, normal albo low")
+            changes["wake_sensitivity"] = body["wake_sensitivity"]
         self.save_section("voice", changes)
         if "output_device" in changes:
             await audio.apply_sink(changes["output_device"])
             await self.apply_volume()
-        if set(changes) & {"enabled", "wake_words", "input_device", "listen_seconds"}:
+        if set(changes) & {"enabled", "wake_words", "input_device", "listen_seconds", "wake_sensitivity"}:
             await self.restart_listener()
             await asyncio.sleep(1.5)       # chwila na zaladowanie modelu i raport slow budzacych
         return await self.voice_info()
@@ -1784,7 +1804,11 @@ def make_app(hub: Hub) -> web.Application:
     async def manifest(_):
         return web.json_response({"name": "DomHub", "short_name": "DomHub", "start_url": "/", "display": "standalone",
                                   "background_color": "#0b0e13", "theme_color": "#0b0e13", "lang": "pl",
-                                  "icons": [{"src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml"}]},
+                                  "icons": [{"src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml"}],
+                                  # przytrzymanie ikony na telefonie -> "Zapytaj Mochi" (od razu slucha)
+                                  "shortcuts": [{"name": "Zapytaj Mochi", "short_name": "Mochi",
+                                                 "url": "/?view=simple&ask=1",
+                                                 "icons": [{"src": "/static/icon.svg", "sizes": "any"}]}]},
                                  content_type="application/manifest+json")
 
     @r.get("/api/state")
@@ -1942,45 +1966,81 @@ def make_app(hub: Hub) -> web.Application:
 
     @r.get("/ws/wake")
     async def ws_wake(request):
-        """Telefon przysyla dzwiek z mikrofonu (PCM 16 kHz int16, porcje po ~100 ms), DomHub szuka w nim
-        slowa budzacego i odpisuje {"ev":"wake"}. Pytanie rozpoznaje juz telefon. Tekst: {"op":"pause"|"resume"}."""
+        """Telefon przysyla dzwiek z mikrofonu (PCM 16 kHz int16, porcje po ~100 ms, cisze odcina sam), DomHub szuka
+        w nim slowa budzacego. Zapytanie: ?level=high|normal|low (czulosc), ?stt=hub (pytanie tez rozpoznaje DomHub).
+        Do telefonu: ready, wake, dup (odpowiada inne urzadzenie), partial/text (pytanie w trybie stt=hub), error.
+        Od telefonu (tekst): {"op": "pause" | "resume" | "listen", "seconds": 8}."""
         ws = web.WebSocketResponse(heartbeat=30, max_msg_size=1 << 16)
         await ws.prepare(request)
         if len(hub.phone_wakes) >= 3:
             await ws.send_json({"ev": "error", "error": "Nasłuchuje już 3 telefony – to najwięcej naraz."})
             await ws.close()
             return ws
+        level = request.query.get("level", "normal")
+        hub_stt = request.query.get("stt") == "hub"
         try:
-            det = await hub.phone_wake()
+            det = await hub.phone_wake(level if level in ("high", "normal", "low") else "normal")
         except RuntimeError as exc:
             await ws.send_json({"ev": "error", "error": str(exc)})
             await ws.close()
             return ws
         hub.phone_wakes.add(ws)
+        me = f"telefon-{id(ws)}"
         loop = asyncio.get_running_loop()
-        paused = False
-        log.info("Telefon nasluchuje slowa budzacego (%d)", len(hub.phone_wakes))
+        mode = "wake"                                    # wake | command | paused
+        last_partial, last_sent = "", 0.0
+        listen_s = float(hub.cfg["voice"].get("listen_seconds", 7))
+        log.info("Telefon nasluchuje slowa budzacego (%d, czulosc %s%s)", len(hub.phone_wakes), det.gate.level,
+                 ", pytanie na DomHubie" if hub_stt else "")
         try:
-            await ws.send_json({"ev": "ready", "words": hub.wake_words()})
+            await ws.send_json({"ev": "ready", "words": hub.wake_words(), "level": det.gate.level, "stt": "hub" if hub_stt else "browser"})
             async for msg in ws:
                 if msg.type == WSMsgType.BINARY:
-                    if paused or not msg.data or len(msg.data) % 2:
+                    if mode == "paused" or not msg.data or len(msg.data) % 2:
                         continue
-                    heard = await loop.run_in_executor(None, det.feed, msg.data)
-                    if heard and not ws.closed:
-                        paused = True                    # do "resume": telefon slucha pytania i mowi odpowiedz
+                    if mode == "wake":
+                        heard = await loop.run_in_executor(None, det.feed, msg.data)
+                        if not heard or ws.closed:
+                            continue
+                        if not hub.claim_wake(me):
+                            log.info("Telefon: slowo budzace, ale odpowiada juz inne urzadzenie")
+                            det.reset()
+                            await ws.send_json({"ev": "dup"})
+                            continue
                         log.info("Telefon: slowo budzace (%s)", heard)
-                        await ws.send_json({"ev": "wake", "phrase": heard})
+                        if hub_stt:
+                            det.listen(listen_s)
+                            mode, last_partial = "command", ""
+                        else:
+                            mode = "paused"              # do "resume": pytanie rozpoznaje przegladarka
+                        await ws.send_json({"ev": "wake", "phrase": heard, "listen": hub_stt})
+                    else:
+                        text, partial = await loop.run_in_executor(None, det.feed_command, msg.data)
+                        if text is not None:
+                            mode = "paused"
+                            await ws.send_json({"ev": "text", "text": text})
+                        elif partial and partial != last_partial and time.monotonic() - last_sent > 0.25:
+                            last_partial, last_sent = partial, time.monotonic()
+                            await ws.send_json({"ev": "partial", "text": partial})
                 elif msg.type == WSMsgType.TEXT:
                     try:
-                        op = json.loads(msg.data).get("op")
+                        cmd = json.loads(msg.data)
+                        op = cmd.get("op")
                     except (ValueError, AttributeError):
                         continue
                     if op == "pause":
-                        paused = True
+                        mode = "paused"
                     elif op == "resume":
                         det.reset()
-                        paused = False
+                        mode = "wake"
+                    elif op == "listen":                   # pytanie bez slowa budzacego (mikrofon, dalsza rozmowa)
+                        try:
+                            secs = max(2.0, min(15.0, float(cmd.get("seconds", listen_s))))
+                        except (TypeError, ValueError):
+                            secs = listen_s
+                        det.reset()
+                        det.listen(secs)
+                        mode, last_partial = "command", ""
                 elif msg.type == WSMsgType.ERROR:
                     break
         finally:

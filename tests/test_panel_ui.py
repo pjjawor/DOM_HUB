@@ -2,6 +2,7 @@
 Klika jak palec: przelaczanie, tryby swiatla, minutnik, przesuwanie stron, edytor siatki i zapis ukladu.
 Bez Playwrighta albo Chrome test sie pomija (kod 0), zeby nie blokowac testow na Chromebooku."""
 import asyncio
+import types
 import json, os, shutil, sys
 from datetime import datetime
 from pathlib import Path
@@ -629,8 +630,12 @@ async def main():
         wake_log = {"bytes": 0, "resets": 0, "wakes": 0}
 
         class FakeWake:
+            """Atrapa wykrywacza: "Hej Mochi" po 1 s dzwieku; w trybie pytania (stt=hub) pytanie po 0,5 s."""
+            gate = types.SimpleNamespace(level="normal")
+
             def __init__(self):
                 self.n = 0
+                self.cmd = None
 
             def feed(self, pcm):
                 wake_log["bytes"] += len(pcm)
@@ -643,9 +648,22 @@ async def main():
 
             def reset(self):
                 self.n = 0
+                self.cmd = None
                 wake_log["resets"] += 1
 
-        async def fake_phone_wake():
+            def listen(self, seconds=7):
+                self.cmd, self.cn = wake_log.get("hub_q", "ile prądu zużyłem"), 0
+
+            def feed_command(self, pcm):
+                wake_log["cmd_bytes"] = wake_log.get("cmd_bytes", 0) + len(pcm)
+                self.cn += len(pcm)
+                if self.cn >= 16000:
+                    text, self.cmd = self.cmd, None
+                    return text, ""
+                return None, self.cmd.split()[0]
+
+        async def fake_phone_wake(level="normal"):
+            wake_log.setdefault("levels", []).append(level)
             return FakeWake()
         h.phone_wake = fake_phone_wake
         sent = []
@@ -662,7 +680,7 @@ async def main():
         ok("zł" in await ph.inner_text("#mb-dyn"), "telefon: koszty")
         await ph.fill("#mb-q", "zgaś światło")
         await ph.click("#mb-send")
-        await ph.wait_for_function("document.querySelector('#mb-reply').innerText.length > 5 && !document.querySelector('#mb-reply').innerText.includes('Myślę')", timeout=10000)
+        await ph.wait_for_function("window.__said.length >= 1", timeout=10000)
         ok("zgaś światło" in await ph.inner_text("#mb-reply"), "telefon: polecenie do asystenta")
         ok(await ph.evaluate("window.__said.length") == 1, ("telefon: odpowiedz przeczytana na telefonie", await ph.evaluate("[window.__said, document.querySelector('#mb-reply').innerText, typeof speechSynthesis.speak, localStorage.getItem('domhub.mb')]")))
         ok(json.loads(sent[-1][1])["speak"] is False, "domyslnie bez mowienia w domu")
@@ -722,7 +740,7 @@ async def main():
         await ph.check("#mb-home")
         await ph.fill("#mb-q", "zapal światło")
         await ph.click("#mb-send")
-        await ph.wait_for_function("document.querySelector('#mb-ask').dataset.v === 'idle' && !document.querySelector('#mb-reply').innerText.includes('Myślę')", timeout=10000)
+        await ph.wait_for_function("document.querySelector('#mb-ask').dataset.v === 'idle' && !document.querySelector('#mb-reply .wait')", timeout=10000)
         await ph.wait_for_timeout(800)
         ok(any("/api/tts" in u for u, _ in sent), "glos Mochi pobrany z DomHuba")
         ok(json.loads([x for x in sent if "/api/command" in x[0]][-1][1])["speak"] is True, "'Mów też w domu' -> odpowiedz z glosnika w domu")
@@ -733,8 +751,107 @@ async def main():
         await ph.click("#mb-send")
         await ph.wait_for_timeout(1200)
         ok(await ph.evaluate("window.__said.length") == n_said and len([x for x in sent if "/api/tts" in x[0]]) == n_tts, "czytanie wylaczone -> cisza")
+        await ph.check("#mb-tts")
+        await ph.select_option("#mb-vsel", "phone")
+        await ph.uncheck("#mb-home")
+        idle = "document.querySelector('#mb-ask').dataset.v === 'idle'"
+        cmds = lambda: [json.loads(x[1])["text"] for x in sent if "/api/command" in x[0]]  # noqa: E731
+
+        # historia rozmowy w dymkach
+        ok(await ph.locator("#mb-reply .mb-b.q").count() >= 4 and await ph.locator("#mb-reply .mb-b.a").count() >= 4, "rozmowa w dymkach")
+        await ph.click("#mb-clear")
+        ok(await ph.locator("#mb-reply .mb-b").count() == 0, "wyczyszczona rozmowa")
+
+        # dalsza rozmowa (jak Continued Conversation w Google): po odpowiedzi slucha bez "Hej Mochi", "dziekuje" konczy
+        await ph.select_option("#mb-follow", "always")
+        await ph.wait_for_function(idle)
+        await ph.evaluate("window.__srScript = [{r: [['zgaś światło', true]]}, {r: [['a która godzina', true]]}, {r: [['dziękuję', true]]}]")
+        n_cmd = len(cmds())
+        await ph.click("#mb-mic")
+        await ph.wait_for_function("document.querySelector('#mb-live').innerText.includes('Koniec rozmowy')", timeout=15000)
+        ok(cmds()[n_cmd:] == ["zgaś światło", "a która godzina"], ("dwa pytania w jednej rozmowie, 'dziękuję' nie poszlo do asystenta", cmds()[n_cmd:]))
+        ok(await ph.evaluate("window.__sr.length") >= 3, "po odpowiedzi sluchal dalej")
+        # cisza po odpowiedzi = koniec, bez komunikatu o bledzie
+        await ph.wait_for_function(idle)
+        await ph.evaluate("window.__srScript = [{r: [['zgaś światło', true]]}, {r: [], e: 'no-speech'}]")
+        n_cmd = len(cmds())
+        await ph.click("#mb-mic")
+        await ph.wait_for_function(f"window.__srScript.length === 0 && {idle}", timeout=15000)
+        await ph.wait_for_timeout(300)
+        ok(cmds()[n_cmd:] == ["zgaś światło"] and "Nie usłyszałem" not in await ph.inner_text("#mb-live"), "cisza po odpowiedzi konczy rozmowe")
+        # wpisane pytanie nie otwiera dalszej rozmowy
+        n_sr = await ph.evaluate("window.__sr.length")
+        await ph.fill("#mb-q", "która godzina")
+        await ph.click("#mb-send")
+        await ph.wait_for_timeout(1000)
+        ok(await ph.evaluate("window.__sr.length") == n_sr, "wpisane pytanie: bez sluchania dalej")
+        await ph.select_option("#mb-follow", "question")
+
+        # prog glosu: do DomHuba idzie dzwiek tylko, gdy ktos mowi (z zapasem przed i po)
+        vad = await ph.evaluate("""() => {
+          const out = [], keep = [MV.ws, MV.mode];
+          MV.ws = {readyState: 1, bufferedAmount: 0, send: (b) => out.push(b), close() {}};
+          MV.mode = 'wake'; MV.vad = {floor: 0.01, hang: 0, pre: []};
+          const silent = new Int16Array(1600), loud = new Int16Array(1600).map((_, i) => Math.round(8000 * Math.sin(i / 3)));
+          for (let i = 0; i < 30; i++) mvChunk(silent.slice().buffer);
+          const before = out.length;
+          mvChunk(loud.buffer);
+          for (let i = 0; i < 30; i++) mvChunk(silent.slice().buffer);
+          [MV.ws, MV.mode] = keep;
+          return [before, out.length];
+        }""")
+        ok(vad[0] == 0 and 15 <= vad[1] <= 19, ("cisza nie jest wysylana; glos z 0,5 s przed i 1,2 s po", vad))
+
+        # pytanie rozpoznaje DomHub (prywatnie): mikrofon -> /ws/wake?stt=hub -> {"op":"listen"} -> tekst
+        await ph.select_option("#mb-stt", "hub")
+        ok("nic nie wychodzi poza dom" in await ph.inner_text("#mb-stt-h"), "opis trybu DomHub")
+        n_cmd, n_sr = len(cmds()), await ph.evaluate("window.__sr.length")
+        wake_log["hub_q"] = "ile prądu zużyłem"
+        await ph.click("#mb-mic")
+        await ph.wait_for_function(f"{idle} && document.querySelector('#mb-reply').innerText.includes('ile prądu')", timeout=15000)
+        ok(cmds()[n_cmd:] == ["ile prądu zużyłem"] and await ph.evaluate("window.__sr.length") == n_sr and wake_log.get("cmd_bytes", 0) >= 16000,
+           ("pytanie rozpoznane na DomHubie, bez Google", cmds()[n_cmd:], wake_log))
+        await ph.wait_for_timeout(400)
+        ok(await ph.evaluate("MV.ws === null && MV.stream === null"), "bez nasluchu mikrofon zwolniony po pytaniu")
+        # nasluch + DomHub: "Hej Mochi" i pytanie z jednego strumienia
+        wake_log["hub_q"] = "zapal światło"
+        n_cmd = len(cmds())
+        await ph.click("#mb-wake")
+        await ph.wait_for_function(f"document.querySelector('#mb-reply').innerText.includes('zapal światło') && {idle}", timeout=15000)
+        ok(cmds()[n_cmd:] == ["zapal światło"] and wake_log["levels"][-1] == "normal", ("Hej Mochi + pytanie przez DomHub", cmds()[n_cmd:]))
+        # czulosc -> nowe polaczenie z inna czuloscia
+        await ph.select_option("#mb-level", "low")
+        await ph.wait_for_function("document.querySelector('#mb-wake-st').innerText.includes('czekam')", timeout=8000)
+        ok(wake_log["levels"][-1] == "low", ("nowa czulosc przekazana DomHubowi", wake_log["levels"]))
+        # glosnik w domu uslyszal pierwszy -> telefon milczy
+        real_claim = h.claim_wake
+        h.claim_wake = lambda source, window=1.5: False
+        await ph.wait_for_function("document.querySelector('#mb-live').innerText.includes('głośnik w domu')", timeout=10000)
+        ok(await ph.get_attribute("#mb-ask", "data-v") == "idle", "odpowiada glosnik w domu, telefon czeka dalej")
+        h.claim_wake = real_claim
+        await ph.click("#mb-wake")
+        await ph.select_option("#mb-stt", "google")
+
+        # minutnik dzwoni tez na telefonie
+        n_said = await ph.evaluate("window.__said.length")
+        await h.notify("Herbata: koniec.", "timer")
+        await ph.wait_for_function(f"window.__said.length > {n_said}", timeout=8000)
+        ok((await ph.evaluate("window.__said"))[-1] == "Herbata: koniec.", "minutnik powiedziany na telefonie")
+        await h.notify("Aktualizacja gotowa", "info")
+        await ph.wait_for_timeout(2500)
+        ok((await ph.evaluate("window.__said"))[-1] == "Herbata: koniec.", "zwykle powiadomienie bez mowienia")
+
         if SHOTS:
             await ph.screenshot(path=str(SHOTS / "telefon-mochi.png"), full_page=True)
+        # skrot "Zapytaj Mochi" z ikony na ekranie glownym
+        man = await (await ph.request.get("http://127.0.0.1:18620/manifest.webmanifest")).json()
+        ok(man["shortcuts"][0]["url"] == "/?view=simple&ask=1", "skrot w manifescie")
+        n_sr = await ph.evaluate("window.__sr.length")
+        await ph.evaluate("window.__srScript = [{r: [['która godzina', true]]}]")
+        await ph.goto("http://127.0.0.1:18620/?view=simple&ask=1")
+        await ph.wait_for_function("window.__sr.length >= 1", timeout=8000)
+        await ph.wait_for_function("document.querySelector('#mb-reply').innerText.includes('Jest')", timeout=8000)
+        ok("ask=1" not in ph.url, "skrot: od razu slucha, adres wyczyszczony")
         await ph.click("#mb-full")
         await ph.wait_for_selector(".mod")
         ok(await ph.evaluate("localStorage.getItem('domhub.view')") == "full" and not await ph.locator("#mobile").count(), "przejscie do pelnego panelu")

@@ -135,28 +135,87 @@ def wake_grammar(model, phrases) -> dict:
     return wakewords.build([wakewords.canonical(p) for p in phrases if str(p).strip()], has_word)
 
 
+class WakeGate:
+    """Ile pewnosci przed obudzeniem (jak "trigger level" w openWakeWord):
+    high   - pierwsze dopasowanie, takze czesciowe (najszybciej; tak dzialal nasluch od poczatku),
+    normal - dopasowanie w dwoch kolejnych porcjach dzwieku albo w wyniku koncowym,
+    low    - tylko wynik koncowy (po krotkiej ciszy za slowem budzacym; najmniej falszywych alarmow)."""
+    LEVELS = ("high", "normal", "low")
+
+    def __init__(self, level: str = "high"):
+        self.level = level if level in self.LEVELS else "high"
+        self.streak = 0
+
+    def check(self, hit: bool, final: bool) -> bool:
+        if not hit:
+            self.streak = 0
+            return False
+        if self.level == "high" or (final and self.level in ("normal", "low")):
+            self.streak = 0
+            return True
+        if self.level == "low":
+            return False
+        self.streak += 1
+        if self.streak >= 2:
+            self.streak = 0
+            return True
+        return False
+
+    def reset(self):
+        self.streak = 0
+
+
 class StreamWake:
     """Slowo budzace w dzwieku przyslanym z przegladarki (telefon): PCM 16 kHz, int16, mono.
-    Ten sam model i ta sama gramatyka co nasluch w domu; kazdy telefon ma wlasny rozpoznawacz."""
+    Ten sam model i ta sama gramatyka co nasluch w domu; kazdy telefon ma wlasny rozpoznawacz.
+    Po obudzeniu moze tez rozpoznac samo pytanie (tryb "DomHub": bez internetu, bez Google)."""
 
-    def __init__(self, model, built: dict):
+    def __init__(self, model, built: dict, level: str = "normal"):
         import vosk
+        self._vosk = vosk
+        self.model = model
         self.map = built["map"]
+        self.gate = WakeGate(level)
         self.rec = vosk.KaldiRecognizer(model, RATE, json.dumps(built["grammar"], ensure_ascii=False))
+        self.cmd = None
+        self.deadline = 0.0
 
     def feed(self, pcm: bytes) -> str | None:
-        """Zwraca fraze kanoniczna, gdy padlo slowo budzace."""
-        if self.rec.AcceptWaveform(pcm):
-            heard = json.loads(self.rec.Result()).get("text", "")
-        else:
-            heard = json.loads(self.rec.PartialResult()).get("partial", "")
+        """Zwraca fraze kanoniczna, gdy padlo slowo budzace (z uwzglednieniem czulosci)."""
+        final = self.rec.AcceptWaveform(pcm)
+        heard = json.loads(self.rec.Result()).get("text", "") if final else json.loads(self.rec.PartialResult()).get("partial", "")
         hit = wakewords.match(heard, self.map) if heard else None
-        if hit:
+        if self.gate.check(bool(hit), final):
             self.rec.Reset()
-        return hit
+            return hit
+        return None
 
     def reset(self):
         self.rec.Reset()
+        self.gate.reset()
+        self.cmd = None
+
+    def listen(self, seconds: float = 7.0):
+        """Od teraz rozpoznawaj pytanie (dowolne slowa), najwyzej przez `seconds` bez wyniku."""
+        self.cmd = self._vosk.KaldiRecognizer(self.model, RATE)
+        self.deadline = time.monotonic() + seconds
+
+    def feed_command(self, pcm: bytes) -> tuple[str | None, str]:
+        """(tekst pytania albo None, gdy jeszcze trwa; tekst czesciowy do podgladu). Jak nasluch w domu:
+        cisza bez slow nie konczy sluchania przed czasem."""
+        if self.cmd is None:
+            return "", ""
+        if self.cmd.AcceptWaveform(pcm):
+            text = json.loads(self.cmd.Result()).get("text", "")
+            if text or time.monotonic() > self.deadline:
+                self.cmd = None
+                return text, ""
+            return None, ""
+        if time.monotonic() > self.deadline:
+            text = json.loads(self.cmd.FinalResult()).get("text", "")
+            self.cmd = None
+            return text, ""
+        return None, json.loads(self.cmd.PartialResult()).get("partial", "")
 
 
 class VoiceListener(threading.Thread):
@@ -170,6 +229,7 @@ class VoiceListener(threading.Thread):
         self.muted = False
         self.problem = ""
         self.report: dict = {"active": {}, "missing": [], "device": ""}
+        self.allow_wake = lambda: True   # Hub.claim_wake: czy inne urzadzenie (telefon) juz nie odpowiada
         self.model = None          # zaladowany model Vosk - korzysta z niego tez nasluch z telefonu (StreamWake)
         self.built: dict = {}
         self._halt = threading.Event()
@@ -218,6 +278,7 @@ class VoiceListener(threading.Thread):
         self.model, self.built = model, built
         grammar = json.dumps(built["grammar"], ensure_ascii=False)
         wake = vosk.KaldiRecognizer(model, RATE, grammar)
+        gate = WakeGate(str(self.cfg.get("wake_sensitivity", "high")))
         audio: queue.Queue[bytes] = queue.Queue(maxsize=200)
 
         def on_audio(indata, frames, t, status):  # noqa: ARG001
@@ -242,13 +303,20 @@ class VoiceListener(threading.Thread):
                 if self.muted:
                     continue
                 if cmd is None:
-                    if wake.AcceptWaveform(data):
+                    final = wake.AcceptWaveform(data)
+                    if final:
                         heard = json.loads(wake.Result()).get("text", "")
                     else:
                         heard = json.loads(wake.PartialResult()).get("partial", "")
-                    if self._ptt.is_set() or (heard and wakewords.match(heard, built["map"])):
+                    hit = bool(heard and wakewords.match(heard, built["map"]))
+                    ptt = self._ptt.is_set()
+                    if ptt or gate.check(hit, final):
                         self._ptt.clear()
                         wake.Reset()
+                        gate.reset()
+                        if not ptt and not self.allow_wake():
+                            log.info("Slowo budzace uslyszal tez telefon - odpowiada telefon")
+                            continue
                         self.callback("wake")
                         time.sleep(0.25)  # nie nagrywaj wlasnego sygnalu
                         while not audio.empty():

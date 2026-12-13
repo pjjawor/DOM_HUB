@@ -79,6 +79,28 @@ class Speaker:
         with wave.open(str(out), "wb") as wav:
             self._voice.synthesize_wav(text, wav)
 
+    async def synth(self, text: str) -> bytes | None:
+        """Ten sam glos Mochi jako plik WAV (odpowiedz odtwarzana na telefonie). None, gdy mowa wylaczona."""
+        if self.mode == "off" or not text:
+            return None
+        async with self._lock:
+            out = self._tmp / "web.wav"
+            if self.mode == "piper":
+                try:
+                    await asyncio.get_running_loop().run_in_executor(None, self._synth_piper, text, out)
+                    return out.read_bytes()
+                except Exception as exc:  # noqa: BLE001
+                    log.error("Piper (telefon): %s - przechodze na espeak-ng", exc)
+                    self.mode = "espeak"
+            if shutil.which("espeak-ng"):
+                proc = await asyncio.create_subprocess_exec(
+                    "espeak-ng", "-v", "pl", "-s", "150", "-w", str(out), text,
+                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+                await proc.wait()
+                if proc.returncode == 0 and out.exists():
+                    return out.read_bytes()
+        return None
+
     async def say(self, text: str):
         if self.mode == "off" or not text:
             return
@@ -103,6 +125,40 @@ class Speaker:
                 log.warning("Brak espeak-ng - nie moge mowic")
 
 
+def wake_grammar(model, phrases) -> dict:
+    """Gramatyka Vosk ze slow, ktore model zna (Mochi -> moczi/moczy/...), patrz wake.build."""
+    def has_word(w: str) -> bool:
+        try:
+            return model.vosk_model_find_word(w) >= 0
+        except Exception:  # noqa: BLE001  (starszy vosk bez find_word - zakladamy, ze jest)
+            return True
+    return wakewords.build([wakewords.canonical(p) for p in phrases if str(p).strip()], has_word)
+
+
+class StreamWake:
+    """Slowo budzace w dzwieku przyslanym z przegladarki (telefon): PCM 16 kHz, int16, mono.
+    Ten sam model i ta sama gramatyka co nasluch w domu; kazdy telefon ma wlasny rozpoznawacz."""
+
+    def __init__(self, model, built: dict):
+        import vosk
+        self.map = built["map"]
+        self.rec = vosk.KaldiRecognizer(model, RATE, json.dumps(built["grammar"], ensure_ascii=False))
+
+    def feed(self, pcm: bytes) -> str | None:
+        """Zwraca fraze kanoniczna, gdy padlo slowo budzace."""
+        if self.rec.AcceptWaveform(pcm):
+            heard = json.loads(self.rec.Result()).get("text", "")
+        else:
+            heard = json.loads(self.rec.PartialResult()).get("partial", "")
+        hit = wakewords.match(heard, self.map) if heard else None
+        if hit:
+            self.rec.Reset()
+        return hit
+
+    def reset(self):
+        self.rec.Reset()
+
+
 class VoiceListener(threading.Thread):
     """Ciagly nasluch: slowo budzace (gramatyka Vosk, warianty z wake.py) -> polecenie (pelny slownik)."""
 
@@ -114,6 +170,8 @@ class VoiceListener(threading.Thread):
         self.muted = False
         self.problem = ""
         self.report: dict = {"active": {}, "missing": [], "device": ""}
+        self.model = None          # zaladowany model Vosk - korzysta z niego tez nasluch z telefonu (StreamWake)
+        self.built: dict = {}
         self._halt = threading.Event()
         self._ptt = threading.Event()
 
@@ -136,13 +194,7 @@ class VoiceListener(threading.Thread):
         self._halt.set()
 
     def _wake_setup(self, model) -> dict:
-        """Gramatyka ze slow, ktore model zna (Mochi -> moczi/moczy/...)."""
-        def has_word(w: str) -> bool:
-            try:
-                return model.vosk_model_find_word(w) >= 0
-            except Exception:  # noqa: BLE001  (starszy vosk bez find_word - zakladamy, ze jest)
-                return True
-        built = wakewords.build(self.wake_words, has_word)
+        built = wake_grammar(model, self.wake_words)
         self.report.update(active=built["active"], missing=built["missing"])
         for m in built["missing"]:
             log.warning("Slowo budzace '%s' nie da sie rozpoznac: brak w slowniku modelu Vosk", m)
@@ -163,6 +215,7 @@ class VoiceListener(threading.Thread):
         vosk.SetLogLevel(-1)
         model = vosk.Model(self.cfg["model_dir"])
         built = self._wake_setup(model)
+        self.model, self.built = model, built
         grammar = json.dumps(built["grammar"], ensure_ascii=False)
         wake = vosk.KaldiRecognizer(model, RATE, grammar)
         audio: queue.Queue[bytes] = queue.Queue(maxsize=200)

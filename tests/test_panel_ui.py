@@ -30,6 +30,34 @@ def ok(cond, msg):
     N += 1
 
 
+# Rozpoznawanie i synteza mowy w telefonie (Google) - atrapy sterowane z testu (window.__srScript)
+PHONE_VOICE_MOCK = """
+window.__said = []; window.__sr = []; window.__srScript = [];
+class FakeSR {
+  constructor() { window.__sr.push(this); }
+  start() {
+    const sc = window.__srScript.shift() || {r: [], e: 'no-speech'};
+    setTimeout(() => {
+      this.onstart && this.onstart();
+      setTimeout(() => {
+        if (sc.r.length) {
+          const res = sc.r.map(([t, f]) => Object.assign([{transcript: t}], {isFinal: f}));
+          this.onresult && this.onresult({results: res});
+        }
+        if (sc.e) this.onerror && this.onerror({error: sc.e});
+        setTimeout(() => this.onend && this.onend(), 30);
+      }, 80);
+    }, 30);
+  }
+  stop() {} abort() {}
+}
+window.SpeechRecognition = window.webkitSpeechRecognition = FakeSR;
+Object.defineProperty(window, 'speechSynthesis', {value: {
+  speak(u) { if (u.text) { window.__said.push(u.text); setTimeout(() => u.onend && u.onend(), 60); } },
+  cancel() {}, getVoices() { return [{lang: 'pl-PL', name: 'Polski'}]; }, onvoiceschanged: null}});
+"""
+
+
 async def setLightsOn(h, on):
     for e in h.devices.entities():
         if e["kind"] == "bulb":
@@ -40,7 +68,8 @@ async def main():
     h, runner, d = await panel_demo.start(18620, days=3)
     url = "http://127.0.0.1:18620/"
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
+        b = await p.chromium.launch(executable_path=CHROME, args=["--no-sandbox", "--use-fake-ui-for-media-stream",
+                                                                   "--use-fake-device-for-media-stream"])
         pg = await b.new_page(viewport={"width": 1366, "height": 768}, has_touch=True)
         errs = []
         pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
@@ -591,8 +620,36 @@ async def main():
         await pg.click("#modal [data-close]")
 
         # widok prosty na telefonie
-        ph = await b.new_page(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
+        phctx = await b.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
+        await phctx.grant_permissions(["microphone"], origin="http://127.0.0.1:18620")
+        await phctx.add_init_script(PHONE_VOICE_MOCK)
+        ph = await phctx.new_page()
         ph.on("pageerror", lambda e: errs.append("telefon: " + str(e)))
+        # DomHub: atrapa wykrywacza slowa budzacego - "slyszy" Hej Mochi po 1 s dzwieku z mikrofonu telefonu
+        wake_log = {"bytes": 0, "resets": 0, "wakes": 0}
+
+        class FakeWake:
+            def __init__(self):
+                self.n = 0
+
+            def feed(self, pcm):
+                wake_log["bytes"] += len(pcm)
+                self.n += len(pcm)
+                if self.n >= 32000:
+                    self.n = 0
+                    wake_log["wakes"] += 1
+                    return "hej mochi"
+                return None
+
+            def reset(self):
+                self.n = 0
+                wake_log["resets"] += 1
+
+        async def fake_phone_wake():
+            return FakeWake()
+        h.phone_wake = fake_phone_wake
+        sent = []
+        ph.on("request", lambda rq: sent.append((rq.url, rq.post_data)) if "/api/command" in rq.url or "/api/tts" in rq.url else None)
         await ph.goto(f"http://127.0.0.1:18620/?view=simple")
         await ph.wait_for_selector(".mb-card")
         ok(await ph.evaluate("document.documentElement.scrollWidth") <= 392, "bez przewijania w bok")
@@ -607,10 +664,82 @@ async def main():
         await ph.click("#mb-send")
         await ph.wait_for_function("document.querySelector('#mb-reply').innerText.length > 5 && !document.querySelector('#mb-reply').innerText.includes('Myślę')", timeout=10000)
         ok("zgaś światło" in await ph.inner_text("#mb-reply"), "telefon: polecenie do asystenta")
+        ok(await ph.evaluate("window.__said.length") == 1, ("telefon: odpowiedz przeczytana na telefonie", await ph.evaluate("[window.__said, document.querySelector('#mb-reply').innerText, typeof speechSynthesis.speak, localStorage.getItem('domhub.mb')]")))
+        ok(json.loads(sent[-1][1])["speak"] is False, "domyslnie bez mowienia w domu")
+
+        # wpisane z wolaniem: "Hej Mochi, ..." -> do asystenta samo pytanie
+        await ph.fill("#mb-q", "Hej Mochi, która godzina?")
+        await ph.press("#mb-q", "Enter")
+        await ph.wait_for_function("window.__said.length >= 2", timeout=10000)
+        ok(json.loads(sent[-1][1])["text"] == "która godzina?" and "Jest" in await ph.inner_text("#mb-reply"), "wolanie uciete z wpisanego pytania")
+
+        # mikrofon: najpierw samo "emoji" (= Hej Mochi), przerwa, potem pytanie - telefon czeka na pytanie
+        await ph.wait_for_function("document.querySelector('#mb-ask').dataset.v === 'idle'")
+        await ph.evaluate("window.__srScript = [{r: [['emoji', true]]}, {r: [], e: 'no-speech'}, {r: [['ile prądu', false], ['zużyłem dzisiaj', true]]}]")
+        await ph.click("#mb-mic")
+        try:
+            await ph.wait_for_function("window.__said.length >= 3", timeout=10000)
+        except Exception:
+            print("DEBUG", await ph.evaluate("[String(window.SpeechRecognition).slice(0,40), document.querySelector('#mb-mic').hidden, document.querySelector('#mb-mic').onclick === null, window.__said, window.__sr.length, document.querySelector('#mb-ask').dataset.v, document.querySelector('#mb-live').innerText, document.querySelector('#mb-reply').innerText, window.__srScript]"), sent[-3:])
+            raise
+        ok(await ph.evaluate("window.__sr.length") == 3, "po samym slowie budzacym i chwili ciszy slucha dalej (bez wysylania 'emoji')")
+        ok(json.loads(sent[-1][1])["text"] == "ile prądu zużyłem dzisiaj", ("pytanie bez 'emoji'", sent[-1]))
+        await ph.wait_for_function("document.querySelector('#mb-ask').dataset.v === 'idle'", timeout=3000)
+        ok(await ph.inner_text("#mb-live") == "" and await ph.inner_text("#mb-mic") == "🎤", "po odpowiedzi stan spoczynku")
+        # cisza po mikrofonie: komunikat, bez wysylania
+        n_cmd = len([x for x in sent if "/api/command" in x[0]])
+        await ph.wait_for_function("document.querySelector('#mb-ask').dataset.v === 'idle'")
+        await ph.evaluate("window.__srScript = [{r: [], e: 'no-speech'}, {r: [], e: 'no-speech'}, {r: [], e: 'no-speech'}]")
+        await ph.click("#mb-mic")
+        await ph.wait_for_function("document.querySelector('#mb-live').innerText.includes('Nie usłyszałem')", timeout=8000)
+        ok(len([x for x in sent if "/api/command" in x[0]]) == n_cmd, "cisza -> nic nie wyslane")
+
+        # nasluch "Hej Mochi": prawdziwy mikrofon (udawany w Chromium) -> PCM 16 kHz -> /ws/wake -> pytanie -> odpowiedz -> znowu nasluch
+        await ph.wait_for_function("document.querySelector('#mb-ask').dataset.v === 'idle'")
+        await ph.evaluate("window.__srScript = [{r: [['zapal światło', true]]}]")
+        n_said = await ph.evaluate("window.__said.length")
+        await ph.click("#mb-wake")
+        await ph.wait_for_function(f"window.__said.length > {n_said}", timeout=15000)
+        ok(wake_log["wakes"] == 1 and wake_log["bytes"] >= 32000, ("dzwiek z telefonu dotarl i obudzil Mochi", wake_log))
+        ok(json.loads(sent[-1][1])["text"] == "zapal światło", "pytanie po slowie budzacym")
+        await ph.wait_for_function("document.querySelector('#mb-wake-st').innerText.includes('czekam')", timeout=8000)
+        await ph.wait_for_timeout(500)
+        ok(wake_log["resets"] >= 2 and await ph.get_attribute("#mb-wake", "aria-pressed") == "true", ("po odpowiedzi znowu nasluch", wake_log))
+        b0 = wake_log["bytes"]
+        await ph.wait_for_timeout(700)
+        ok(wake_log["bytes"] > b0, "mikrofon znowu wysyla dzwiek")
+        ok(await ph.evaluate("JSON.parse(localStorage.getItem('domhub.mb')).wake") is True, "nasluch zapamietany")
+        # wylaczenie: mikrofon zwolniony
+        await ph.click("#mb-wake")
+        await ph.wait_for_timeout(400)
+        b1 = wake_log["bytes"]
+        await ph.wait_for_timeout(700)
+        ok(wake_log["bytes"] == b1 and "wyłączony" in await ph.inner_text("#mb-wake-st"), "wylaczony nasluch nic nie wysyla")
+
+        # opcje: glos Mochi z DomHuba (WAV z /api/tts) i mowienie w domu
+        await ph.click(".mb-opts summary")
+        await ph.select_option("#mb-vsel", "hub")
+        await ph.check("#mb-home")
+        await ph.fill("#mb-q", "zapal światło")
+        await ph.click("#mb-send")
+        await ph.wait_for_function("document.querySelector('#mb-ask').dataset.v === 'idle' && !document.querySelector('#mb-reply').innerText.includes('Myślę')", timeout=10000)
+        await ph.wait_for_timeout(800)
+        ok(any("/api/tts" in u for u, _ in sent), "glos Mochi pobrany z DomHuba")
+        ok(json.loads([x for x in sent if "/api/command" in x[0]][-1][1])["speak"] is True, "'Mów też w domu' -> odpowiedz z glosnika w domu")
+        await ph.uncheck("#mb-tts")
+        n_said = await ph.evaluate("window.__said.length")
+        n_tts = len([x for x in sent if "/api/tts" in x[0]])
+        await ph.fill("#mb-q", "która godzina")
+        await ph.click("#mb-send")
+        await ph.wait_for_timeout(1200)
+        ok(await ph.evaluate("window.__said.length") == n_said and len([x for x in sent if "/api/tts" in x[0]]) == n_tts, "czytanie wylaczone -> cisza")
+        if SHOTS:
+            await ph.screenshot(path=str(SHOTS / "telefon-mochi.png"), full_page=True)
         await ph.click("#mb-full")
         await ph.wait_for_selector(".mod")
         ok(await ph.evaluate("localStorage.getItem('domhub.view')") == "full" and not await ph.locator("#mobile").count(), "przejscie do pelnego panelu")
         await ph.close()
+        await phctx.close()
 
         ok(not errs, f"bledy w konsoli: {errs}")
         await b.close()

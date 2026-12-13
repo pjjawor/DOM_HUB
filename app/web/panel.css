@@ -769,3 +769,28 @@ body.mobile { height: auto; overflow: visible; }
 .info-box.small { font-size: 14px; }
 .qr-img svg path { fill: #000 !important; stroke: none !important; }
 .qr-img svg rect { fill: #fff !important; stroke: none !important; }
+/* Mochi na telefonie: nasluch "Hej Mochi", stan rozmowy, ustawienia glosu */
+.mb-wake { width: 100%; display: flex; align-items: center; gap: 12px; background: var(--card2); border: 1px solid var(--line); border-radius: 14px;
+  padding: 10px 12px; margin-bottom: 10px; color: var(--text); font: inherit; text-align: left; }
+.mb-wake .mb-ear { font-size: 26px; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--bg2); flex: none; }
+.mb-wake .mb-wake-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.mb-wake .mb-wake-t b { font-size: 16px; }
+.mb-wake .mb-wake-t small { color: var(--muted); font-size: 13px; }
+.mb-wake[aria-pressed="true"] { border-color: var(--teal); }
+.mb-wake[aria-pressed="true"] .mb-ear { background: color-mix(in srgb, var(--teal) 30%, transparent); animation: mb-pulse 2.4s ease-in-out infinite; }
+.mb-ask[data-v="listening"] .mb-wake .mb-ear { background: var(--red); animation: mb-pulse .9s ease-in-out infinite; }
+@keyframes mb-pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--teal) 45%, transparent); } 50% { box-shadow: 0 0 0 8px transparent; } }
+.mb-live { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--bg2); color: var(--text); font-size: 16px; }
+.mb-ask[data-v="listening"] .mb-live { border-left: 4px solid var(--red); }
+.mb-ask[data-v="thinking"] .mb-live { border-left: 4px solid var(--amber); }
+.mb-ask[data-v="speaking"] .mb-live { border-left: 4px solid var(--teal); cursor: pointer; }
+.mb-opts { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
+.mb-opts summary { color: var(--muted); font-size: 15px; padding: 6px 0; cursor: pointer; }
+.mb-opt { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; }
+.mb-opt input[type=checkbox] { width: 22px; height: 22px; margin-top: 2px; flex: none; accent-color: var(--teal); }
+.mb-opt span { display: flex; flex-direction: column; flex: 1; }
+.mb-opt span b { font-size: 15px; font-weight: 600; }
+.mb-opt small { color: var(--muted); font-size: 13px; }
+.mb-opt.sel { align-items: center; padding-left: 32px; }
+.mb-opt select { flex: 1; min-width: 0; max-width: 100%; background: var(--bg2); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 8px; font: inherit; font-size: 15px; }
+.mb-note { color: var(--dim); font-size: 12.5px; line-height: 1.4; margin: 6px 0 0; }

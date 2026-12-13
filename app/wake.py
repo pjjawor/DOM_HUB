@@ -91,3 +91,30 @@ def match(heard: str, mapping: dict) -> str | None:
             if words[i:i + len(vw)] == vw:
                 return canon
     return None
+
+
+# Poczatek polecenia, ktory jest tylko wolaniem Mochi. Rozpoznawanie mowy w telefonie (Google) zapisuje
+# "hej mochi" roznie: "Hej Moczi", "hey mochi", a czesto "emoji". Ucinamy to, zanim tekst trafi do asystenta.
+_SEP = r"(?=$|[\s,.!?:;])[\s,.!?:;]*"
+_LEAD = re.compile(r"^\s*(?:(?:hej|hey|hejka|ej|hi|hello|halo)[\s,.!?]*)?"
+                   r"(?:mochi|mocchi|moczi|moczy|mocy|moci|moji|mochy|moshi|mohi|motchi|mo chi)" + _SEP, re.I)
+_MISHEARD = re.compile(r"^\s*(?:emoji|emotki|emocji|emoci|emotji)" + _SEP, re.I)
+
+
+def strip_wake(text: str, phrases=()) -> str:
+    """'Hej Mochi, zgaś światło' -> 'zgaś światło'; samo 'emoji' -> ''. Reszta tekstu bez zmian."""
+    t = str(text or "").strip()
+    own = []
+    for p in phrases or ():
+        words = normalize(str(p)).split()
+        if words:
+            own.append(re.compile(r"^\s*" + r"[\s,.!?]+".join(re.escape(w) for w in words) + _SEP, re.I))
+    prev = None
+    while t and t != prev:
+        prev = t
+        t = _MISHEARD.sub("", t)
+        t = _LEAD.sub("", t)
+        for rx in own:
+            t = rx.sub("", t)
+        t = t.strip()
+    return t

@@ -70,6 +70,11 @@ async def main():
         # 127.0.0.1 jest zawsze dozwolony (loopback), nawet gdy allow ma tylko 10/8
         async with s.get(R + "/api/state") as r:
             ok(r.status == 401 and (await r.json())["login"], "port zdalny wymaga logowania")
+        try:
+            async with s.ws_connect(R + "/ws/wake"):
+                ok(False, "nasluch telefonu bez logowania")
+        except WSServerHandshakeError as e:
+            ok(e.status == 401, "nasluch telefonu (mikrofon) wymaga logowania")
         async with s.get(R + "/", allow_redirects=False) as r:
             ok(r.status == 302 and r.headers["Location"] == "/login", "strona -> /login")
         async with s.get(R + "/login") as r:
@@ -108,6 +113,14 @@ async def main():
         async with s.ws_connect(R + "/ws", headers=O) as ws:
             msg = await ws.receive(timeout=5)
             ok("devices" in json.loads(msg.data), "WebSocket po zalogowaniu")
+        try:
+            async with s.ws_connect(R + "/ws/wake", headers={"Origin": "https://zla.strona"}):
+                ok(False, "nasluch telefonu z obcej strony")
+        except WSServerHandshakeError as e:
+            ok(e.status == 403, "nasluch telefonu (mikrofon) z obcej strony odrzucony")
+        async with s.ws_connect(R + "/ws/wake", headers=O) as ws:
+            m = await ws.receive_json(timeout=5)
+            ok(m["ev"] in ("ready", "error"), "nasluch telefonu po zalogowaniu")
         # zapamietana przegladarka: termin od OSTATNIEGO uzycia - bliski koniec sam sie przedluza, z nowym ciasteczkiem
         rec = next(iter(h.remote.sessions.data.values()))
         rec["expires"] = int(time.time()) + 3 * 86400

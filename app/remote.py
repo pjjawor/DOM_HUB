@@ -257,7 +257,7 @@ class Remote:
             public = any(path == p or (p.endswith("/") and path.startswith(p)) for p in PUBLIC)
             user = None if public else remote.who(request)
             if not public and not user:
-                if path.startswith("/api/") or path == "/ws":
+                if path.startswith("/api/") or path == "/ws" or path.startswith("/ws/"):
                     resp = web.json_response({"ok": False, "error": "wymagane logowanie", "login": True}, status=401)
                 else:
                     resp = web.HTTPFound("/login")
@@ -266,7 +266,7 @@ class Remote:
                     raise resp
                 return resp
             cookie_auth = user and user["kind"] == "session"
-            if (cookie_auth and (request.method not in ("GET", "HEAD", "OPTIONS") or path == "/ws")
+            if (cookie_auth and (request.method not in ("GET", "HEAD", "OPTIONS") or path == "/ws" or path.startswith("/ws/"))
                     and not same_origin(request)):
                 log.warning("Odrzucono %s %s: obcy Origin", request.method, path)
                 raise web.HTTPForbidden(text="DomHub: zapytanie z innej strony (Origin).")

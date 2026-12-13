@@ -773,6 +773,9 @@ class Hub:
         self.backlight = Backlight()
         self.speaker = Speaker(cfg["voice"])
         self.listener: VoiceListener | None = None
+        self.phone_wakes: set = set()          # telefony nasluchujace slowa budzacego (/ws/wake)
+        self._phone_model = None               # model Vosk dla telefonow, gdy nasluch w domu wylaczony
+        self._phone_lock = asyncio.Lock()
         self.ws: set[web.WebSocketResponse] = set()
         self.voice = {"state": "off", "heard": "", "said": "", "error": ""}
         self.history: list[dict] = []
@@ -1623,7 +1626,43 @@ class Hub:
             self.voice.update(state="off", error=lis.problem)
             log.warning("Glos wylaczony: %s", lis.problem)
 
+    def wake_words(self) -> list[str]:
+        return [wake.canonical(w) for w in self.cfg["voice"].get("wake_words", []) if str(w).strip()]
+
+    async def phone_wake(self):
+        """Wykrywacz slowa budzacego dla dzwieku z telefonu: ten sam model Vosk i te same slowa co w domu.
+        RuntimeError z opisem po polsku, gdy sie nie da (pokazywany na telefonie)."""
+        import speech
+        lis = self.listener
+        if lis is not None and getattr(lis, "model", None) is not None and lis.built:
+            model, built = lis.model, lis.built
+        else:
+            async with self._phone_lock:
+                if self._phone_model is None:
+                    mdir = str(self.cfg["voice"].get("model_dir", ""))
+                    if not Path(mdir).is_dir():
+                        raise RuntimeError("Na DomHubie nie ma modelu rozpoznawania mowy (Vosk). "
+                                           "Zainstaluje go: sudo ./install.sh")
+                    words = self.wake_words()
+
+                    def load():
+                        import vosk
+                        vosk.SetLogLevel(-1)
+                        m = vosk.Model(mdir)
+                        return m, speech.wake_grammar(m, words)
+                    try:
+                        self._phone_model = await asyncio.get_running_loop().run_in_executor(None, load)
+                    except ImportError as exc:
+                        raise RuntimeError("Na DomHubie brakuje biblioteki vosk (rozpoznawanie mowy). "
+                                           "Zainstaluje ja: sudo ./install.sh") from exc
+                model, built = self._phone_model
+        if not built.get("map"):
+            raise RuntimeError("Żadnego słowa budzącego nie ma w słowniku rozpoznawania mowy. "
+                               "Wybierz inne w Ustawieniach → Głos i mikrofon.")
+        return speech.StreamWake(model, built)
+
     async def restart_listener(self):
+        self._phone_model = None               # nowe slowa budzace -> telefony zbuduja gramatyke od nowa
         old = self.listener
         if old:
             old.stop()
@@ -1879,8 +1918,74 @@ def make_app(hub: Hub) -> web.Application:
     @r.post("/api/command")
     async def command(request):
         body = await request.json()
-        reply = await hub.handle_text(body.get("text", ""), speak=bool(body.get("speak", True)))
-        return web.json_response({"reply": reply})
+        raw = str(body.get("text", ""))[:500]
+        text = wake.strip_wake(raw, hub.wake_words())       # "Hej Mochi, zgas swiatlo" / "emoji ..." -> samo polecenie
+        if raw.strip() and not text:
+            return web.json_response({"reply": "Słucham? Powiedz albo wpisz, co mam zrobić.", "wake_only": True})
+        reply = await hub.handle_text(text, speak=bool(body.get("speak", True)))
+        return web.json_response({"reply": reply, "heard": text})
+
+    @r.get("/api/tts")
+    async def tts(request):
+        # glos Mochi (Piper z DomHuba) jako WAV - odpowiedz czytana na telefonie
+        text = request.query.get("text", "").strip()[:500]
+        if not text:
+            return web.json_response({"ok": False, "error": "pusty tekst"}, status=400)
+        try:
+            data = await hub.speaker.synth(text)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Synteza dla telefonu: %s", exc)
+            data = None
+        if not data:
+            return web.json_response({"ok": False, "error": "mowa na DomHubie wyłączona"}, status=503)
+        return web.Response(body=data, content_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+    @r.get("/ws/wake")
+    async def ws_wake(request):
+        """Telefon przysyla dzwiek z mikrofonu (PCM 16 kHz int16, porcje po ~100 ms), DomHub szuka w nim
+        slowa budzacego i odpisuje {"ev":"wake"}. Pytanie rozpoznaje juz telefon. Tekst: {"op":"pause"|"resume"}."""
+        ws = web.WebSocketResponse(heartbeat=30, max_msg_size=1 << 16)
+        await ws.prepare(request)
+        if len(hub.phone_wakes) >= 3:
+            await ws.send_json({"ev": "error", "error": "Nasłuchuje już 3 telefony – to najwięcej naraz."})
+            await ws.close()
+            return ws
+        try:
+            det = await hub.phone_wake()
+        except RuntimeError as exc:
+            await ws.send_json({"ev": "error", "error": str(exc)})
+            await ws.close()
+            return ws
+        hub.phone_wakes.add(ws)
+        loop = asyncio.get_running_loop()
+        paused = False
+        log.info("Telefon nasluchuje slowa budzacego (%d)", len(hub.phone_wakes))
+        try:
+            await ws.send_json({"ev": "ready", "words": hub.wake_words()})
+            async for msg in ws:
+                if msg.type == WSMsgType.BINARY:
+                    if paused or not msg.data or len(msg.data) % 2:
+                        continue
+                    heard = await loop.run_in_executor(None, det.feed, msg.data)
+                    if heard and not ws.closed:
+                        paused = True                    # do "resume": telefon slucha pytania i mowi odpowiedz
+                        log.info("Telefon: slowo budzace (%s)", heard)
+                        await ws.send_json({"ev": "wake", "phrase": heard})
+                elif msg.type == WSMsgType.TEXT:
+                    try:
+                        op = json.loads(msg.data).get("op")
+                    except (ValueError, AttributeError):
+                        continue
+                    if op == "pause":
+                        paused = True
+                    elif op == "resume":
+                        det.reset()
+                        paused = False
+                elif msg.type == WSMsgType.ERROR:
+                    break
+        finally:
+            hub.phone_wakes.discard(ws)
+        return ws
 
     @r.post("/api/say")
     async def say(request):

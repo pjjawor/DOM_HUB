@@ -16,6 +16,13 @@ class Speaker:
     async def say(self, t): pass
     async def beep(self): pass
 
+    async def synth(self, t):          # glos Mochi dla telefonu: 0,3 s ciszy w WAV
+        import io, wave
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(b"\0\0" * 4800)
+        return buf.getvalue()
+
 
 speech.Speaker, speech.VoiceListener = Speaker, object
 sys.modules["speech"] = speech

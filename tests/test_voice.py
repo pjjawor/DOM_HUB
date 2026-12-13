@@ -54,6 +54,17 @@ ok(wake.match("ile mocy", m) is None and wake.match("hej", m) is None and wake.m
    "bez budzenia od pojedynczych slow")
 ok(wake.match("Hej, domu!", m) == "hej domu", "interpunkcja i wielkie litery")
 
+print("wolanie Mochi na poczatku polecenia (telefon: rozpoznawanie mowy Google)")
+W = ["hej mochi", "hej domu"]
+for heard, want in [("emoji Ile prądu Zużyłem", "Ile prądu Zużyłem"), ("Hej Mochi, zgaś światło", "zgaś światło"),
+                    ("hey moczi która godzina", "która godzina"), ("Mochi! włącz lampę", "włącz lampę"),
+                    ("Hej, Mochi. Hej Mochi zgaś", "zgaś"), ("hej domu, zapal", "zapal"), ("hej moczy", ""), ("emoji", ""),
+                    ("Moc teraz", "Moc teraz"), ("emotikony w telefonie", "emotikony w telefonie"),
+                    ("ile prądu zużył komputer", "ile prądu zużył komputer"), ("hej, zgaś światło", "hej, zgaś światło")]:
+    ok(wake.strip_wake(heard, W) == want, f"{heard!r} -> {wake.strip_wake(heard, W)!r}")
+ok(wake.strip_wake("komputer zgaś", ["komputer"]) == "zgaś" and wake.strip_wake("komputer zgaś", W) == "komputer zgaś",
+   "wlasne slowo budzace ucinane tylko, gdy jest ustawione")
+
 print("mikrofon i glosnik")
 devs = [{"name": "default", "max_input_channels": 32}, {"name": "pipewire", "max_input_channels": 64},
         {"name": "HDA Intel PCH: ALC283 Analog (hw:0,0)", "max_input_channels": 2},
@@ -167,6 +178,11 @@ ok([e for e, _ in events][:3] == ["ready", "wake", "command"] and events[2][1] =
 ok(GRAMMARS[0] == ["hej moczy", "hej mocy", "hej domu", "[unk]"], GRAMMARS[0])
 ok(FakeStream.OPENED[0] == "Jabra SPEAK 410 USB" and lis.report["device"] == "Jabra SPEAK 410 USB", "nasluch na mikrofonie USB")
 ok(lis.report["active"]["hej mochi"] == ["hej moczy", "hej mocy"] and lis.report["missing"] == ["hej zzzq"], lis.report)
+ok(isinstance(lis.model, FakeModel) and lis.built["map"]["hej moczy"] == "hej mochi", "model Vosk dostepny dla telefonow")
+SCRIPT.update(wake=["", "ile mocy", "hej moczy", "hej moczy"])
+sw = speech.StreamWake(lis.model, lis.built)
+ok([sw.feed(b"\0" * 3200) for _ in range(3)] == [None, None, "hej mochi"], "telefon: slowo budzace w strumieniu PCM")
+ok(GRAMMARS[-1] == GRAMMARS[0], "telefon: ta sama gramatyka co w domu")
 SCRIPT.update(wake=["ile mocy", "hej", "", ""], cmd=["nie powinno"])
 events.clear()
 lis2 = speech.VoiceListener({"model_dir": str(tmp), "wake_words": ["hej mochi"], "input_device": ""},
@@ -203,6 +219,58 @@ async def api_test():
         async with cs.get(base + "/api/state") as r:
             s = await r.json()
         ok(s["wake_words"] == [], "nasluch wylaczony -> brak podpowiedzi slowa budzacego")
+
+        # telefon: /ws/wake na modelu z dysku (nasluch w domu wylaczony), atrapa vosk
+        async with cs.ws_connect(base + "/ws/wake") as ws:
+            m = await ws.receive_json(timeout=5)
+            ok(m == {"ev": "error", "error": m.get("error")} and "modelu" in m["error"], f"bez modelu: czytelny blad {m}")
+        h.cfg["voice"]["model_dir"] = str(tmp)
+        h._phone_model = None
+        SCRIPT.update(wake=["", "hej moczy", "hej moczy"])
+        async with cs.ws_connect(base + "/ws/wake") as ws:
+            m = await ws.receive_json(timeout=5)
+            ok(m["ev"] == "ready" and m["words"] == ["hej mochi", "komputer"], m)
+            await ws.send_bytes(b"\0" * 3201)                 # nieparzysta dlugosc -> pominiete
+            await ws.send_bytes(b"\0" * 3200)
+            await ws.send_bytes(b"\0" * 3200)
+            m = await ws.receive_json(timeout=5)
+            ok(m == {"ev": "wake", "phrase": "hej mochi"}, m)
+            ok(len(h.phone_wakes) == 1, "telefon zapisany na liscie nasluchujacych")
+            SCRIPT.update(wake=["hej moczy"])
+            await ws.send_bytes(b"\0" * 3200)                 # po budzeniu wstrzymane do "resume"
+            await asyncio.sleep(0.3)
+            ok(SCRIPT["wake"] == ["hej moczy"], "po slowie budzacym DomHub nie slucha, az telefon wznowi")
+            await ws.send_str(json.dumps({"op": "resume"}))
+            await ws.send_bytes(b"\0" * 3200)
+            m = await ws.receive_json(timeout=5)
+            ok(m["ev"] == "wake", "po wznowieniu znowu slucha")
+        await asyncio.sleep(0.2)
+        ok(not h.phone_wakes, "rozlaczony telefon usuniety z listy")
+        socks = [await cs.ws_connect(base + "/ws/wake") for _ in range(4)]
+        msgs = [await w.receive_json(timeout=5) for w in socks]
+        ok([x["ev"] for x in msgs] == ["ready", "ready", "ready", "error"], "najwyzej 3 telefony naraz")
+        for w in socks:
+            await w.close()
+        # polecenie: wolanie Mochi uciete przed asystentem
+        said = []
+        orig = h.handle_text
+
+        async def spy(text, speak=True):
+            said.append((text, speak))
+            return "ok"
+        h.handle_text = spy
+        async with cs.post(base + "/api/command", json={"text": "emoji Ile prądu Zużyłem", "speak": False}) as r:
+            c = await r.json()
+        ok(said == [("Ile prądu Zużyłem", False)] and c["heard"] == "Ile prądu Zużyłem", f"'emoji ...' -> samo pytanie {said}")
+        async with cs.post(base + "/api/command", json={"text": "Hej Mochi"}) as r:
+            c = await r.json()
+        ok(c.get("wake_only") and "Słucham" in c["reply"] and len(said) == 1, "samo 'Hej Mochi' -> prosba o pytanie, bez asystenta")
+        h.handle_text = orig
+        # glos Mochi dla telefonu
+        async with cs.get(base + "/api/tts?text=" + "Dzień dobry") as r:
+            ok(r.status == 200 and r.content_type == "audio/wav" and (await r.read())[:4] == b"RIFF", "glos Mochi jako WAV")
+        async with cs.get(base + "/api/tts") as r:
+            ok(r.status == 400, "pusty tekst -> 400")
     await runner.cleanup()
 
 

@@ -63,3 +63,8 @@
   Sesja w tuya_app.json obok sejfu (600, nigdy na Dysk). TuyaCloud.sync bez hasla uzywa jej najpierw, przy bledzie
   zapasowo projekt z tuya_cloud_auto.json. Kod QR jako SVG z app/qrcodegen.py (Nayuki, MIT). Panel: openTuya w panel2.js
   (najpierw wybor drogi, QR wazny ok. 3 min, sam odswieza 3 razy). Test: tests/test_tuya_app.py (fake_tuya_app.py).
+- Mochi na telefonie (widok prosty, panel2.js mv*): nasluch "Hej Mochi" = mikrofon -> app/web/wake-worklet.js (PCM 16 kHz)
+  -> WebSocket /ws/wake -> Hub.phone_wake (speech.StreamWake: model i gramatyka z nasluchu w domu albo zaladowane osobno)
+  -> {"ev":"wake"} -> mikrofon zwolniony -> pytanie rozpoznaje przegladarka (Web Speech) -> /api/command -> odpowiedz
+  czytana na telefonie (speechSynthesis albo glos Mochi z /api/tts) -> "resume". wake.strip_wake (i wakeStrip w JS) ucina
+  "Hej Mochi"/"emoji" z poczatku polecenia. Ustawienia telefonu w localStorage domhub.mb. Dziala tylko przy otwartej stronie.

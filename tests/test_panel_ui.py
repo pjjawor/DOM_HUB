@@ -302,6 +302,9 @@ async def main():
                     await pg.click(f"#osk [data-k='{ch}']")
         await pg.click("#btn-settings")
         await pg.click("[data-m=tuya]")
+        await pg.wait_for_selector("[data-way=qr]")
+        ok("Zalecane" in await pg.inner_text("[data-way=qr]"), "najpierw wybor drogi: aplikacja (zalecana) albo projekt")
+        await pg.click("[data-way=vault]")
         await pg.wait_for_selector("[data-src=drive]")
         ok(await pg.locator(".tuya-src button:not([disabled])").count() == 3, "trzy zrodla danych chmury")
         if SHOTS: await pg.screenshot(path=str(SHOTS / "tuya-src.png"))
@@ -373,6 +376,50 @@ async def main():
         await pg.click("#tc-auto-off")
         await pg.wait_for_selector("#tc_pw")
         ok(not h.tuya.auto_ready() and "wyłączone" in await pg.inner_text("#modal-body"), "wylaczenie automatu")
+        await pg.click("#modal [data-close]")
+
+        # logowanie kodem QR z aplikacji (udawana chmura Tuya), potem szukanie bez hasla
+        from fake_tuya_app import FakeTuyaCloud
+        fake = FakeTuyaCloud()
+        h.tuya.app.http = fake
+        await pg.click("#btn-settings")
+        await pg.click("[data-m=tuya]")
+        await pg.wait_for_selector("#tc-goqr")
+        await pg.click("#tc-goqr")
+        await pg.wait_for_selector("#qr_code")
+        ok("Kod użytkownika" in await pg.inner_text("#modal-body"), "instrukcja: gdzie jest kod uzytkownika")
+        await pg.click("#qr-go")
+        await pg.wait_for_selector("#tuya-msg .err-box")
+        ok("Wpisz kod" in await pg.inner_text("#tuya-msg"), "bez kodu nie startuje")
+        await pg.fill("#qr_code", "zlyKOD99")
+        await pg.click("#qr-go")
+        await pg.wait_for_function("document.querySelector('#tuya-msg').innerText.includes('nie zna tego kodu')")
+        errs[:] = [e for e in errs if "status of 502" not in e]
+        await pg.fill("#qr_code", "abc123XY")
+        await pg.click("#qr-go")
+        await pg.wait_for_selector(".qr-img svg")
+        ok(await pg.locator(".qr-img svg path").count() == 1 and "Kod ważny" in await pg.inner_text("#qr-time"), "kod QR i odliczanie")
+        if SHOTS: await pg.screenshot(path=str(SHOTS / "tuya-qr.png"))
+        await pg.wait_for_timeout(3000)
+        ok(await pg.locator(".qr-img svg").count() == 1 and h.tuya.app.pending, "czeka na zeskanowanie")
+        fake.scanned = True
+        await pg.wait_for_selector("#modal-body .stat", timeout=25000)
+        txt = await pg.inner_text("#modal-body")
+        ok("Dodano 3" in txt and "Grzejnik" in txt and h.tuya.app.logged(), ("po zeskanowaniu: logowanie i dodanie urzadzen", txt))
+        if SHOTS: await pg.screenshot(path=str(SHOTS / "tuya-qr-result.png"))
+        await pg.click("#modal [data-close]")
+        await h.broadcast(); await pg.wait_for_timeout(300)
+        await pg.click("#btn-settings")
+        ok("automatycznie po sparowaniu" in await pg.inner_text("[data-m=tuya]"), "po logowaniu automat wlaczony")
+        await pg.click("[data-m=tuya]")
+        await pg.wait_for_selector("#tc-out")
+        txt = await pg.inner_text("#modal-body")
+        ok("piotr@example" in txt and "apigw.tuyaeu.com" in txt and await pg.locator("#tc_pw").count() == 0, ("widok konta aplikacji", txt))
+        if SHOTS: await pg.screenshot(path=str(SHOTS / "tuya-app.png"))
+        await pg.click("#tc-out")
+        await pg.click("#cf-yes")
+        await pg.wait_for_timeout(800)
+        ok(not h.tuya.app.logged() and "POST /v1.0/m/token/terminal/expire" in fake.calls, "wylogowanie z panelu")
         await pg.click("#modal [data-close]")
 
         # asystent: wybor dostawcy kafelkami, brak klucza widoczny
@@ -520,7 +567,7 @@ async def main():
         await pg.wait_for_selector("[data-mm-edit]")
         pres = json.loads((d / "panel.json").read_text(encoding="utf-8"))["presets"]
         ok(len(pres) == 1 and pres[0]["n"] == "Pełne ciepłe" and pres[0]["e"] == "🔥" and pres[0]["v"] == {"brightness": 100, "temp": 0, "on": True}, pres)
-        bulb_ids = [e["id"] for e in h.devices.entities() if e["kind"] == "bulb"]
+        bulb_ids = [e["id"] for e in h.devices.entities() if e["kind"] == "bulb" and e.get("device") != "bfLAMP"]  # bez zarowki z udawanej chmury (bez barwy)
         ok(all((h.prefs.get(i) or {}).get("default", {}).get("brightness") == 100 for i in bulb_ids), "domyslne dla wszystkich zarowek")
         lists = [m["config"].get("list") for pg_ in json.loads((d / "panel.json").read_text(encoding="utf-8"))["pages"] for m in pg_["modules"] if m["type"] in ("light", "scenes")]
         ok(lists and all(pres[0]["id"] in (x or []) for x in lists), ("tryb w szybkich trybach modulow", lists))

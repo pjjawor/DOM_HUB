@@ -8,7 +8,7 @@
 - Stan projektu, decyzje i architektura: plik 00-ustalenia-projektu.md w projekcie claude.ai
   "DomHub - Chromebook i zuzycie pradu". Kontrakt paczki do Apps Script: KOLEKTOR.md.
 - Zasady: Chromebook mierzy (parametry fizyczne), arkusz Google interpretuje (zlotowki). Bez dodatkowego serwera.
-- Przed commitem: python -I tests/test_energy.py && python -I tests/test_hub.py && python -I tests/test_devices_sp6.py && python -I tests/test_panel.py && python -I tests/test_assistant.py && python -I tests/test_remote.py && python -I tests/test_tuya_cloud.py && python -I tests/test_voice.py && python -I tests/test_discovery.py && python -I tests/test_kiosk.py && python -I tests/test_extras.py && python -I tests/test_panel_ui.py && sudo python3 -I tests/test_update_runner.py ; bash -n na skryptach.
+- Przed commitem: python -I tests/test_energy.py && python -I tests/test_hub.py && python -I tests/test_devices_sp6.py && python -I tests/test_panel.py && python -I tests/test_assistant.py && python -I tests/test_remote.py && python -I tests/test_tuya_cloud.py && python -I tests/test_tuya_app.py && python -I tests/test_voice.py && python -I tests/test_discovery.py && python -I tests/test_kiosk.py && python -I tests/test_extras.py && python -I tests/test_panel_ui.py && sudo python3 -I tests/test_update_runner.py ; bash -n na skryptach.
   Te same testy uruchamia GitHub Actions (.github/workflows/testy.yml) przy kazdym pushu.
 - Komunikaty i komentarze po polsku bez ogonkow w kodzie (konsola Chromebooka), interfejs panelu z ogonkami.
 - Mow wprost, co jest przetestowane, a co nie (prawdziwy sprzet: Chromebook Lenovo Yoga 11e, gniazdka Gosund SP6 Tuya 3.5).
@@ -58,3 +58,8 @@
   formuly wedlug regionu!), wykresy osobnym zapytaniem po formulach (inaczej gubia serie), SUMIFS w MAP, nie w ARRAYFORMULA.
   Odbudowa sama po zmianie PANEL_WERSJA albo liczby urzadzen (odbior.gs -> panelPoOdbiorze_). Stawki startowe z faktury
   ENEA G11 w P_CENNIK_START. Test: node tests/gas/test_gas.js (granice zakresow, formuly, kolejnosc zapytan).
+- Logowanie kodem QR z aplikacji Tuya (bez projektu iot.tuya.com): app/tuya_app.py - jak integracja Tuya w Home Assistant
+  (client id HA_..., schema haauthorize, apigw.iotbing.com; podpis i AES-GCM przeniesione z tuya-device-sharing-sdk).
+  Sesja w tuya_app.json obok sejfu (600, nigdy na Dysk). TuyaCloud.sync bez hasla uzywa jej najpierw, przy bledzie
+  zapasowo projekt z tuya_cloud_auto.json. Kod QR jako SVG z app/qrcodegen.py (Nayuki, MIT). Panel: openTuya w panel2.js
+  (najpierw wybor drogi, QR wazny ok. 3 min, sam odswieza 3 razy). Test: tests/test_tuya_app.py (fake_tuya_app.py).

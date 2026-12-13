@@ -68,6 +68,7 @@ def fake_keys_call(payload):
 class FakeDevice:
     def __init__(self, dev_id, ip, key, version=3.5):
         self.id = dev_id
+        STATE.setdefault(dev_id, {"1": False})      # urzadzenie dodane w trakcie (np. z udawanej chmury)
     def set_socketTimeout(self, *a): pass
     def set_socketRetryLimit(self, *a): pass
     def set_socketPersistent(self, *a): pass

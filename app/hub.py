@@ -2055,6 +2055,35 @@ def make_app(hub: Hub) -> web.Application:
         res, err = await tuya_run(hub.tuya.set_auto, bool(body.get("on")), str(body.get("password") or ""))
         return err or web.json_response(res)
 
+    # --- logowanie aplikacja Tuya kodem QR (bez projektu iot.tuya.com) -------------
+    @r.post("/api/tuya/app/start")
+    async def tuya_app_start(request):
+        res, err = await tuya_run(hub.tuya.app_start, str((await body_of(request)).get("user_code") or ""))
+        return err or web.json_response(res)
+
+    @r.get("/api/tuya/app/poll")
+    async def tuya_app_poll(_):
+        res, err = await tuya_run(hub.tuya.app_poll)
+        if res and res.get("state") == "ok":
+            await hub.broadcast()           # tuya_auto w stanie panelu
+        return err or web.json_response(res)
+
+    @r.post("/api/tuya/app/cancel")
+    async def tuya_app_cancel(_):
+        return web.json_response(hub.tuya.app_cancel())
+
+    @r.post("/api/tuya/app/logout")
+    async def tuya_app_logout(_):
+        res, err = await tuya_run(hub.tuya.app_logout)
+        await hub.broadcast()
+        return err or web.json_response(res)
+
+    @r.post("/api/tuya/app/auto")
+    async def tuya_app_auto(request):
+        res, err = await tuya_run(hub.tuya.app_auto, bool((await body_of(request)).get("on")))
+        await hub.broadcast()
+        return err or web.json_response(res)
+
     @r.post("/api/tuya/sync")
     async def tuya_sync(request):
         res, err = await tuya_run(hub.tuya.sync, str((await body_of(request)).get("password") or ""))

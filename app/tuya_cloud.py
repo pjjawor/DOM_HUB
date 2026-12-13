@@ -283,6 +283,17 @@ def merge_devices(old: list[dict], cloud: list[dict], scan: dict[str, dict]) -> 
     return out, report
 
 
+def qr_svg(text: str, border: int = 3) -> str:
+    """Kod QR jako SVG (qrcodegen, Project Nayuki, MIT) - bez nowych paczek na Chromebooku."""
+    from qrcodegen import QrCode
+    qr = QrCode.encode_text(text, QrCode.Ecc.MEDIUM)
+    n = qr.get_size()
+    parts = [f"M{x + border},{y + border}h1v1h-1z" for y in range(n) for x in range(n) if qr.get_module(x, y)]
+    size = n + border * 2
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}" shape-rendering="crispEdges">'
+            f'<rect width="100%" height="100%" fill="#fff"/><path d="{" ".join(parts)}" fill="#000"/></svg>')
+
+
 def write_devices(path: Path, devices: list[dict]) -> None:
     if path.exists():
         bak = path.with_suffix(".json.bak")
@@ -308,6 +319,10 @@ class TuyaCloud:
         self.scan_seconds = int(tcfg.get("scan_seconds") or 10)
         self.keys = cfg.get("keys") or {}
         self.fetch, self.scan = fetch_cloud, scan_lan     # podmieniane w testach
+        # logowanie kodem QR z aplikacji (bez projektu iot.tuya.com): sesja obok sejfu, prawa 600
+        import tuya_app
+        self.app = tuya_app.TuyaApp(Path(tcfg.get("cloud_app") or self.vault_path.with_name("tuya_app.json")))
+        self.app_fetch = lambda old: self.app.fetch_devices(old)
         self.keys_call = self._keys_call
         self.fails: list[float] = []
         self.busy = False
@@ -369,7 +384,37 @@ class TuyaCloud:
             return None
 
     def auto_ready(self) -> bool:
+        if self.app.logged() and self.app.auto():
+            return True
         return bool(self.vault()) and self.auto_creds() is not None
+
+    # --- logowanie aplikacja Tuya (kod QR) ---------------------------------------------------
+    def _app(self, fn, *args) -> dict:
+        import tuya_app
+        try:
+            return fn(*args)
+        except tuya_app.TuyaAppError as exc:
+            raise TuyaCloudError(str(exc), {"input": "input", "busy": "busy"}.get(exc.code, "cloud")) from None
+
+    def app_start(self, user_code: str) -> dict:
+        res = self._app(self.app.start, user_code)
+        try:
+            res["svg"] = qr_svg(res["qr"])
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Kod QR jako obrazek: %s", exc)
+        return res
+
+    def app_poll(self) -> dict:
+        return self._app(self.app.poll)
+
+    def app_cancel(self) -> dict:
+        return self.app.cancel()
+
+    def app_logout(self) -> dict:
+        return self._app(self.app.logout)
+
+    def app_auto(self, on: bool) -> dict:
+        return self._app(self.app.set_auto, on)
 
     def _save_auto(self, creds: dict) -> None:
         self.auto_path.parent.mkdir(parents=True, exist_ok=True)
@@ -394,7 +439,8 @@ class TuyaCloud:
 
     def status(self) -> dict:
         v = self.vault()
-        return {"ok": True, "configured": bool(v), "auto": self.auto_ready(), "region": (v or {}).get("region", ""),
+        return {"ok": True, "configured": bool(v), "auto": self.auto_ready(), "app": self.app.status(),
+                "ready": bool(v) or self.app.logged(), "region": (v or {}).get("region", ""),
                 "region_name": REGIONS.get((v or {}).get("region", ""), ""),
                 "saved_at": (v or {}).get("saved_at", ""), "keys_sheet": self.keys_ready(),
                 "last_sync": self.last(), "busy": self.busy, "blocked_seconds": self.blocked(),
@@ -471,17 +517,20 @@ class TuyaCloud:
     # --- szukanie nowych urzadzen (blokujace: chmura, skan) -----------------------
     def sync(self, password: str) -> dict:
         blob = self.vault()
-        if not blob:
-            raise TuyaCloudError("Najpierw załóż sejf z danymi chmury Tuya.", "setup")
+        use_app = self.app.logged() and not password
+        if not blob and not use_app:
+            raise TuyaCloudError("Najpierw zaloguj się aplikacją Tuya (kod QR) albo załóż sejf z danymi projektu Tuya.", "setup")
         if self.busy:
             raise TuyaCloudError("Szukanie już trwa.", "busy")
         self.busy = True
         try:
-            # bez hasla tylko przy wlaczonym automatycznym dodawaniu (wtedy dane chmury sa na Chromebooku)
-            auto = None if password else self.auto_creds()
-            if auto is None and not password:
-                raise TuyaCloudError("Wpisz hasło sejfu (automatyczne dodawanie jest wyłączone).", "password")
-            creds = auto or check_creds(self._open(blob, password))
+            creds = None
+            if not use_app:
+                # bez hasla tylko przy wlaczonym automatycznym dodawaniu (wtedy dane chmury sa na Chromebooku)
+                auto = None if password else self.auto_creds()
+                if auto is None and not password:
+                    raise TuyaCloudError("Wpisz hasło sejfu (automatyczne dodawanie jest wyłączone).", "password")
+                creds = auto or check_creds(self._open(blob, password))
             old = []
             if self.devices_file.exists():
                 try:
@@ -489,7 +538,21 @@ class TuyaCloud:
                 except ValueError:
                     old = []
             old = [d for d in old if isinstance(d, dict)] if isinstance(old, list) else []
-            cloud = self.fetch(creds, old)
+            if use_app:
+                import tuya_app
+                try:
+                    cloud = self.app_fetch(old)
+                except tuya_app.TuyaAppError as exc:
+                    fallback = self.auto_creds() if blob else None    # projekt iot.tuya.com jako zapas
+                    if not fallback:
+                        raise TuyaCloudError(str(exc), "cloud") from None
+                    log.warning("Aplikacja Tuya: %s - szukam przez projekt iot.tuya.com", exc)
+                    cloud = self.fetch(fallback, old)
+                if not cloud:
+                    raise TuyaCloudError("Konto aplikacji Tuya nie ma urządzeń z kluczem lokalnym (Wi-Fi). "
+                                         "Czy urządzenie jest sparowane na tym samym koncie, którym się logowałeś?", "cloud")
+            else:
+                cloud = self.fetch(creds, old)
             if not cloud:
                 raise TuyaCloudError("Chmura Tuya nie zwróciła żadnych urządzeń. Czy konto aplikacji jest "
                                      "połączone z projektem (Devices → Link Tuya App Account)?", "cloud")

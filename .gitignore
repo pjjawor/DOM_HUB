@@ -5,6 +5,7 @@ tuya-raw.json
 snapshot.json
 tuya_cloud.enc
 tuya_cloud_auto.json
+tuya_app.json
 *.enc
 config.toml
 *.key

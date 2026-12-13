@@ -110,4 +110,140 @@ check(sx.ok && sx.sejf.ct === 'Tk9XWQ==' && D.files.filter((f) => f.name === 'se
   'jeden plik sejf.json z najnowszą zawartością');
 check(k.post({secret: 'inne', action: 'load'}).devices[0].id === 'bf11', 'sejf i .txt nie mylą się z kopiami kluczy');
 
+console.log('panel.gs (zadania Sheets API, budowa, odbudowa)');
+function sprawdzZadania(stan, req) {
+  // rozmiary zakladek po kolei, jak je widzi API: usuniete, dodane, dopisane kolumny
+  const rozm = {};
+  Object.keys(stan.arkusze).forEach((n) => { const a = stan.arkusze[n]; rozm[a.id] = {w: a.wiersze, k: a.kolumny, nazwa: n}; });
+  const bledy = [];
+  const zakres = (g, gdzie) => {
+    const r = rozm[g.sheetId];
+    if (!r) { bledy.push(gdzie + ': nieznana zakladka ' + g.sheetId); return; }
+    if ((g.endRowIndex || 0) > r.w || (g.endColumnIndex || 0) > r.k || (g.startRowIndex || 0) >= r.w || (g.startColumnIndex || 0) >= r.k)
+      bledy.push(gdzie + ': poza arkuszem ' + r.nazwa + ' ' + JSON.stringify(g) + ' (' + r.w + 'x' + r.k + ')');
+  };
+  const formuly = [];
+  const zbierz = (o) => { if (o && typeof o === 'object') { if (o.formulaValue) formuly.push(o.formulaValue); Object.values(o).forEach(zbierz); } };
+  req.forEach((q, i) => {
+    const typ = Object.keys(q)[0], v = q[typ], gdzie = '#' + i + ' ' + typ;
+    if (typ === 'deleteSheet') delete rozm[v.sheetId];
+    else if (typ === 'addSheet') rozm[v.properties.sheetId] = {w: v.properties.gridProperties.rowCount, k: v.properties.gridProperties.columnCount, nazwa: v.properties.title};
+    else if (typ === 'appendDimension') rozm[v.sheetId].k += v.length;
+    else if (typ === 'updateSpreadsheetProperties') bledy.push(gdzie + ': region tylko w osobnym zapytaniu');
+    else if (typ === 'updateCells') {
+      const r = rozm[v.start.sheetId];
+      if (!r) bledy.push(gdzie + ': nieznana zakladka');
+      else {
+        const szer = Math.max.apply(null, v.rows.map((x) => x.values.length));
+        if (v.start.rowIndex + v.rows.length > r.w || v.start.columnIndex + szer > r.k) bledy.push(gdzie + ': poza arkuszem ' + r.nazwa);
+      }
+    } else if (v.range) zakres(v.range, gdzie);
+    else if (typ === 'addConditionalFormatRule') v.rule.ranges.forEach((g) => zakres(g, gdzie));
+    else if (typ === 'addChart') {
+      zakres(v.chart.position.overlayPosition.anchorCell.sheetId !== undefined ?
+        {sheetId: v.chart.position.overlayPosition.anchorCell.sheetId, startRowIndex: v.chart.position.overlayPosition.anchorCell.rowIndex,
+         startColumnIndex: v.chart.position.overlayPosition.anchorCell.columnIndex} : {}, gdzie + ' kotwica');
+      JSON.stringify(v.chart.spec).replace(/\{"sheetId":\d+[^}]*\}/g, (m) => { zakres(JSON.parse(m), gdzie + ' zrodlo'); return m; });
+    }
+    zbierz(q);
+    if (v && typeof v.fields === 'string' && /[()]/.test(v.fields)) bledy.push(gdzie + ': nawias w fields');
+  });
+  const nazwy = new Set(Object.values(rozm).map((r) => r.nazwa));
+  formuly.forEach((f) => {
+    let d = 0, cyt = false;
+    for (const ch of f) { if (ch === '"') cyt = !cyt; if (!cyt) { if (ch === '(' || ch === '{') d++; if (ch === ')' || ch === '}') d--; } }
+    if (d !== 0 || cyt) bledy.push('nawiasy/cudzyslowy: ' + f.slice(0, 120));
+    for (const m of f.matchAll(/'([^']+)'!/g)) if (!nazwy.has(m[1])) bledy.push('zakladka w formule: ' + m[1]);
+    for (const m of f.matchAll(/(?<![\w'])([A-Za-zĄ-ż]+)!\$?[A-Z]/g)) if (!nazwy.has(m[1])) bledy.push('zakladka w formule: ' + m[1]);
+  });
+  return {bledy, rozm, formuly};
+}
+const STARY = {arkusze: {'Pulpit': {id: 0, wiersze: 60, kolumny: 12}, 'Godziny': {id: 11, wiersze: 2, kolumny: 12},
+  '5 minut': {id: 12, wiersze: 2, kolumny: 6}, 'Dni': {id: 13, wiersze: 800, kolumny: 3}, 'Miesiące': {id: 14, wiersze: 300, kolumny: 10},
+  'Urządzenia': {id: 15, wiersze: 30, kolumny: 7}, 'Cennik': {id: 16, wiersze: 30, kolumny: 6}, 'Info': {id: 17, wiersze: 30, kolumny: 2}},
+  cennikMoj: false, wybor: {}, urz: 3};
+const pg = loadGas([path.join(ROOT, 'sheets/odbior.gs'), path.join(ROOT, 'sheets/panel.gs')], nowyArkusz(), {DOMHUB_SECRET: 'tajne'});
+let zad = pg.ctx.panelZadania_(STARY);
+let wynik = sprawdzZadania(STARY, zad);
+check(wynik.bledy.length === 0, 'zadania dla starego arkusza: zakresy w granicach, formuly i zakladki poprawne ' + wynik.bledy.slice(0, 5).join(' | '));
+check(['Pulpit', 'Dni', 'Miesiące'].every((n) => zad.some((q) => q.deleteSheet && q.deleteSheet.sheetId === STARY.arkusze[n].id)),
+  'stare zakladki Pulpit, Dni, Miesiace usuniete');
+check(zad.some((q) => q.updateSheetProperties && q.updateSheetProperties.properties.title === 'Cennik (poprzedni)') &&
+  zad.some((q) => q.addSheet && q.addSheet.properties.title === 'Cennik'), 'cudzy Cennik zostaje jako "Cennik (poprzedni)", nowy ze stawkami z faktury');
+const cen = JSON.stringify(zad.filter((q) => q.updateCells && q.updateCells.start.sheetId === 7105));
+check([0.5485, 0.2456, 0.0332, 0.0073, 0.003, 19.92, 7.45, 17.18].every((x) => cen.includes(':' + x + '}')), 'stawki z faktury w cenniku');
+check(!/376|496|04\.09/.test(JSON.stringify(zad)), 'w publicznym repo bez zuzycia i kwoty z rachunku');
+check(zad.filter((q) => q.addChart).length === 10, 'wykresy: 5 na Pulpicie, 4 w Statystykach, 1 w Zestawieniu');
+check(zad.some((q) => q.addChart && q.addChart.chart.spec.basicChart && q.addChart.chart.spec.basicChart.series.length === 3 &&
+  q.addChart.chart.spec.basicChart.stackedType === 'STACKED'), 'wykres skumulowany ma serie dla 3 urzadzen');
+check(wynik.formuly.some((f) => f.includes('MAP(A2:A,LAMBDA(id')) && !wynik.formuly.some((f) => /ARRAYFORMULA\([^)]*SUMIFS/.test(f)),
+  'sumy urzadzen przez MAP (SUMIFS nie liczy w ARRAYFORMULA)');
+check(wynik.formuly.some((f) => f.includes('TO_PURE_NUMBER(')), 'moc co 5 minut grupowana po liczbie, nie po dacie');
+const MOJ = JSON.parse(JSON.stringify(STARY));
+delete MOJ.arkusze['Dni']; delete MOJ.arkusze['Miesiące'];
+Object.assign(MOJ.arkusze, {'Pulpit': {id: 7101, wiersze: 95, kolumny: 14}, 'Statystyki': {id: 7102, wiersze: 85, kolumny: 14},
+  'Zestawienie': {id: 7103, wiersze: 70, kolumny: 60}, 'Obliczenia': {id: 7104, wiersze: 330, kolumny: 110},
+  'Cennik': {id: 7105, wiersze: 40, kolumny: 20}, 'Cennik (poprzedni)': {id: 16, wiersze: 30, kolumny: 6}});
+MOJ.arkusze['Godziny'].kolumny = 15; MOJ.arkusze['Urządzenia'].kolumny = 17;
+MOJ.cennikMoj = true; MOJ.urz = 5; MOJ.wybor = {urz: 'PRALKA', okres: 'Tydzień', data: 46360};
+zad = pg.ctx.panelZadania_(MOJ);
+wynik = sprawdzZadania(MOJ, zad);
+check(wynik.bledy.length === 0, 'odbudowa: bez bledow ' + wynik.bledy.slice(0, 5).join(' | '));
+check(!zad.some((q) => q.addSheet && q.addSheet.properties.title === 'Cennik') && !zad.some((q) => q.deleteSheet && q.deleteSheet.sheetId === 7105),
+  'odbudowa nie rusza wlasnego Cennika (Twoje wiersze zostaja)');
+check(!zad.some((q) => q.appendDimension), 'kolumny pomocnicze juz sa: bez dopisywania');
+const wyb = JSON.stringify(zad.filter((q) => q.updateCells && q.updateCells.start.sheetId === 7102 && q.updateCells.start.rowIndex === 4));
+check(wyb.includes('PRALKA') && wyb.includes('Tydzień') && wyb.includes('46360'), 'wybor urzadzenia, okresu i daty zachowany');
+check(zad.some((q) => q.addChart && q.addChart.chart.spec.basicChart && q.addChart.chart.spec.basicChart.series.length === 5), '5 urzadzen = 5 serii');
+check(!pg.ctx.panelZadania_(Object.assign({}, MOJ, {urz: 0})).some((q) => q.addChart && q.addChart.chart.spec.basicChart &&
+  q.addChart.chart.spec.basicChart.stackedType), 'bez urzadzen nie ma pustych wykresow skumulowanych');
+
+// budowa przez Sheets API: kolejnosc zapytan, wykresy osobno, ponowienie wykresu bez serii
+const wywolania = [];
+let zepsuj = 0;
+const fetch = (url, o) => {
+  const body = JSON.parse(o.payload);
+  wywolania.push(body.requests);
+  if (zepsuj && wywolania.length === zepsuj) return {getResponseCode: () => 400, getContentText: () => '{"error":"zly"}'};
+  const replies = body.requests.map((q, i) => {
+    if (!q.addChart) return {};
+    const spec = JSON.parse(JSON.stringify(q.addChart.chart.spec));
+    if (wywolania.length === 3 && i === 0 && spec.basicChart) spec.basicChart.series = [];   // pierwszy wykres bez serii
+    return {addChart: {chart: {chartId: 1000 + i, spec: spec}}};
+  });
+  return {getResponseCode: () => 200, getContentText: () => JSON.stringify({replies})};
+};
+Object.assign(pg.ctx, {UrlFetchApp: {fetch}, ScriptApp: {getOAuthToken: () => 't'}});
+pg.ctx.SpreadsheetApp.openById = () => pg.ss;
+pg.ctx.Utilities.sleep = () => {};
+const PS = pg.ss.sheets;
+PS.forEach((s, i) => { s.id = 20 + i; });
+const props = {};
+pg.ctx.PropertiesService.getScriptProperties = () => ({getProperty: (k) => props[k] || null, setProperty: (k, v) => { props[k] = String(v); }});
+props.DOMHUB_SECRET = 'tajne';
+pg.ss.getSheetByName('Urządzenia').set(2, 1, 'tuya:a');
+pg.ctx.zbudujPanel();
+check(wywolania.length === 5, 'zapytania: region, zakladki, wykresy, ponowienie, region (' + wywolania.length + ')');
+check(wywolania[0][0].updateSpreadsheetProperties.properties.locale === 'en_US' &&
+  wywolania[4][0].updateSpreadsheetProperties.properties.locale === 'pl_PL', 'formuly czytane po angielsku, na koniec pl_PL');
+check(!wywolania[1].some((q) => q.addChart) && wywolania[2].every((q) => q.addChart), 'wykresy w osobnym zapytaniu po formulach');
+check(wywolania[3].length === 2 && wywolania[3][0].deleteEmbeddedObject.objectId === 1000 && wywolania[3][1].addChart, 'wykres bez serii dodany jeszcze raz');
+check(props.PANEL_STAN && props.PANEL_STAN.endsWith('|1') && String(pg.ss.getSheetByName('Info').get(10, 2)).startsWith('zbudowany'),
+  'odcisk panelu zapisany, informacja w Info');
+// odbior danych: ta sama wersja i liczba urzadzen -> bez przebudowy; nowe urzadzenie -> przebudowa
+wywolania.length = 0;
+let rr = pg.post({secret: 'tajne', batch: 'p1', hour: [], min: [], devices: [{id: 'tuya:a', nazwa: 'A'}]});
+check(rr.ok && wywolania.length === 0, 'paczka bez nowego urzadzenia nie przebudowuje panelu');
+rr = pg.post({secret: 'tajne', batch: 'p2', hour: [], min: [], devices: [{id: 'tuya:b', nazwa: 'B'}]});
+check(rr.ok && wywolania.length >= 4 && props.PANEL_STAN.endsWith('|2'), 'nowe urzadzenie -> panel przebudowany sam');
+// blad API: dane i tak potwierdzone, region przywrocony, blad w Info, bez petli
+wywolania.length = 0; zepsuj = 2;
+rr = pg.post({secret: 'tajne', batch: 'p3', hour: [], min: [], devices: [{id: 'tuya:c', nazwa: 'C'}]});
+check(rr.ok && rr.batch === 'p3', 'blad panelu nie blokuje potwierdzenia danych');
+check(wywolania.length === 3 && wywolania[2][0].updateSpreadsheetProperties.properties.locale === 'pl_PL', 'po bledzie region wraca na pl_PL');
+check(String(pg.ss.getSheetByName('Info').get(10, 2)).startsWith('BŁĄD') && props.PANEL_STAN.endsWith('|3'), 'blad zapisany w Info, bez ponawiania przy kazdej paczce');
+wywolania.length = 0; zepsuj = 0;
+pg.post({secret: 'tajne', batch: 'p4', hour: [], min: [], devices: []});
+check(wywolania.length === 0, 'kolejna paczka nie probuje znowu (menu "Odbuduj panel")');
+
 console.log(`\nWSZYSTKO OK: ${ok} sprawdzen`);

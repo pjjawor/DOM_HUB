@@ -8,9 +8,9 @@
  *            Adres konczacy sie na /exec wpisz jako sheet_url w config.toml.
  *
  * Kontrakt paczki: KOLEKTOR.md w repo pjjawor/DOM_HUB.
- * Skrypt tylko przyjmuje dane. Koszty i podsumowania licza formuly arkusza.
+ * Skrypt tylko przyjmuje dane. Koszty i podsumowania licza formuly arkusza (uklad zakladek: panel.gs).
  */
-var WERSJA = '2026-12-11';
+var WERSJA = '2026-12-13';
 var OKNO = 4000;            // ile ostatnich wierszy przeszukiwac przy nadpisywaniu (aktualizacje dotycza swiezych przedzialow)
 var ARKUSZ_GODZINY = 'Godziny';
 var ARKUSZ_MIN = '5 minut';
@@ -46,6 +46,11 @@ function doPost(e) {
     }));
     urzadzenia_(ss.getSheetByName(ARKUSZ_URZ), p.devices || []);
     info_(ss);
+    // panel.gs (jesli wklejony): odbudowa po nowej wersji skryptu albo nowym urzadzeniu. Blad panelu nie
+    // blokuje potwierdzenia danych (panelPoOdbiorze_ zapisuje go w zakladce Info).
+    if (typeof panelPoOdbiorze_ === 'function') {
+      try { panelPoOdbiorze_(ss); } catch (errPanel) { /* zapisane w Info przez panel */ }
+    }
     return json_({ok: true, batch: p.batch, hour: nh, min: nm});
   } catch (err) {
     return json_({ok: false, error: String(err && err.message || err)});

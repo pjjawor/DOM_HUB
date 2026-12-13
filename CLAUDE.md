@@ -53,3 +53,8 @@
 - Domyslne swiatlo: prefs[id].default (jasnosc/barwa/kolor) stosowane, gdy zarowka zapala sie samym "on" ze stanu off
   (DeviceManager.defaults); default_power -> takze po powrocie pradu (check_back/device_back). Wlasne tryby: panel.json
   -> presets (id "u_...", clean_presets), menu "Tryby i domyslne swiatla" w panel2.js (openLightModes/openPresetEdit).
+- Arkusz kosztow: uklad zakladek buduje sheets/panel.gs (Pulpit, Statystyki, Zestawienie, Cennik, Obliczenia; Godziny K-O,
+  Urzadzenia F-Q) zadaniami Sheets API przez UrlFetchApp. Formuly po angielsku: na czas budowy region en_US (API czyta
+  formuly wedlug regionu!), wykresy osobnym zapytaniem po formulach (inaczej gubia serie), SUMIFS w MAP, nie w ARRAYFORMULA.
+  Odbudowa sama po zmianie PANEL_WERSJA albo liczby urzadzen (odbior.gs -> panelPoOdbiorze_). Stawki startowe z faktury
+  ENEA G11 w P_CENNIK_START. Test: node tests/gas/test_gas.js (granice zakresow, formuly, kolejnosc zapytan).

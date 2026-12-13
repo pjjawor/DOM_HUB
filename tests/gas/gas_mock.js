@@ -39,6 +39,8 @@ class Sheet {
   get(r, c) { const v = this.data.get(this.key(r, c)); return v === undefined ? '' : v; }
   set(r, c, v) { if (v === '' || v === null || v === undefined) this.data.delete(this.key(r, c)); else this.data.set(this.key(r, c), v); }
   getRange(r, c, nr, nc) { this.calls++; return new Range(this, r, c, nr || 1, nc || 1); }
+  getName() { return this.name; }
+  getSheetId() { return this.id !== undefined ? this.id : 100 + this.name.length; }
   getMaxRows() { return this.rows; }
   getMaxColumns() { return this.cols; }
   getLastRow() { let m = 0; for (const k of this.data.keys()) m = Math.max(m, Number(k.split(':')[0])); return m; }
@@ -57,6 +59,7 @@ class Sheet {
 }
 
 function loadGas(file, sheets, props, extra) {
+  const files = Array.isArray(file) ? file : [file];
   const ss = {
     sheets,
     getId: () => 'ss1',
@@ -67,7 +70,7 @@ function loadGas(file, sheets, props, extra) {
   const ctx = {
     SpreadsheetApp: {getActiveSpreadsheet: () => ss, Direction: {UP: 'UP'}},
     LockService: {getScriptLock: () => ({tryLock: () => true, releaseLock: () => {}})},
-    PropertiesService: {getScriptProperties: () => ({getProperty: (k) => props[k] || null})},
+    PropertiesService: {getScriptProperties: () => ({getProperty: (k) => props[k] || null, setProperty: (k, v) => { props[k] = String(v); }})},
     ContentService: {MimeType: {JSON: 'json'}, createTextOutput: (t) => ({text: t, setMimeType() { return this; }})},
     Utilities: {
       parseDate: (s, tz, fmt) => { const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(s); if (!m) throw new Error('zly format'); return new Date(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00`); },
@@ -79,7 +82,7 @@ function loadGas(file, sheets, props, extra) {
   };
   Object.assign(ctx, extra || {});
   vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(file, 'utf8'), ctx, {filename: file});
+  files.forEach((f) => vm.runInContext(fs.readFileSync(f, 'utf8'), ctx, {filename: f}));
   return {ctx, ss, post: (body) => JSON.parse(ctx.doPost({postData: {contents: JSON.stringify(body)}}).text)};
 }
 

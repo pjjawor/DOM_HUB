@@ -11,18 +11,33 @@ Arkusze są już utworzone, zakładki i formuły są gotowe. Do zrobienia zostaj
 
 ## Zakładki arkusza „DomHub – zużycie prądu”
 
+Układ zakładek buduje skrypt [`panel.gs`](panel.gs). Wszystkie liczby to formuły arkusza, więc nowe urządzenie z DomHub pojawia się w listach i tabelach samo.
+
 | Zakładka | Zawartość | Kto wpisuje |
 |---|---|---|
-| Pulpit | ten i poprzedni miesiąc: kWh, koszt, opłaty stałe, średnia moc, prognoza; ranking urządzeń; stan (ostatnie dane, wiek stawek, zajęte komórki); wykres dzienny | formuły |
-| Godziny | jeden wiersz na urządzenie i godzinę; kolumny K (stawka) i L (koszt) liczą formuły z Cennika | skrypt + formuły |
-| 5 minut | przebieg mocy co 5 minut (moc średnia, maksymalna, czas pracy) | skrypt |
-| Dni | suma dzienna (QUERY), źródło wykresu | formuła |
-| Miesiące | miesiące × urządzenia oraz sumy miesięczne | formuły |
-| Urządzenia | lista urządzeń; kWh i koszt w tym miesiącu | skrypt + formuły |
-| Cennik | stawki z datą „Obowiązuje od”; **żółte pola do uzupełnienia z rachunku** | Ty |
-| Info | opis, licznik zajętych komórek, czas ostatniego odbioru | skrypt |
+| **Pulpit** | kafle: dziś, ten miesiąc, prognoza, poprzedni miesiąc, moc teraz, cena 1 kWh; wykresy: 30 dni (kWh i zł), udział urządzeń w kosztach, 12 miesięcy, dziś i wczoraj godzina po godzinie, 14 dni według urządzeń; ranking urządzeń w tym miesiącu | formuły |
+| **Statystyki** | wybór urządzenia (lista, także „Wszystkie urządzenia”), okresu (dzień, tydzień, miesiąc, rok) i daty; kafle, wykres okresu (kWh i zł), moc co 5 minut w wybranym dniu, typowy dzień (30 dni), 12 miesięcy, tabela szczegółów | Ty wybierasz z list, resztę formuły |
+| **Zestawienie** | miesiące × urządzenia (zł i kWh), lata × urządzenia, wykres kosztu miesięcznego według urządzeń | formuły |
+| **Cennik** | stawki z faktury z datą „Obowiązuje od”: ceny netto za kWh, opłaty miesięczne, VAT; kolumny „Cena 1 kWh brutto” i „Opłaty stałe brutto” liczą się same; obok sprawdzenie z ostatnią fakturą | Ty (żółte pola) |
+| Urządzenia | lista urządzeń (A–E skrypt odbioru) i podsumowania F–Q (dziś, miesiąc, poprzedni miesiąc, rok, od początku, średnia moc) | skrypt + formuły |
+| Godziny | jeden wiersz na urządzenie i godzinę; K stawka i L koszt (z Cennika obowiązującego w danym dniu), M dzień, N godzina, O miesiąc (pomocnicze do sum) | skrypt + formuły |
+| 5 minut | przebieg mocy co 5 minut | skrypt |
+| Obliczenia | parametry okresów i dane pod wykresy; nic tu nie trzeba zmieniać | formuły |
+| Info | licznik komórek, czas ostatniego odbioru, stan panelu (wiersze 9–10) | skrypt |
 
-Nowa stawka to nowy wiersz w Cenniku. Starych wierszy nie zmieniaj: każda godzina bierze stawkę obowiązującą w swoim dniu.
+Nowa stawka to nowy wiersz w Cenniku. Starych wierszy nie zmieniaj: każda godzina bierze stawkę obowiązującą w swoim dniu. Koszt urządzenia to zmierzone kWh × cena 1 kWh brutto (energia + opłaty zmienne + VAT). Opłaty stałe z rachunku nie zależą od zużycia, więc Pulpit pokazuje je osobno.
+
+Stary układ (zakładki Dni i Miesiące, poprzedni Pulpit) panel usuwa przy pierwszej budowie; wcześniejszy Cennik o innym układzie zostaje jako „Cennik (poprzedni)”.
+
+### Panel: wgranie i aktualizacja
+
+1. W **DomHub – zużycie prądu** otwórz **Rozszerzenia → Apps Script**.
+2. Wklej nowy [`odbior.gs`](odbior.gs) w miejsce starego (wywołuje panel po odebraniu danych).
+3. **Plik → + → Skrypt**, nazwa `panel`, wklej całe [`panel.gs`](panel.gs). Zapisz.
+4. Na górze wybierz funkcję **zbudujPanel** i kliknij **Uruchom**. Google zapyta o zgodę (nowe uprawnienie: połączenie z Sheets API). Budowa trwa kilkanaście sekund.
+5. Dopiero teraz **Wdróż → Zarządzaj wdrożeniami → ołówek → Nowa wersja → Wdróż**. Kolejność ma znaczenie: wdrożenie przed zgodą z punktu 4 zatrzymałoby odbiór danych do czasu jej udzielenia.
+
+Potem panel przebudowuje się sam: po nowej wersji `panel.gs` i gdy DomHub przyśle nowe urządzenie (dochodzi seria na wykresach). Ręcznie: menu **DomHub → Odbuduj panel**. Twój wybór w Statystykach i Twoje wiersze Cennika zostają. Błąd budowy nie blokuje odbioru danych; jego opis jest w zakładce Info.
 
 ## Wdrożenie (raz)
 
@@ -63,6 +78,8 @@ Po zapisaniu `hubctl sheet-setup` restartuje usługę. Pierwsze dane pojawią si
 
 ## Testy
 
-`tests/gas/test_gas.js` uruchamia oba skrypty na atrapie arkusza w Node. `tests/test_sheet_e2e.py` przepuszcza prawdziwy kolektor przez `odbior.gs`, robi kopię i przywrócenie kluczy przez `klucze.gs` i sprawdza `sheet-setup`. Oba testy chodzą w GitHub Actions.
+`tests/gas/test_gas.js` uruchamia skrypty na atrapie arkusza w Node (dla `panel.gs`: granice zakresów, formuły, kolejność zapytań do Sheets API, ponowienie wykresów, wywołanie z odbioru). `tests/test_sheet_e2e.py` przepuszcza prawdziwy kolektor przez `odbior.gs`, robi kopię i przywrócenie kluczy przez `klucze.gs` i sprawdza `sheet-setup`. Oba testy chodzą w GitHub Actions.
 
-**Nie przetestowano na prawdziwym Google:** zachowania na żywym arkuszu, limitów czasu Apps Script i autoryzacji. Atrapa odwzorowuje tylko używane metody.
+**Panel sprawdzony na żywym arkuszu Google** z danymi przykładowymi (3 urządzenia, 2,5 miesiąca): te same zadania Sheets API co w `panel.gs`, wyniki formuł porównane z niezależnym wyliczeniem. Na żywym arkuszu wyszły trzy rzeczy, które skrypt obsługuje: formuły w zapytaniu API czytane są według ustawień regionalnych (stąd en_US na czas budowy), SUMIFS nie liczy w ARRAYFORMULA (stąd MAP), wykres dodany razem z formułami traci serie (stąd osobne zapytanie i ponowienie).
+
+**Nie przetestowano na prawdziwym Google:** samego uruchomienia `panel.gs` w Apps Script (UrlFetchApp, token, zgoda), limitów czasu Apps Script i autoryzacji. Atrapa odwzorowuje tylko używane metody.

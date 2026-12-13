@@ -1,0 +1,149 @@
+"""Dodatki: koszty w zl z arkusza (Hub.refresh_costs na atrapie arkusza), zrodla wiadomosci (katalog, wlasne RSS,
+zapis w config.toml), pogoda godzinowa / slonce / powietrze, ustawienia zegara i Mochi na wygaszaczu."""
+import asyncio, json, sys, time
+from datetime import datetime
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+sys.path.insert(0, str(ROOT / "app"))
+import panel_demo  # noqa: E402
+import hub  # noqa: E402
+import news  # noqa: E402
+import tomllib  # noqa: E402
+from aiohttp import ClientSession  # noqa: E402
+
+N = 0
+
+
+def ok(cond, msg):
+    global N
+    if not cond:
+        raise AssertionError(msg)
+    N += 1
+
+
+# --- pogoda: pomocnicze -------------------------------------------------------------------------
+ok(hub._hm("2026-12-13T07:52") == "07:52" and hub._hm(None) == "", "godzina z ISO")
+ok(hub.aqi_label(15) == ("bardzo dobre", "#2fd16b") and hub.aqi_label(55)[0] == "umiarkowane" and hub.aqi_label(140)[0] == "skrajnie złe", "AQI")
+hourly = {"time": [f"2026-12-13T{h:02d}:00" for h in range(24)], "temperature_2m": [h / 2 for h in range(24)],
+          "precipitation_probability": [h for h in range(24)], "weather_code": [0] * 24, "is_day": [1 if 8 <= h < 16 else 0 for h in range(24)]}
+hs = hub.hours_from(hourly, "2026-12-13T14:45", 6)
+ok([x["h"] for x in hs] == ["14", "15", "16", "17", "18", "19"] and hs[0]["temp"] == 7 and hs[0]["icon"] == "☀️" and hs[2]["icon"] == "🌙",
+   ("prognoza od biezacej godziny, w nocy ksiezyc", hs))
+ok(hub.hours_from({}, None) == [] and len(hub.hours_from(hourly, "2026-12-13T23:10")) == 1, "brzegi prognozy")
+
+# --- wiadomosci: katalog i wlasne kanaly ----------------------------------------------------------
+ok(len(news.CATALOG) >= 12 and len({c["id"] for c in news.CATALOG}) == len(news.CATALOG), "katalog bez dubli")
+ok(all(c["url"].startswith(("http://", "https://")) for c in news.CATALOG), "adresy kanalow")
+legacy = {"feeds": [{"name": "epoznan.pl", "url": "https://epoznan.pl/rss"}]}
+ok(news.resolve_feeds(legacy) == legacy["feeds"], "stary config: dotychczasowe kanaly bez zmian")
+ok([f["name"] for f in news.resolve_feeds({"sources": ["tvn24", "nie-ma"], "custom": ["Blog|https://blog.pl/rss", "bez-adresu"]})]
+   == ["TVN24 – najnowsze", "Blog"], "wybor z katalogu + wlasny")
+ok(news.parse_custom(["https://x.pl/feed"])[0] == {"name": "x.pl", "url": "https://x.pl/feed"}, "wlasny bez nazwy")
+
+
+async def main():
+    h, runner, d = await panel_demo.start(18652, days=1)
+    api = "http://127.0.0.1:18652"
+    cfg_path = d / "config.toml"
+
+    # --- koszty: Hub pyta arkusz (akcja "koszt") o dzis, miesiac, poprzedni miesiac ---------------
+    calls = []
+
+    async def fake_cost(frm, to, uids):
+        calls.append((frm, to))
+        span = (to - frm) / 86400
+        return {"ok": True, "kwh": round(span * 3, 3), "zl": round(span * 3.6, 2), "bez_stawki": 2 if span > 20 else 0,
+                "urzadzenia": {"tuya:a": {"nazwa": "Lodówka", "kwh": span, "zl": span * 1.2},
+                               "tuya:b": {"nazwa": "Komputer", "kwh": span * 2, "zl": span * 2.4}}}
+    h.energy.sheet["configured"] = True
+    h.energy.sheet_cost = fake_cost
+    real = hub.Hub.refresh_costs.__get__(h)
+    c = await real()
+    now = datetime.now().astimezone()
+    ok(c["ok"] and len(calls) == 3 and c["today"]["zl"] >= 0 and c["month"]["zl"] >= c["today"]["zl"], c)
+    ok(c["devices"][0]["name"] == "Komputer" and c["devices"][0]["zl"] > c["devices"][1]["zl"], "najdrozsze pierwsze")
+    ok(c["prev"]["no_rate"] == 2 and c["no_rate"] >= 0, "godziny bez stawki zgloszone")
+    if now.day >= 3:
+        ok(c["forecast"] and c["forecast"] >= c["month"]["zl"], ("prognoza na miesiac", c["forecast"], c["month"]))
+    async with ClientSession() as s:
+        async with s.get(api + "/api/state") as r:
+            st = await r.json()
+        ok(st["costs"]["ok"] and st["costs"]["today"] == c["today"], "koszty w stanie panelu")
+
+        async def broken(frm, to, uids):
+            return {"ok": False, "error": "zly klucz"}
+        h.energy.sheet_cost = broken
+        c2 = await real()
+        ok(not c2["ok"] and c2["error"] == "zly klucz" and c2["month"] == c["month"], "blad arkusza: zostaja ostatnie kwoty")
+        h.energy.sheet["configured"] = False
+        ok((await real())["set"] is False, "bez arkusza: czytelny komunikat")
+        h.refresh_costs = real
+        async with s.post(api + "/api/costs/refresh", json={}) as r:
+            ok((await r.json())["set"] is False, "odswiezenie z panelu")
+
+        # --- zrodla wiadomosci przez API ---------------------------------------------------------
+        async with s.get(api + "/api/news/sources") as r:
+            src = await r.json()
+        on = [x["id"] for x in src["catalog"] if x["on"]]
+        ok(set(on) <= {"epoznan", "radiopoznan"} and len(src["catalog"]) == len(news.CATALOG), ("domyslnie tylko obecne zrodla", on))
+        async with s.put(api + "/api/news/sources", json={"sources": [], "custom": []}) as r:
+            ok(r.status == 400, "co najmniej jedno zrodlo")
+        async with s.put(api + "/api/news/sources", json={"sources": ["epoznan", "tvn24", "falszywe"],
+                                                          "custom": [{"name": "Mój", "url": "https://moj.pl/rss"},
+                                                                     {"name": "zly", "url": "ftp://x"}]}) as r:
+            res = await r.json()
+        ok(res["ok"] and [x["id"] for x in res["catalog"] if x["on"]] == ["epoznan", "tvn24"] and res["custom"] == [{"name": "Mój", "url": "https://moj.pl/rss"}], res)
+        conf = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
+        ok(conf["news"]["sources"] == ["epoznan", "tvn24"] and conf["news"]["custom"] == ["Mój|https://moj.pl/rss"], conf.get("news"))
+        ok([f["url"] for f in news.resolve_feeds(h.cfg["news"])] == ["https://epoznan.pl/rss", "https://tvn24.pl/najnowsze.xml", "https://moj.pl/rss"],
+           "usluga bierze nowe zrodla od razu")
+
+        async def fake_get(url, limit=3_000_000):
+            if "dobry" in url:
+                return ('<rss><channel><item><title>Pierwsza</title><link>https://a/1</link><pubDate>Sun, 13 Dec 2026 10:00:00 +0100</pubDate></item>'
+                        '<item><title>Druga</title><link>https://a/2</link></item></channel></rss>')
+            if "html" in url:
+                return "<html><body>to nie RSS</body></html>"
+            raise RuntimeError("HTTP 404")
+        h.news._get = fake_get
+        for url, good in (("https://dobry.pl/rss", True), ("https://html.pl/", False), ("https://nie-ma.pl/rss", False), ("plik.xml", False)):
+            async with s.post(api + "/api/news/test", json={"url": url}) as r:
+                t = await r.json()
+            ok(t["ok"] is good and (not good or (t["count"] == 2 and t["first"] == "Pierwsza")), (url, t))
+
+        # --- jeden czesto piszacy kanal nie zagluszy innych ---------------------------------------
+        many = "".join(f"<item><title>Duzo {i}</title><link>https://d/{i}</link><pubDate>Sun, 13 Dec 2026 {10 + i // 60:02d}:{i % 60:02d}:00 +0100</pubDate></item>" for i in range(40))
+        few = "<item><title>Rzadko</title><link>https://r/1</link><pubDate>Sun, 13 Dec 2026 08:00:00 +0100</pubDate></item>"
+
+        async def two(url, limit=3_000_000):
+            return "<rss><channel>" + (many if "duzo" in url else few) + "</channel></rss>"
+        h.news._get = two
+        h.news.cfg = {"sources": [], "custom": ["Duzo|https://duzo.pl/rss", "Rzadko|https://rzadko.pl/rss"], "max_items": 30}
+        items = await h.news.refresh()
+        ok(any(i["source"] == "Rzadko" for i in items) and sum(i["source"] == "Duzo" for i in items) <= 17, "zrodla sie mieszaja")
+
+        # --- ustawienia wygaszacza: zegar i Mochi ------------------------------------------------
+        body = {"screen": {"saver_clock_style": "analog", "saver_clock_size": 999, "saver_clock_color": "#FFB547",
+                           "saver_clock_seconds": True, "saver_date": False, "saver_weather": False, "saver_mochi_every": 3,
+                           "saver_mochi_topics": ["pogoda", "ciekawostka", "zle"]}}
+        async with s.put(api + "/api/settings", json=body) as r:
+            ok((await r.json())["ok"], "zapis ustawien wygaszacza")
+        sc = h.cfg["screen"]
+        ok(sc["saver_clock_style"] == "analog" and sc["saver_clock_size"] == 320 and sc["saver_clock_color"] == "#ffb547"
+           and sc["saver_mochi_every"] == 3 and sc["saver_mochi_topics"] == ["pogoda", "ciekawostka"] and sc["saver_date"] is False, sc)
+        conf = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
+        ok(conf["screen"]["saver_mochi_topics"] == ["pogoda", "ciekawostka"] and conf["screen"]["saver_clock_style"] == "analog", "w config.toml")
+        for bad in ({"saver_clock_style": "komiks"}, {"saver_clock_color": "red"}):
+            async with s.put(api + "/api/settings", json={"screen": bad}) as r:
+                ok(r.status == 400, ("zla wartosc odrzucona", bad))
+        async with s.get(api + "/api/state") as r:
+            sl = (await r.json())["screen"]["slides"]
+        ok(sl["saver_clock_style"] == "analog" and sl["saver_mochi_every"] == 3 and sl["saver_seconds"] == sc["saver_seconds"], "panel zna ustawienia")
+        async with s.get(api + "/api/settings") as r:
+            ok((await r.json())["screen"]["saver_clock_size"] == 320, "odczyt ustawien")
+    await runner.cleanup()
+    print(f"TEST DODATKOW OK: {N} sprawdzen")
+
+
+asyncio.run(main())

@@ -1,7 +1,9 @@
 """Test panelu w prawdziwej przegladarce (Playwright + Chrome) na udawanym sprzecie z panel_demo.
 Klika jak palec: przelaczanie, tryby swiatla, minutnik, przesuwanie stron, edytor siatki i zapis ukladu.
 Bez Playwrighta albo Chrome test sie pomija (kod 0), zeby nie blokowac testow na Chromebooku."""
-import asyncio, json, os, shutil, sys
+import asyncio
+import json, os, shutil, sys
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -26,6 +28,12 @@ def ok(cond, msg):
     if not cond:
         raise AssertionError(msg)
     N += 1
+
+
+async def setLightsOn(h, on):
+    for e in h.devices.entities():
+        if e["kind"] == "bulb":
+            await h.devices.set(e["id"], on=on)
 
 
 async def main():
@@ -393,6 +401,133 @@ async def main():
         ok('wake_words = ["hej mochi", "hej panelu"]' in cfgt, cfgt[cfgt.find("wake_words"):][:60])
         ok(await pg.is_checked("[data-wake='hej panelu']"), "wlasne slowo widoczne po zapisie")
         await pg.click("[data-close]")
+
+        # ---- dodatki (panel2.js) ----
+        # stary przycisk "Zgaś światła" (z ukladu sprzed tej wersji) staje sie przelacznikiem
+        mig = await pg.evaluate("""() => { const p = {pages: [{modules: [{type: 'button', config: {action: 'lights_off', label: 'Zgaś światła', target: 'bulbs'}},
+          {type: 'button', config: {action: 'lights_off', label: 'Moje'}}]}]}; const ch = migratePanel(p); return [ch, p.pages[0].modules.map((m) => m.config.action)]; }""")
+        ok(mig == [True, ["lights_toggle", "lights_off"]], ("migracja tylko domyslnego przycisku", mig))
+        dflt = json.loads((Path(__file__).resolve().parents[1] / "app" / "web" / "default_panel.json").read_text(encoding="utf-8"))
+        ok(any(m["config"].get("action") == "lights_toggle" for pg_ in dflt["pages"] for m in pg_["modules"] if m["type"] == "button"), "domyslny panel: przelacznik")
+
+        # wybor modulow w kategoriach i nowe moduly bez bledow
+        await pg.click("#btn-edit")
+        await pg.wait_for_timeout(200)
+        await pg.wait_for_selector("body.editing")
+        await pg.click("[data-edit=add]")
+        await pg.wait_for_selector(".add-cats")
+        heads = await pg.locator(".add-cats h4").all_inner_texts()
+        ok(len(heads) >= 6 and any("Czas" in x for x in heads) and any("koszty" in x for x in heads), heads)
+        for typ in ("cost", "worldclock", "calendar", "countdown", "air", "hourly", "sun", "fact"):
+            ok(await pg.locator(f".add-cats [data-type={typ}]").count() == 1, ("nowy modul na liscie", typ))
+        await pg.click("#modal [data-close]")
+        await pg.click("[data-edit=cancel]")
+        await pg.wait_for_timeout(200)
+        await h.refresh_costs()
+        panel = h.load_panel()
+        panel["pages"].append({"id": "test2", "title": "Test2", "modules": [
+            {"id": "q1", "type": "clock", "x": 0, "y": 0, "w": 3, "h": 3, "config": {"style": "analog", "seconds": True, "date": True}},
+            {"id": "q2", "type": "worldclock", "x": 3, "y": 0, "w": 3, "h": 3, "config": {"zones": ["Asia/Tokyo"]}},
+            {"id": "q3", "type": "calendar", "x": 6, "y": 0, "w": 3, "h": 4, "config": {}},
+            {"id": "q4", "type": "cost", "x": 9, "y": 0, "w": 3, "h": 5, "config": {}},
+            {"id": "q5", "type": "countdown", "x": 0, "y": 3, "w": 3, "h": 2, "config": {"title": "Test", "date": "2099-01-01"}},
+            {"id": "q6", "type": "air", "x": 3, "y": 3, "w": 3, "h": 2, "config": {}},
+            {"id": "q7", "type": "hourly", "x": 0, "y": 5, "w": 6, "h": 2, "config": {}},
+            {"id": "q8", "type": "sun", "x": 6, "y": 4, "w": 3, "h": 2, "config": {}},
+            {"id": "q9", "type": "fact", "x": 9, "y": 5, "w": 3, "h": 2, "config": {}},
+            {"id": "q10", "type": "value", "x": 6, "y": 6, "w": 3, "h": 2, "config": {"source": "cost_month"}},
+            {"id": "q11", "type": "button", "x": 9, "y": 7, "w": 3, "h": 1, "config": {"action": "lights_toggle"}}]})
+        h.save_panel(panel)
+        await pg.reload(); await pg.wait_for_selector(".mod")
+        await pg.click(".pages button:last-child")
+        await pg.wait_for_timeout(1300)
+        txt = await pg.inner_text("#grid")
+        ok("Błąd modułu" not in txt and "Nieznany moduł" not in txt, "nowe moduly renderuja sie")
+        ok("41,27 zł" in txt and "3,84 zł" in txt and "≈ 104 zł" in txt and "LODÓWKA" in txt, "koszt prądu z arkusza")
+        ok("Tokio" in txt and "Umiarkowane" in txt.title() or "umiarkowane" in txt.lower(), "zegary swiata, powietrze")
+        ok(await pg.locator(".cal i.today").count() == 1 and await pg.locator(".hourly > div").count() >= 3, "kalendarz i prognoza")
+        ok("dni" in txt, "odliczanie")
+        tr = await pg.get_attribute(".js-analog .mm", "transform")
+        m_now = datetime.now().minute
+        ok(tr and abs(float(tr.split("(")[1].split()[0]) - (m_now * 6 + datetime.now().second / 10)) < 7, ("wskazowka minut", tr))
+        f1 = await pg.inner_text(".fact")
+        await pg.click(".fact")
+        await pg.wait_for_timeout(200)
+        ok(await pg.inner_text(".fact") != f1, "dotyk zmienia ciekawostke")
+
+        # przycisk-przelacznik: Zgaś / Zapal w tym samym miejscu, inny kolor
+        await setLightsOn(h, True)
+        await h.broadcast(); await pg.wait_for_timeout(400)
+        sw = pg.locator(".big-btn.sw-btn").first
+        ok("Zgaś" in await sw.inner_text() and "is-on" in await sw.get_attribute("class"), "swiatlo wlaczone: Zgaś, ciemny")
+        await sw.click()
+        await pg.wait_for_function("document.querySelector('.big-btn.sw-btn').classList.contains('is-off')", timeout=5000)
+        ok("Zapal" in await sw.inner_text() and not any(e["on"] for e in h.devices.entities() if e["kind"] == "bulb"), "po dotyku: zgaszone, napis Zapal")
+        await sw.click()
+        await pg.wait_for_function("document.querySelector('.big-btn.sw-btn').classList.contains('is-on')", timeout=5000)
+        ok(any(e["on"] for e in h.devices.entities() if e["kind"] == "bulb"), "w tym samym miejscu zapala")
+
+        # wygaszacz: rzeczywiste odstepy slajdow, odswiezenie danych bez animacji, Mochi co N slajdow
+        sc = h.cfg["screen"]
+        sc.update(saver="news", saver_seconds=5, saver_mochi_every=2, saver_weather_every=0, saver_energy_every=0,
+                  night_start="23:59", night_end="23:59", saver_clock_style="bold", saver_clock_size=200)
+        await h.broadcast(); await pg.wait_for_timeout(400)
+        await pg.evaluate("""() => { window.__sl = []; new MutationObserver(() => { const s = document.querySelector('#sv-news .slide.enter');
+          if (s && s !== window.__last) { window.__last = s; window.__sl.push(Date.now()); } }).observe(document.querySelector('#sv-news'), {childList: true});
+          window.__mv = []; new MutationObserver(() => { if (document.querySelector('#sv-visit.on')) window.__mv.push(Date.now()); })
+          .observe(document.querySelector('#saver'), {subtree: true, attributes: true, attributeFilter: ['class']}); S.saverStepN = 0; sleep(); }""")
+        ok(await pg.evaluate("getComputedStyle(document.querySelector('#sv-clock')).fontSize") == "200px", "wielkosc zegara z ustawien")
+        await pg.wait_for_timeout(1000)
+        await pg.evaluate("loadNews()")             # dane przyszly w trakcie slajdu: bez nowej animacji
+        await pg.wait_for_timeout(15500)
+        sl = await pg.evaluate("window.__sl")
+        gaps = [round((b2 - a2) / 1000, 1) for a2, b2 in zip(sl, sl[1:])]
+        ok(len(sl) >= 2 and all(g >= 4.8 for g in gaps), ("slajdy co 5 s (z wizyta Mochi 10 s), odswiezenie bez skoku", gaps))
+        visits = await pg.evaluate("window.__mv.length")
+        ok(visits >= 1, "Mochi przyszla")
+        await pg.wait_for_function("document.querySelector('#sv-visit.on .bubble')", timeout=12000)
+        ok(len(await pg.inner_text("#sv-visit .bubble")) > 10, "Mochi cos mowi")
+        await pg.evaluate("wake()")
+        ok(await pg.locator("#sv-visit.on").count() == 0, "pobudka chowa Mochi")
+        sc.update(saver_clock_style="analog")
+        await h.broadcast(); await pg.wait_for_timeout(300)
+        await pg.evaluate("sleep()")
+        await pg.wait_for_timeout(1200)
+        ok(await pg.locator("#sv-clock .js-analog").count() == 1, "wskazowkowy zegar na wygaszaczu")
+        await pg.evaluate("wake()")
+
+        # zrodla wiadomosci w panelu
+        await pg.click("#btn-settings")
+        await pg.click("[data-m=news]")
+        await pg.wait_for_selector("[data-src=tvn24]")
+        ok(not await pg.is_checked("[data-src=tvn24]") and await pg.is_checked("[data-src=epoznan]"), "domyslnie tylko dotychczasowe")
+        await pg.click("[data-src=tvn24]")
+        await pg.click("#ns-save")
+        await pg.wait_for_timeout(500)
+        ok('sources = ["epoznan", "radiopoznan", "tvn24"]' in (d / "config.toml").read_text(encoding="utf-8"), "zapisane zrodla")
+
+        # widok prosty na telefonie
+        ph = await b.new_page(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
+        ph.on("pageerror", lambda e: errs.append("telefon: " + str(e)))
+        await ph.goto(f"http://127.0.0.1:18620/?view=simple")
+        await ph.wait_for_selector(".mb-card")
+        ok(await ph.evaluate("document.documentElement.scrollWidth") <= 392, "bez przewijania w bok")
+        ok(await ph.locator("#grid").is_hidden() and await ph.locator(".mb-dev").count() >= 3, "widok prosty zamiast siatki")
+        master = ph.locator(".mb-master")
+        was = any(e["on"] for e in h.devices.entities() if e["kind"] == "bulb")
+        await master.tap()
+        await ph.wait_for_timeout(1200)
+        ok(any(e["on"] for e in h.devices.entities() if e["kind"] == "bulb") != was, "telefon: zgaś/zapal wszystkie")
+        ok("zł" in await ph.inner_text("#mb-dyn"), "telefon: koszty")
+        await ph.fill("#mb-q", "zgaś światło")
+        await ph.click("#mb-send")
+        await ph.wait_for_function("document.querySelector('#mb-reply').innerText.length > 5 && !document.querySelector('#mb-reply').innerText.includes('Myślę')", timeout=10000)
+        ok("zgaś światło" in await ph.inner_text("#mb-reply"), "telefon: polecenie do asystenta")
+        await ph.click("#mb-full")
+        await ph.wait_for_selector(".mod")
+        ok(await ph.evaluate("localStorage.getItem('domhub.view')") == "full" and not await ph.locator("#mobile").count(), "przejscie do pelnego panelu")
+        await ph.close()
+
         ok(not errs, f"bledy w konsoli: {errs}")
         await b.close()
     await runner.cleanup()

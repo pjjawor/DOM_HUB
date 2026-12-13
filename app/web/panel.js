@@ -766,6 +766,7 @@ function renderPage(anim) {
   renderBodies(true);
 }
 function renderBodies(force) {
+  if (S.mobile && typeof renderMobile === 'function') { renderMobile(); return; }   // telefon: widok prosty
   const page = curPage();
   if (!page) return;
   for (const m of page.modules) {
@@ -785,7 +786,7 @@ function renderBodies(force) {
 function tick() {
   const d = new Date(), hm = pad(d.getHours()) + ':' + pad(d.getMinutes());
   $('barclock').textContent = hm;
-  $('sv-clock').textContent = hm;
+  if (S.asleep && typeof svApplyClock === 'function') svApplyClock(); else $('sv-clock').textContent = hm;
   $('sv-date').textContent = dateText();
   document.querySelectorAll('.js-clock').forEach((el) => { el.innerHTML = clockHtml(el.dataset.sec === '1'); });
   document.querySelectorAll('.js-date').forEach((el) => { el.textContent = dateText(); });
@@ -811,6 +812,10 @@ async function startTimer(minutes, m) {
 async function runButton(m) {
   const c = m.config;
   switch (c.action) {
+    case 'lights_toggle': {
+      const tg = c.target || 'bulbs';
+      return tg === 'bulbs' ? setLights('bulbs', {on: !byKind('bulb').some((e) => e.on)}) : toggle(tg);
+    }
     case 'lights_off': return setLights('bulbs', {on: false});
     case 'lights_on': return setLights('bulbs', {on: true});
     case 'toggle': return c.target === 'bulbs' ? setLights('bulbs', {on: !byKind('bulb').some((e) => e.on)}) : toggle(c.target);
@@ -873,7 +878,9 @@ async function onAction(ev) {
     const lines = MOCHI_LINES.happy; mochiLine = lines[Math.floor(Math.random() * lines.length)];
     renderBodies(true);
     setTimeout(() => { mochiLine = ''; renderBodies(); }, 2400);
+    return;
   }
+  if (typeof onAction2 === 'function') return onAction2(a, t, ev);   // panel2.js
 }
 function onInput(ev) {
   const el = ev.target;
@@ -1228,6 +1235,7 @@ $('btn-settings').addEventListener('click', () => {
   showModal('Ustawienia', '<div class="menu">' +
     '<button data-m="look"><span class="e">🎨</span><b>Wygląd</b><span>motyw, pixel art, czcionka, kolory, rozmiar</span></button>' +
     '<button data-m="screen"><span class="e">🖥️</span><b>Ekran i wygaszacz</b><span>jasność, noc, wiadomości na wygaszaczu</span></button>' +
+    '<button data-m="news"><span class="e">📰</span><b>Wiadomości</b><span>źródła: Poznań, Polska, nauka, własne RSS</span></button>' +
     '<button data-m="sound"><span class="e">🔊</span><b>Dźwięk i powiadomienia</b><span>głośność, cisza, dźwięki</span></button>' +
     '<button data-m="input"><span class="e">⌨️</span><b>Klawiatura i touchpad</b><span>wyłącz, żeby obsługiwać tylko dotykiem</span></button>' +
     '<button data-m="voice"><span class="e">🎤</span><b>Głos i mikrofon</b><span>' + esc((S.state && S.state.wake_words || []).length ? '„' + S.state.wake_words[0] + '”' : 'słowo budzące, mikrofon USB') + '</span></button>' +
@@ -1244,6 +1252,7 @@ $('btn-settings').addEventListener('click', () => {
     if (!b) return;
     const m = b.dataset.m;
     if (m === 'screen') return openScreen();
+    if (m === 'news') return openNewsSources();
     if (m === 'look') return openLook();
     if (m === 'remote') return openRemote();
     if (m === 'logout') { await api('/api/logout', {}); location.href = '/login'; return; }
@@ -1460,12 +1469,23 @@ async function openScreen() {
     {k: 'night_start', l: 'Noc od', t: 'time'}, {k: 'night_end', l: 'Noc do', t: 'time'},
     Object.assign(F.num('idle_seconds', 'Wygaszacz po', 0, 3600, 'Bez dotyku przez tyle sekund włącza się wygaszacz (w nocy: zgaszony ekran). Dotyk albo „Hej Mochi” budzi.'),
       {step: 10, unit: 's', presets: [[0, 'nigdy'], [30, '30 s'], [60, '1 min'], [120, '2 min'], [300, '5 min'], [900, '15 min']]}),
-    F.head('Wygaszacz'), F.sel('saver', 'Na wygaszaczu', [['news', 'Zegar i wiadomości z Poznania'], ['clock', 'Duży zegar'], ['mochi', 'Zegar i Mochi'], ['off', 'Wyłącz ekran']]),
+    F.head('Wygaszacz'), F.sel('saver', 'Na wygaszaczu', [['news', 'Zegar i wiadomości'], ['clock', 'Duży zegar'], ['mochi', 'Zegar i Mochi'], ['off', 'Wyłącz ekran']]),
     {k: 'saver_brightness', l: 'Jasność wygaszacza', t: 'range', min: 5, max: 100, step: 5, unit: '%'},
     F.check('saver_night_off', 'W nocy wyłączaj ekran zamiast wygaszacza'),
+    F.head('Zegar na wygaszaczu'),
+    F.sel('saver_clock_style', 'Styl zegara', [['bold', 'Pogrubiony (najczytelniejszy)'], ['pixel', 'Pikselowy'], ['thin', 'Cienki'],
+      ['digital', 'Wyświetlacz LCD'], ['analog', 'Wskazówkowy']]),
+    Object.assign(F.num('saver_clock_size', 'Wielkość cyfr', 60, 320), {step: 10, unit: 'px', presets: [[110, 'mały'], [150, 'średni'], [200, 'duży'], [260, 'bardzo duży']]}),
+    F.sel('saver_clock_color', 'Kolor zegara', [['#ffffff', 'Biały'], ['#e8edf5', 'Jasnoszary'], ['#ffb547', 'Bursztyn'], ['#ffd25e', 'Żółty'],
+      ['#34d3a6', 'Mięta'], ['#6aa8ff', 'Niebieski'], ['#ff8fb3', 'Róż'], ['#ff5a3c', 'Czerwony (nie razi w nocy)']]),
+    F.check('saver_clock_seconds', 'Sekundy'), F.check('saver_date', 'Data pod zegarem'), F.check('saver_weather', 'Pogoda pod zegarem'),
+    F.head('Mochi na wygaszaczu'),
+    F.num('saver_mochi_every', 'Mochi przychodzi co ile slajdów', 0, 30, '0 = nigdy. Mochi przeskakuje przez ekran i mówi coś przez jeden slajd.'),
+    F.multi('saver_mochi_topics', 'O czym mówi', MOCHI_TOPICS),
     F.head('Slajdy wygaszacza (tryb „Zegar i wiadomości”)'),
-    {k: 'saver_seconds', l: 'Czas jednego slajdu', t: 'range', min: 5, max: 60, step: 1, unit: ' s'},
-    F.check('saver_news', 'Wiadomości z Poznania'),
+    {k: 'saver_seconds', l: 'Czas jednego slajdu', t: 'range', min: 5, max: 60, step: 1, unit: ' s',
+      help: 'Tyle sekund widać każdy slajd (wiadomość, pogodę, prąd, wizytę Mochi).'},
+    F.check('saver_news', 'Wiadomości (źródła: ⚙ → Wiadomości)'),
     F.num('saver_weather_every', 'Pogoda z animacją co ile slajdów', 0, 30, '0 = nigdy; bez wiadomości slajdy pogody i prądu idą na zmianę'),
     F.num('saver_energy_every', 'Zużycie prądu co ile slajdów', 0, 30, '0 = nigdy')];
   openForm('Ekran i wygaszacz', fields, st.screen, async (v) => {
@@ -1791,7 +1811,8 @@ function sleep() {
   S.asleep = true;
   const mode = saverMode(), sv = $('saver');
   sv.className = 'saver show' + (mode === 'clock' ? ' only-clock' : mode === 'mochi' ? ' only-mochi' : mode === 'off' ? ' dark only-clock' : '');
-  renderSaver();
+  if (typeof svApplyClock === 'function') svApplyClock();
+  renderSaver(true);
   if (mode === 'news' && !(S.news || []).length) loadNews();
   // usluga sama gasi ekran w nocy albo przy wygaszaczu "Wyłącz ekran" i pilnuje przejscia noc/dzien
   api('/api/screen', {action: 'dim'});
@@ -1799,12 +1820,16 @@ function sleep() {
   clearInterval(S.saverTimer);
   if (mode === 'off') return;                     // zgaszony ekran: bez przewijania slajdow (mniej pracy procesora)
   const secs = Math.max(5, Number(slidesCfg().saver_seconds) || 12);
-  S.saverTimer = setInterval(() => { S.slideIdx = (S.slideIdx || 0) + 1; renderSaver(); }, secs * 1000);
+  S.saverTimer = setInterval(() => {
+    if (typeof saverStep === 'function' && saverStep()) return;     // wizyta Mochi: slajd stoi
+    S.slideIdx = (S.slideIdx || 0) + 1; renderSaver(true);
+  }, secs * 1000);
 }
 function wake(tell = true) {
   touched();
   S.asleep = false; $('saver').className = 'saver';
   clearInterval(S.saverTimer);
+  if (typeof mochiVisit === 'function') mochiVisit(false);
   if (tell) api('/api/screen', {action: 'wake'});
   armIdle();
 }
@@ -1823,7 +1848,9 @@ function slideKind(i) {
   if (eOk && p % (ee + 1) === 0) return 'energy';
   return 'news';
 }
-function renderSaver() {
+/* enter=true tylko przy prawdziwej zmianie slajdu: odswiezenie danych (wiadomosci, wykres) nie odtwarza
+   animacji wejscia - wczesniej wygladalo to jak kolejny slajd, wiec slajdy zdawaly sie leciec szybciej. */
+function renderSaver(enter) {
   const w = S.state && S.state.weather;
   $('sv-wx').textContent = w ? w.icon + ' ' + w.temp + '° · ' + w.desc : '';
   $('sv-mochi').innerHTML = saverMode() === 'mochi' ? mascotHtml({config: {caption: false}}, {pw: 300, ph: 280}) : '';
@@ -1837,7 +1864,7 @@ function renderSaver() {
     for (let j = 0; j < i; j++) if (slideKind(j) === 'news') n++;
     html = newsSlide(n);
   }
-  $('sv-news').innerHTML = html ? '<div class="slide slide-' + kind + '">' + html + '</div>' : '';
+  $('sv-news').innerHTML = html ? '<div class="slide slide-' + kind + (enter ? ' enter' : '') + '">' + html + '</div>' : '';
   $('sv-news').dataset.kind = kind;
 }
 function newsSlide(n) {
@@ -1919,6 +1946,9 @@ function energySlide() {
     '<div><b>' + fmt(s && s.today_kwh, 2) + '</b><span>kWh dziś</span></div>' +
     '<div><b>' + fmt(s && s.month_kwh, 1) + '</b><span>kWh w tym miesiącu</span></div>' +
     '<div><b>' + fmt(s && s.baseline_w) + '</b><span>W stałego zużycia</span></div></div>' +
+    (typeof zl === 'function' && S.state.costs && S.state.costs.today ? '<div class="en-row en-zl"><div><b>' + zl(S.state.costs.today.zl) + '</b><span>dziś</span></div>' +
+      '<div><b>' + zl(S.state.costs.month.zl) + '</b><span>w tym miesiącu</span></div>' +
+      (S.state.costs.forecast ? '<div><b>≈ ' + zl(S.state.costs.forecast, 0) + '</b><span>prognoza na miesiąc</span></div>' : '') + '</div>' : '') +
     (sp ? '<div class="en-spark">' + sp + '<span>ostatnie 24 h</span></div>' : '') +
     (top.length ? '<div class="en-top">' + top.map((d) => '<div><span>' + esc(d.name) + '</span><i><u style="width:' + Math.max(2, d.today_kwh / max * 100) +
       '%"></u></i><b>' + fmt(d.today_kwh, 2) + ' kWh</b></div>').join('') + '</div>' : '') + '</div>';
@@ -2037,6 +2067,8 @@ async function init() {
   if (S.who && S.who.local === false) { $('remote-badge').hidden = false; $('remote-badge').textContent = 'zdalnie'; document.body.classList.add('remote'); }
   const p = await api('/api/panel');
   S.panel = p && p.pages ? p : {version: 1, pages: [{id: 'dom', title: 'Dom', modules: []}]};
+  if (typeof migratePanel === 'function' && migratePanel(S.panel)) api('/api/panel', S.panel, 'PUT');
+  if (typeof mobileInit === 'function') mobileInit();
   try { S.page = Math.min(Number(localStorage.getItem('domhub.page') || 0), S.panel.pages.length - 1); } catch (e) { S.page = 0; }
   const mf = await api('/api/mascot');
   S.mascotFiles = (mf && mf.files) || [];

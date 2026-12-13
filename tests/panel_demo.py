@@ -91,7 +91,10 @@ import energy  # noqa: E402
 import hub  # noqa: E402
 
 WEATHER = {"city": "Poznań", "temp": 3, "feels": -1, "desc": "lekki deszcz", "icon": "🌦️", "wind": 14, "code": 61, "is_day": True,
-           "humidity": 81, "days": [{"day": "dziś", "icon": "⛅", "desc": "", "max": 4, "min": -1},
+           "humidity": 81, "air": {"aqi": 47, "pm25": 18.4, "pm10": 27.0, "label": "umiarkowane", "color": "#ffcc00"},
+           "hours": [{"h": f"{(14 + i) % 24:02d}", "temp": 3 - (i // 3), "rain": [70, 60, 40, 20, 10, 0, 0, 5, 10, 30, 20, 0][i],
+                      "icon": ["🌧️", "🌦️", "⛅", "⛅", "☁️", "🌙", "🌙", "☁️", "☁️", "🌧️", "🌦️", "☁️"][i]} for i in range(12)],
+           "days": [{"day": "dziś", "icon": "⛅", "desc": "", "max": 4, "min": -1, "rain": 70, "sunrise": "07:52", "sunset": "15:44"},
                                     {"day": "pt", "icon": "🌧️", "desc": "", "max": 5, "min": 1},
                                     {"day": "sob", "icon": "🌥️", "desc": "", "max": 3, "min": -2},
                                     {"day": "nd", "icon": "❄️", "desc": "", "max": 0, "min": -4},
@@ -242,6 +245,17 @@ version_file = "{d / 'VERSION'}"
         h.weather.data = WEATHER
     h.weather.refresh = no_weather
     h.weather.data = WEATHER
+
+    async def fake_costs():          # koszty liczy arkusz - w podgladzie przykladowe kwoty
+        h.costs = {"ok": True, "set": True, "at": int(time.time()), "today": {"zl": 3.84, "kwh": 3.12, "no_rate": 0},
+                   "month": {"zl": 41.27, "kwh": 33.5, "no_rate": 0}, "prev": {"zl": 96.15, "kwh": 78.2, "no_rate": 0},
+                   "forecast": 104.0, "no_rate": 0,
+                   "devices": [{"id": "tuya:bf_test_lodowka", "name": "LODÓWKA", "zl": 14.8, "kwh": 12.0},
+                               {"id": "tuya:bf_test_komputer", "name": "KOMPUTER", "zl": 12.1, "kwh": 9.8},
+                               {"id": "tuya:bf_test_tv", "name": "TELEWIZOR", "zl": 6.3, "kwh": 5.1}]}
+        await h.broadcast()
+        return h.costs
+    h.refresh_costs = fake_costs
     h.updater._get = fake_github
     h.news._get = fake_get
     h.inputs._run = fake_xinput

@@ -1,0 +1,637 @@
+/* DomHub - dodatki panelu (laduje sie po panel.js i korzysta z jego funkcji):
+   koszty w zl z arkusza, nowe moduly (zegary, kalendarz, odliczanie, powietrze, prognoza godzinowa, slonce,
+   ciekawostka), przelacznik swiatel, wybor modulow z kategoriami, zrodla wiadomosci, zegar i Mochi na wygaszaczu,
+   widok prosty na telefon. */
+
+/* --- zrodla wartosci: zlotowki (liczy arkusz) i powietrze ------------------------------------ */
+const costOf = (k) => S.state && S.state.costs ? S.state.costs[k] : null;
+const airNow = () => (S.state && S.state.weather && S.state.weather.air) || {};
+Object.assign(BASE_SOURCES, {
+  cost_today: {l: 'Koszt prądu dziś', u: 'zł', d: 2, g: () => (costOf('today') || {}).zl},
+  cost_month: {l: 'Koszt w tym miesiącu', u: 'zł', d: 2, g: () => (costOf('month') || {}).zl},
+  cost_prev: {l: 'Koszt w poprzednim miesiącu', u: 'zł', d: 2, g: () => (costOf('prev') || {}).zl},
+  cost_forecast: {l: 'Prognoza na ten miesiąc', u: 'zł', d: 0, g: () => costOf('forecast')},
+  aqi: {l: 'Jakość powietrza (AQI)', u: '', d: 0, g: () => airNow().aqi},
+  pm25: {l: 'Pył PM2.5', u: 'µg/m³', d: 0, g: () => airNow().pm25},
+});
+const zl = (v, d = 2) => v === null || v === undefined ? '–' : fmt(v, Math.abs(v) >= 100 ? 0 : d) + ' zł';
+
+/* --- ciekawostki (Mochi na wygaszaczu i modul "Ciekawostka") ---------------------------------- */
+const FACTS = [
+  'Ośmiornica ma trzy serca i niebieską krew.',
+  'Banan to botanicznie jagoda, a truskawka — nie.',
+  'Doba na Wenus trwa dłużej niż cały jej rok.',
+  'Światło ze Słońca leci do Ziemi około 8 minut i 20 sekund.',
+  'Koziołki na poznańskim ratuszu trykają się codziennie w południe.',
+  'Płetwal błękitny to największe zwierzę, jakie kiedykolwiek żyło na Ziemi.',
+  'Serce kolibra potrafi bić ponad tysiąc razy na minutę.',
+  'Policz sekundy od błysku do grzmotu i podziel przez 3 — wyjdzie odległość burzy w kilometrach.',
+  'Krople deszczu nie mają kształtu łezki — małe są prawie kuliste.',
+  'Wydry morskie trzymają się za łapy we śnie, żeby nie odpłynąć od siebie.',
+  'Na Marsie zachody słońca są niebieskawe.',
+  'Pojedyncze kryształki lodu są przezroczyste, a śnieg wygląda na biały.',
+  'Księżyc oddala się od Ziemi o około 3,8 cm rocznie.',
+  'Najjaśniejszą gwiazdą nocnego nieba jest Syriusz, a nie Gwiazda Polarna.',
+  'Żyrafa ma w szyi tyle samo kręgów co człowiek — siedem.',
+  'Koty śpią zwykle od 12 do 16 godzin na dobę.',
+  'W Polsce są tysiące jezior, najwięcej na Mazurach.',
+  'Najwyższy szczyt Polski to Rysy — 2499 m n.p.m.',
+  'Wisła ma ponad tysiąc kilometrów długości.',
+  'Maria Skłodowska-Curie dostała Nagrodę Nobla z fizyki i z chemii.',
+  'Mikołaj Kopernik urodził się w Toruniu.',
+  'Zamarzająca woda zwiększa objętość o około 9%.',
+  'Dorosły człowiek ma 206 kości.',
+  'Jowisz jest cięższy niż wszystkie pozostałe planety Układu Słonecznego razem wzięte.',
+  'W wodzie dźwięk biegnie ponad cztery razy szybciej niż w powietrzu.',
+  'Rogal świętomarciński ma unijne chronione oznaczenie geograficzne.',
+  'Na Ziemi rośnie więcej drzew, niż jest gwiazd w Drodze Mlecznej.',
+  'Zebra ma pod paskami ciemną skórę.',
+  'Flamingi są różowe dzięki barwnikom z pożywienia.',
+  'Najniższą temperaturę na Ziemi, około −89 °C, zmierzono na Antarktydzie.',
+  'Bursztyn to skamieniała żywica drzew sprzed milionów lat.',
+  'Błyskawica jest kilka razy gorętsza niż powierzchnia Słońca.',
+  'Jajo pingwina cesarskiego wysiaduje samiec, trzymając je na stopach.',
+  'Delfiny śpią „pół mózgu naraz” — druga połowa czuwa.',
+  'Sowa nie porusza gałkami ocznymi, za to obraca głowę nawet o 270°.',
+  'Lata podzielne przez 100 nie są przestępne, chyba że dzielą się też przez 400.',
+  'Pomidor to botanicznie owoc.',
+  'Ślimak ma na czułkach oczy.',
+  'Mrówki potrafią unieść wielokrotność własnej masy.',
+  'Pszczoły tańcem pokazują innym pszczołom, gdzie są kwiaty.',
+];
+function factFor(n) { return FACTS[((n % FACTS.length) + FACTS.length) % FACTS.length]; }
+
+/* --- swieta w Polsce (dni wolne) do kalendarza ---------------------------------------------- */
+function easter(y) {          // algorytm Gaussa (anonimowy gregorianski)
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(y, month - 1, day);
+}
+function holidaysPL(y) {
+  const out = {}, add = (d, n) => { out[d.getMonth() + 1 + '-' + d.getDate()] = n; };
+  [[1, 1, 'Nowy Rok'], [1, 6, 'Trzech Króli'], [5, 1, 'Święto Pracy'], [5, 3, 'Święto Konstytucji 3 Maja'],
+    [8, 15, 'Wniebowzięcie NMP'], [11, 1, 'Wszystkich Świętych'], [11, 11, 'Święto Niepodległości'],
+    [12, 25, 'Boże Narodzenie'], [12, 26, 'Drugi dzień świąt']].forEach(([mo, d, n]) => add(new Date(y, mo - 1, d), n));
+  if (y >= 2025) add(new Date(y, 11, 24), 'Wigilia');
+  const e = easter(y), shift = (n) => new Date(e.getFullYear(), e.getMonth(), e.getDate() + n);
+  add(e, 'Wielkanoc'); add(shift(1), 'Poniedziałek Wielkanocny'); add(shift(49), 'Zielone Świątki'); add(shift(60), 'Boże Ciało');
+  return out;
+}
+
+/* --- zegary ------------------------------------------------------------------------------------ */
+const CLOCK_STYLES = [['digital', 'Jak motyw panelu'], ['bold', 'Pogrubiony (najczytelniejszy)'], ['thin', 'Cienki'],
+  ['pixel', 'Pikselowy'], ['lcd', 'Wyświetlacz LCD'], ['round', 'Zaokrąglony'], ['analog', 'Wskazówkowy']];
+const CLOCK_COLORS = [['', 'Z motywu'], ['#ffffff', 'Biały'], ['#e8edf5', 'Jasnoszary'], ['#ffb547', 'Bursztyn'], ['#ffd25e', 'Żółty'],
+  ['#34d3a6', 'Mięta'], ['#6aa8ff', 'Niebieski'], ['#ff8fb3', 'Róż'], ['#ff5a3c', 'Czerwony (noc)']];
+function analogSvg(sec, color) {
+  const ticks = Array.from({length: 60}, (_, i) => {
+    const big = i % 5 === 0;
+    return '<line x1="100" y1="' + (big ? 10 : 12) + '" x2="100" y2="' + (big ? 24 : 17) + '" stroke-width="' + (big ? 5 : 2) +
+      '" stroke-linecap="round" transform="rotate(' + i * 6 + ' 100 100)" opacity="' + (big ? 0.95 : 0.4) + '"/>';
+  }).join('');
+  return '<svg class="analog js-analog" data-sec="' + (sec ? 1 : 0) + '" viewBox="0 0 200 200" style="color:' + esc(color || 'currentColor') + '">' +
+    '<circle cx="100" cy="100" r="96" fill="none" stroke="currentColor" stroke-width="3" opacity=".25"/>' +
+    '<g stroke="currentColor">' + ticks + '</g>' +
+    '<line class="hh" x1="100" y1="108" x2="100" y2="52" stroke="currentColor" stroke-width="9" stroke-linecap="round"/>' +
+    '<line class="mm" x1="100" y1="112" x2="100" y2="28" stroke="currentColor" stroke-width="6" stroke-linecap="round"/>' +
+    (sec ? '<line class="ss" x1="100" y1="118" x2="100" y2="22" stroke="var(--accent, #ffb547)" stroke-width="2.5" stroke-linecap="round"/>' : '') +
+    '<circle cx="100" cy="100" r="6" fill="var(--accent, #ffb547)"/></svg>';
+}
+function analogHtml(sec, color) {          // od razu z ustawionymi wskazowkami (bez mrugniecia na 12:00)
+  const box = document.createElement('div');
+  box.innerHTML = analogSvg(sec, color);
+  analogUpdate(box.firstElementChild, new Date());
+  return box.innerHTML;
+}
+function analogUpdate(el, d) {
+  const s = d.getSeconds(), m = d.getMinutes() + s / 60, h = (d.getHours() % 12) + m / 60;
+  const set = (cls, deg) => { const l = el.querySelector('.' + cls); if (l) l.setAttribute('transform', 'rotate(' + deg.toFixed(2) + ' 100 100)'); };
+  set('hh', h * 30); set('mm', m * 6); set('ss', s * 6);
+}
+const WORLD_ZONES = [['Europe/London', 'Londyn'], ['Europe/Lisbon', 'Lizbona'], ['Europe/Kyiv', 'Kijów'], ['Europe/Istanbul', 'Stambuł'],
+  ['Asia/Dubai', 'Dubaj'], ['Asia/Kolkata', 'Delhi'], ['Asia/Bangkok', 'Bangkok'], ['Asia/Shanghai', 'Pekin'], ['Asia/Tokyo', 'Tokio'],
+  ['Australia/Sydney', 'Sydney'], ['Pacific/Auckland', 'Auckland'], ['America/Sao_Paulo', 'São Paulo'], ['America/New_York', 'Nowy Jork'],
+  ['America/Chicago', 'Chicago'], ['America/Denver', 'Denver'], ['America/Los_Angeles', 'Los Angeles'], ['Pacific/Honolulu', 'Honolulu']];
+function zoneTime(tz, d) {
+  try { return new Intl.DateTimeFormat('pl-PL', {timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false}).format(d); } catch (e) { return '–'; }
+}
+function zoneOffsetH(tz, d) {
+  try {
+    const p = (z) => new Date(d.toLocaleString('en-US', {timeZone: z}));
+    return Math.round((p(tz) - p(Intl.DateTimeFormat().resolvedOptions().timeZone)) / 360000) / 10;
+  } catch (e) { return 0; }
+}
+function zoneDay(tz, d) {
+  try { return new Intl.DateTimeFormat('pl-PL', {timeZone: tz, weekday: 'short'}).format(d); } catch (e) { return ''; }
+}
+
+/* --- odliczanie ----------------------------------------------------------------------------- */
+function countdownParts(dateStr, timeStr) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || '').trim());
+  if (!m) return null;
+  const [hh, mi] = /^\d{1,2}:\d{2}$/.test(timeStr || '') ? timeStr.split(':').map(Number) : [0, 0];
+  const target = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), hh, mi);
+  return {target, ms: target - new Date()};
+}
+function countdownText(p) {
+  if (!p) return {big: '?', small: 'Wpisz datę w ustawieniach (RRRR-MM-DD)'};
+  if (p.ms <= 0) {
+    const daysAgo = Math.floor(-p.ms / 86400000);
+    return daysAgo === 0 ? {big: 'Dziś!', small: '🎉'} : {big: daysAgo, small: daysAgo === 1 ? 'dzień temu' : 'dni temu'};
+  }
+  const days = Math.floor(p.ms / 86400000), hours = Math.floor(p.ms / 3600000) % 24, mins = Math.floor(p.ms / 60000) % 60;
+  if (days >= 2) return {big: days, small: 'dni · ' + hours + ' h'};
+  if (days === 1) return {big: '1', small: 'dzień · ' + hours + ' h ' + mins + ' min'};
+  return {big: hours + ':' + pad(mins), small: 'godzin do końca'};
+}
+
+/* --- moduly --------------------------------------------------------------------------------- */
+const oldClock = MODULES.clock;
+Object.assign(MODULES, {
+  clock: Object.assign({}, oldClock, {
+    desc: 'Godzina i data: kilka stylów, także wskazówkowy',
+    fields: [F.sel('style', 'Styl', CLOCK_STYLES), F.check('seconds', 'Sekundy'), F.check('date', 'Data'), F.sel('color', 'Kolor cyfr', CLOCK_COLORS)],
+    def: {style: 'digital', seconds: true, date: true, color: ''},
+    render: (m, c) => {
+      const st = m.config.style || 'digital', sec = m.config.seconds !== false, date = m.config.date !== false;
+      if (st === 'analog') {
+        const size = Math.max(60, Math.min(c.ph - (date ? 34 : 6), c.pw - 8));
+        return '<div class="clock clk-analog"><div style="width:' + size + 'px;height:' + size + 'px">' + analogHtml(sec, m.config.color) + '</div>' +
+          (date ? '<div class="d js-date">' + dateText() + '</div>' : '') + '</div>';
+      }
+      const k = st === 'bold' || st === 'round' ? 3.0 : st === 'lcd' ? 2.6 : 3.4;
+      const fs = Math.max(34, Math.min(c.ph * (date ? 0.62 : 0.85), c.pw / k));
+      return '<div class="clock clk-' + st + '" style="--fs:' + Math.round(fs) + 'px' + (m.config.color ? ';color:' + esc(m.config.color) : '') + '">' +
+        '<div class="t js-clock" data-sec="' + (sec ? 1 : 0) + '">' + clockHtml(sec) + '</div>' +
+        (date ? '<div class="d js-date">' + dateText() + '</div>' : '') + '</div>';
+    },
+  }),
+  worldclock: {
+    n: 'Zegary świata', e: '🌍', desc: 'Godzina w innych miastach', size: [4, 3], min: [2, 2],
+    fields: [F.text('title', 'Tytuł'), F.multi('zones', 'Miasta', WORLD_ZONES)],
+    def: {title: 'Zegary świata', zones: ['Europe/London', 'America/New_York', 'Asia/Tokyo']},
+    render: (m, c) => {
+      const zones = (m.config.zones || []).filter((z) => WORLD_ZONES.some(([k]) => k === z));
+      const d = new Date();
+      const head = m.config.title ? '<h3>' + esc(m.config.title) + '</h3>' : '';
+      if (!zones.length) return head + '<div class="empty">Wybierz miasta w ustawieniach modułu</div>';
+      const rows = Math.max(1, Math.floor((c.ph - (m.config.title ? 30 : 0)) / 54));
+      return head + '<div class="wclock">' + zones.slice(0, rows).map((z) => {
+        const off = zoneOffsetH(z, d), name = WORLD_ZONES.find(([k]) => k === z)[1];
+        return '<div><span class="nm">' + esc(name) + '<small>' + (off === 0 ? 'jak u nas' : (off > 0 ? '+' : '') + String(off).replace('.', ',') + ' h') +
+          ' · ' + esc(zoneDay(z, d)) + '</small></span><b class="js-wc" data-tz="' + esc(z) + '">' + zoneTime(z, d) + '</b></div>';
+      }).join('') + '</div>';
+    },
+  },
+  calendar: {
+    n: 'Kalendarz', e: '📅', desc: 'Miesiąc z dzisiejszym dniem i świętami', size: [4, 4], min: [3, 3],
+    fields: [F.check('holidays', 'Święta (dni wolne)'), F.check('week', 'Numer tygodnia')], def: {holidays: true, week: true},
+    render: (m) => {
+      const d = new Date(), y = d.getFullYear(), mo = d.getMonth(), hol = m.config.holidays !== false ? holidaysPL(y) : {};
+      const first = new Date(y, mo, 1), startDow = (first.getDay() + 6) % 7, days = new Date(y, mo + 1, 0).getDate();
+      const title = d.toLocaleDateString('pl-PL', {month: 'long', year: 'numeric'});
+      const onejan = new Date(y, 0, 4), wk = 1 + Math.round(((d - onejan) / 86400000 - 3 + ((onejan.getDay() + 6) % 7)) / 7);
+      let cells = '';
+      for (let i = 0; i < startDow; i++) cells += '<i></i>';
+      for (let dd = 1; dd <= days; dd++) {
+        const dow = (startDow + dd - 1) % 7, h = hol[(mo + 1) + '-' + dd];
+        cells += '<i class="' + (dd === d.getDate() ? 'today ' : '') + (dow >= 5 || h ? 'free' : '') + '"' + (h ? ' title="' + esc(h) + '"' : '') + '>' + dd + '</i>';
+      }
+      const next = Object.entries(hol).map(([k, n]) => { const [mm, dd] = k.split('-').map(Number); return [new Date(y, mm - 1, dd), n]; })
+        .filter(([dt]) => dt >= new Date(y, mo, d.getDate())).sort((a, b) => a[0] - b[0])[0];
+      return '<h3 class="cap">' + esc(title) + (m.config.week !== false ? '<span class="r">tydzień ' + wk + '</span>' : '') + '</h3>' +
+        '<div class="cal"><b>Pn</b><b>Wt</b><b>Śr</b><b>Cz</b><b>Pt</b><b class="free">So</b><b class="free">Nd</b>' + cells + '</div>' +
+        (next && m.config.holidays !== false ? '<div class="cal-next">' + (next[0].toDateString() === d.toDateString() ? 'Dziś: ' : 'Najbliższe święto: ') +
+          '<b>' + esc(next[1]) + '</b> · ' + next[0].toLocaleDateString('pl-PL', {day: 'numeric', month: 'long'}) + '</div>' : '');
+    },
+  },
+  countdown: {
+    n: 'Odliczanie', e: '⏳', desc: 'Ile dni zostało do ważnej daty', size: [3, 2], min: [2, 1],
+    fields: [F.text('title', 'Do czego'), F.text('date', 'Data', 'RRRR-MM-DD, np. 2026-12-24'), F.text('time', 'Godzina (opcjonalnie)', 'GG:MM')],
+    def: {title: 'Do świąt', date: new Date().getFullYear() + '-12-24', time: ''},
+    render: (m, c) => {
+      const t = countdownText(countdownParts(m.config.date, m.config.time));
+      return '<div class="cdown js-cdown" data-date="' + esc(m.config.date || '') + '" data-time="' + esc(m.config.time || '') + '">' +
+        '<div class="l">' + esc(m.config.title || 'Odliczanie') + '</div><div class="n" style="--fs:' + Math.round(Math.max(28, Math.min(c.ph * 0.5, c.pw / 3.5))) +
+        'px">' + esc(String(t.big)) + '</div><div class="s">' + esc(t.small) + '</div></div>';
+    },
+  },
+  air: {
+    n: 'Jakość powietrza', e: '🌫️', desc: 'Smog: indeks AQI i pyły PM2.5/PM10 (Open-Meteo)', size: [3, 2], min: [2, 2],
+    fields: [], def: {},
+    render: (m, c) => {
+      const a = airNow();
+      if (a.aqi === undefined) return '<h3>Powietrze</h3><div class="empty">Brak danych<br><small>(potrzebny internet)</small></div>';
+      const tip = a.aqi <= 40 ? 'Można spokojnie wietrzyć.' : a.aqi <= 60 ? 'Wietrz krótko.' : 'Lepiej nie wietrzyć, ogranicz spacery.';
+      return '<h3>Powietrze<span class="r">' + esc((S.state.weather || {}).city || '') + '</span></h3><div class="air"><div class="aqi" style="--c:' + esc(a.color) + '">' +
+        a.aqi + '</div><div><b style="color:' + esc(a.color) + '">' + esc(a.label) + '</b><span>PM2.5 ' + fmt(a.pm25, 0) + ' · PM10 ' + fmt(a.pm10, 0) + ' µg/m³</span>' +
+        (c.ph > 150 ? '<span>' + esc(tip) + '</span>' : '') + '</div></div>';
+    },
+  },
+  hourly: {
+    n: 'Prognoza godzinowa', e: '🕒', desc: 'Temperatura i szansa opadów na najbliższe godziny', size: [6, 2], min: [3, 2],
+    fields: [F.num('hours', 'Ile godzin', 3, 12)], def: {hours: 8},
+    render: (m, c) => {
+      const hs = ((S.state && S.state.weather && S.state.weather.hours) || []).slice(0, Math.min(Number(m.config.hours) || 8, Math.max(3, Math.floor(c.pw / 62))));
+      if (!hs.length) return '<div class="empty">Brak prognozy<br><small>(potrzebny internet)</small></div>';
+      return '<div class="hourly">' + hs.map((h, i) => '<div' + (i === 0 ? ' class="now"' : '') + '><span>' + (i === 0 ? 'teraz' : h.h + ':00') + '</span><i>' + h.icon +
+        '</i><b>' + h.temp + '°</b><small>' + (h.rain ? '💧' + h.rain + '%' : '') + '</small></div>').join('') + '</div>';
+    },
+  },
+  sun: {
+    n: 'Słońce', e: '🌅', desc: 'Wschód i zachód słońca, długość dnia', size: [3, 2], min: [2, 2],
+    fields: [], def: {},
+    render: () => {
+      const d0 = ((S.state && S.state.weather && S.state.weather.days) || [])[0] || {};
+      if (!d0.sunrise) return '<h3>Słońce</h3><div class="empty">Brak danych<br><small>(potrzebny internet)</small></div>';
+      const toM = (s) => { const [h, mi] = s.split(':').map(Number); return h * 60 + mi; };
+      const r = toM(d0.sunrise), s = toM(d0.sunset), now = new Date(), nm = now.getHours() * 60 + now.getMinutes();
+      const len = s - r, pct = Math.max(0, Math.min(1, (nm - r) / len));
+      const x = 10 + pct * 180, y = 70 - Math.sin(pct * Math.PI) * 55;
+      const up = nm >= r && nm <= s;
+      return '<h3>Słońce<span class="r">dzień ' + Math.floor(len / 60) + ' h ' + (len % 60) + ' min</span></h3>' +
+        '<svg class="sun-arc" viewBox="0 0 200 80"><path d="M10 70 Q100 -40 190 70" fill="none" stroke="currentColor" stroke-dasharray="4 5" opacity=".4"/>' +
+        '<line x1="0" y1="70" x2="200" y2="70" stroke="currentColor" opacity=".25"/>' +
+        (up ? '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="9" fill="#ffd25e"/>' : '') + '</svg>' +
+        '<div class="sun-times"><span>🌅 <b>' + esc(d0.sunrise) + '</b></span>' + (up ? '' : '<span class="sun-st">' + (nm > s ? '🌙 po zachodzie' : '🌙 przed wschodem') + '</span>') +
+        '<span><b>' + esc(d0.sunset) + '</b> 🌇</span></div>';
+    },
+  },
+  fact: {
+    n: 'Ciekawostka', e: '💡', desc: 'Co godzinę nowa ciekawostka; dotknij, żeby zmienić', size: [4, 2], min: [2, 1],
+    fields: [F.text('title', 'Tytuł')], def: {title: 'Ciekawostka od Mochi'},
+    render: (m) => {
+      const n = (S.factN && S.factN[m.id]) ?? Math.floor(Date.now() / 3600000);
+      return (m.config.title ? '<h3>' + esc(m.config.title) + '</h3>' : '') + '<div class="fact" data-a="fact-next" data-mid="' + m.id + '">' + esc(factFor(n)) + '</div>';
+    },
+  },
+  cost: {
+    n: 'Koszt prądu', e: '💰', desc: 'Złotówki z arkusza Google: dziś, miesiąc, prognoza, najdroższe', size: [4, 4], min: [2, 2],
+    fields: [F.text('title', 'Tytuł'), F.check('forecast', 'Prognoza na cały miesiąc'), F.check('prev', 'Poprzedni miesiąc'),
+      F.check('devices', 'Najdroższe urządzenia w tym miesiącu'),
+      F.head('Kwoty liczy arkusz według Twojego cennika (z datami). Panel pyta arkusz co 30 minut.')],
+    def: {title: 'Koszt prądu', forecast: true, prev: true, devices: true},
+    render: (m, c) => {
+      const k = (S.state && S.state.costs) || {};
+      const head = '<h3>' + esc(m.config.title || 'Koszt prądu') + '<span class="r">' + (k.at ? 'arkusz · ' + new Date(k.at * 1000).toLocaleTimeString('pl-PL', {hour: '2-digit', minute: '2-digit'}) : '') +
+        ' <button class="mini" data-a="cost-refresh" aria-label="Odśwież">↻</button></span></h3>';
+      if (!k.set) return head + '<div class="empty">Arkusz Google nie jest połączony<br><small>hubctl sheet-setup</small></div>';
+      if (!k.today) return head + '<div class="empty">' + (k.error ? 'Błąd arkusza: ' + esc(k.error) : 'Pytam arkusz…') + '</div>';
+      let h = head + '<div class="cost-big"><span class="n">' + zl(k.today.zl) + '</span><span class="u">dziś · ' + fmt(k.today.kwh, 2) + ' kWh</span></div>';
+      if (c.ph > 130) {
+        h += '<div class="en-grid"><div><b>' + zl(k.month.zl) + '</b><span>ten miesiąc</span></div>' +
+          (m.config.forecast !== false ? '<div><b>' + (k.forecast ? '≈ ' + zl(k.forecast, 0) : '–') + '</b><span>prognoza na miesiąc</span></div>' : '') +
+          (m.config.prev !== false && c.ph > 190 ? '<div><b>' + zl(k.prev.zl) + '</b><span>poprzedni miesiąc</span></div>' : '') + '</div>';
+      }
+      const devs = k.devices || [];
+      if (m.config.devices !== false && devs.length && c.ph > 260) {
+        const rows = Math.max(1, Math.floor((c.ph - 250) / 30)), max = Math.max(...devs.map((d) => d.zl), 0.01);
+        h += '<div class="bars cost-bars">' + devs.slice(0, rows).map((d) => '<div class="row"><span class="nm">' + esc(d.name) + '</span><span class="tr"><i style="width:' +
+          Math.max(2, d.zl / max * 100) + '%"></i></span><span class="vv">' + zl(d.zl) + '</span></div>').join('') + '</div>';
+      }
+      if (k.error) h += '<div class="en-note bad-t">Ostatnie pytanie nieudane: ' + esc(k.error) + '</div>';
+      else if (k.no_rate) h += '<div class="en-note warn-t">' + k.no_rate + ' godz. bez stawki w cenniku — uzupełnij arkusz „Cennik”.</div>';
+      return h;
+    },
+  },
+});
+const MODULE_CATS = [
+  ['time', '🕐 Czas', ['clock', 'worldclock', 'calendar', 'countdown', 'timer', 'stopwatch']],
+  ['home', '💡 Światła i urządzenia', ['button', 'light', 'scenes', 'color', 'devices', 'switch']],
+  ['energy', '⚡ Prąd i koszty', ['cost', 'energy', 'energylist', 'chart', 'value', 'values']],
+  ['weather', '⛅ Pogoda i powietrze', ['weather', 'hourly', 'air', 'sun']],
+  ['info', '📰 Informacje', ['news', 'fact', 'alerts', 'status']],
+  ['other', '🍡 Mochi i reszta', ['mascot', 'voice', 'note']],
+];
+
+/* --- przycisk: swiatla jako przelacznik (Zgas / Zapal w tym samym miejscu) -------------------- */
+Object.assign(MODULES.button, {
+  desc: 'Przełącznik świateł albo dowolna akcja: tryb, strona, minutnik, mowa',
+  fields: [F.sel('action', 'Akcja', [['lights_toggle', 'Światła: zgaś / zapal (przełącznik)'], ['toggle', 'Przełącz urządzenie'],
+    ['lights_off', 'Tylko zgaś wszystkie światła'], ['lights_on', 'Tylko zapal wszystkie światła'], ['preset', 'Tryb światła'],
+    ['page', 'Przejdź do strony'], ['timer', 'Minutnik'], ['say', 'Powiedz tekst'], ['command', 'Polecenie głosowe (tekst)']]),
+    F.head('Przełącznik: napis i kolor zależą od tego, czy światło świeci'),
+    F.text('label', 'Napis, gdy świeci (dotyk zgasi)'), F.text('icon', 'Ikona, gdy świeci'),
+    F.text('label_off', 'Napis, gdy zgaszone (dotyk zapali)'), F.text('icon_off', 'Ikona, gdy zgaszone'),
+    F.sel('target', 'Urządzenie / cel', () => deviceOptions('all', true), 'dla: przełącznik, przełącz, tryb światła'),
+    F.head('Pozostałe akcje'),
+    F.sel('preset', 'Tryb', () => PRESETS.map((p) => [p.id, p.e + ' ' + p.n])),
+    F.num('page', 'Numer strony', 1, 12), F.num('minutes', 'Minuty', 1, 1440), F.text('text', 'Tekst', 'dla: powiedz, polecenie'),
+    F.check('accent', 'Wyróżniony')],
+  def: {action: 'lights_toggle', label: 'Zgaś światła', icon: '🌙', label_off: 'Zapal światła', icon_off: '💡', target: 'bulbs',
+    preset: 'jasno', page: 1, minutes: 10, text: '', accent: false},
+  render: (m) => {
+    const c = m.config;
+    if (c.action === 'lights_toggle' || c.action === 'toggle') {
+      const tg = c.target || 'bulbs';
+      const on = tg === 'bulbs' ? byKind('bulb').some((e) => e.on) : !!(resolve(tg) || {}).on;
+      const lab = on ? (c.label || (c.action === 'toggle' ? 'Wyłącz' : 'Zgaś światła')) : (c.label_off || (c.action === 'toggle' ? 'Włącz' : 'Zapal światła'));
+      const ico = on ? (c.icon ?? '🌙') : (c.icon_off ?? '💡');
+      return '<button class="big-btn sw-btn ' + (on ? 'is-on' : 'is-off') + '" data-a="button" data-mid="' + m.id + '" aria-pressed="' + on + '">' +
+        (ico ? '<span class="e">' + esc(ico) + '</span>' : '') + esc(lab) + '</button>';
+    }
+    return '<button class="big-btn' + (c.accent ? ' accent' : '') + '" data-a="button" data-mid="' + m.id + '">' +
+      (c.icon ? '<span class="e">' + esc(c.icon) + '</span>' : '') + esc(c.label || 'Przycisk') + '</button>';
+  },
+});
+/* Stary przycisk "Zgaś światła" z domyslnego panelu staje sie przelacznikiem (raz, przy wczytaniu ukladu). */
+function migratePanel(p) {
+  let changed = false;
+  for (const pg of (p && p.pages) || []) {
+    for (const m of pg.modules || []) {
+      const c = m.config || {};
+      if (m.type === 'button' && c.action === 'lights_off' && (c.label || 'Zgaś światła') === 'Zgaś światła' && (c.target || 'bulbs') === 'bulbs') {
+        m.config = Object.assign({}, c, {action: 'lights_toggle', label: 'Zgaś światła', icon: c.icon || '🌙', label_off: 'Zapal światła', icon_off: '💡'});
+        changed = true;
+      }
+    }
+  }
+  return changed;
+}
+
+/* --- dodatkowe akcje dotyku (wywoluje onAction z panel.js) ----------------------------------- */
+async function onAction2(a, t) {
+  if (a === 'mb-lights') return setLights('bulbs', {on: !byKind('bulb').some((e) => e.on)});
+  if (a === 'cost-refresh') { toast('Pytam arkusz o koszty…'); const r = await api('/api/costs/refresh', {}); if (r && r.ok === false && r.error) toast(r.error, 'err'); return; }
+  if (a === 'fact-next') { S.factN = S.factN || {}; const id = t.dataset.mid; S.factN[id] = (S.factN[id] ?? Math.floor(Date.now() / 3600000)) + 1; return renderBodies(true); }
+}
+
+/* --- co sekunde: zegary wskazowkowe, zegary swiata, odliczania -------------------------------- */
+function p2tick() {
+  const d = new Date();
+  document.querySelectorAll('.js-analog').forEach((el) => analogUpdate(el, d));
+  if (d.getSeconds() === 0 || !S.p2ticked) {
+    document.querySelectorAll('.js-wc').forEach((el) => { el.textContent = zoneTime(el.dataset.tz, d); });
+    document.querySelectorAll('.js-cdown').forEach((el) => {
+      const t = countdownText(countdownParts(el.dataset.date, el.dataset.time));
+      el.querySelector('.n').textContent = String(t.big); el.querySelector('.s').textContent = t.small;
+    });
+  }
+  S.p2ticked = true;
+}
+setInterval(p2tick, 1000);
+
+/* --- wybor modulu: kategorie zamiast jednej dlugiej listy ------------------------------------ */
+function openAdd() {
+  const used = new Set();
+  let body = '<div class="add-cats">';
+  for (const [, title, types] of MODULE_CATS) {
+    const list = types.filter((k) => MODULES[k]);
+    list.forEach((k) => used.add(k));
+    body += '<h4>' + esc(title) + '</h4><div class="types">' + list.map((k) => typeBtn(k)).join('') + '</div>';
+  }
+  const rest = Object.keys(MODULES).filter((k) => !used.has(k));
+  if (rest.length) body += '<h4>Inne</h4><div class="types">' + rest.map((k) => typeBtn(k)).join('') + '</div>';
+  showModal('Dodaj moduł', body + '</div>', '');
+  $('modal-body').onclick = (ev) => {
+    const b = ev.target.closest('[data-type]');
+    if (!b) return;
+    const d = MODULES[b.dataset.type], page = curPage();
+    let [w, h] = d.size, spot = freeSpot(page, w, h);
+    if (!spot) { [w, h] = d.min; spot = freeSpot(page, w, h); }
+    closeModal();
+    if (!spot) return toast('Brak miejsca na tej stronie: zmniejsz albo usuń moduł', 'err');
+    const m = {id: uid(), type: b.dataset.type, x: spot.x, y: spot.y, w, h, config: clone(d.def || {})};
+    page.modules.push(m);
+    renderPage();
+    if (d.fields.length) openModSettings(m);
+  };
+}
+function typeBtn(k) {
+  const d = MODULES[k];
+  return '<button data-type="' + k + '"><span class="e">' + d.e + '</span><span><b>' + esc(d.n) + '</b><span>' + esc(d.desc) + '</span></span></button>';
+}
+
+/* --- zrodla wiadomosci ------------------------------------------------------------------------ */
+async function openNewsSources(msg) {
+  const st = await api('/api/news/sources');
+  if (!st || !st.catalog) return toast('Nie można wczytać źródeł wiadomości', 'err');
+  S.newsCustom = (st.custom || []).map((c) => ({name: c.name, url: c.url}));
+  const groups = {};
+  for (const c of st.catalog) (groups[c.group] = groups[c.group] || []).push(c);
+  const count = (name) => st.counts && st.counts[name] ? ' <small>' + st.counts[name] + ' teraz</small>' : '';
+  const err = (url) => st.errors && st.errors[url] ? ' <small class="bad-t">błąd</small>' : '';
+  let h = (msg || '') + '<p class="muted">Zaznacz źródła, z których panel i wygaszacz biorą wiadomości. Możesz też dodać własny kanał RSS.</p>';
+  for (const [g, list] of Object.entries(groups)) {
+    h += '<h4>' + esc(g) + '</h4><div class="checks src-checks">' + list.map((c) => '<label><input type="checkbox" data-src="' + esc(c.id) + '"' + (c.on ? ' checked' : '') +
+      '>' + esc(c.name) + count(c.name) + err(c.url) + '</label>').join('') + '</div>';
+  }
+  h += '<h4>Własne kanały RSS</h4><div id="ns-custom"></div>' +
+    '<div class="form"><label for="ns-name">Nazwa</label><input type="text" id="ns-name" data-osk placeholder="np. Mój blog">' +
+    '<label for="ns-url">Adres RSS</label><input type="text" id="ns-url" data-osk placeholder="https://…/rss">' +
+    '<span></span><button class="btn" id="ns-add" type="button">Sprawdź i dodaj</button></div><div id="ns-msg"></div>' + oskHtml();
+  showModal('Wiadomości', h, '<button class="btn" data-close>Anuluj</button><button class="btn primary" id="ns-save">Zapisz</button>');
+  const drawCustom = () => {
+    $('ns-custom').innerHTML = S.newsCustom.length ? S.newsCustom.map((c, i) => '<div class="ns-row"><b>' + esc(c.name) + '</b><span>' + esc(c.url) + '</span>' +
+      '<button class="btn small danger" data-ns-del="' + i + '" type="button">Usuń</button></div>').join('') : '<p class="muted">Brak — dodaj poniżej.</p>';
+  };
+  drawCustom();
+  oskBind($('modal-body'));
+  $('ns-custom').onclick = (ev) => { const b = ev.target.closest('[data-ns-del]'); if (b) { S.newsCustom.splice(Number(b.dataset.nsDel), 1); drawCustom(); } };
+  $('ns-add').onclick = async () => {
+    const url = $('ns-url').value.trim(), name = $('ns-name').value.trim();
+    if (!url) return;
+    $('ns-msg').innerHTML = '<div class="info-box busy">⏳ Sprawdzam kanał…</div>';
+    const r = await api('/api/news/test', {url});
+    if (!r.ok) { $('ns-msg').innerHTML = '<div class="err-box">' + esc(r.error || 'Nie działa') + '</div>'; return; }
+    S.newsCustom.push({name: name || url.split('/')[2] || url, url});
+    $('ns-url').value = ''; $('ns-name').value = '';
+    $('ns-msg').innerHTML = '<div class="info-box">✓ Działa: ' + r.count + ' wiadomości, np. „' + esc(r.first) + '”. Pamiętaj o „Zapisz”.</div>';
+    drawCustom();
+  };
+  $('ns-save').onclick = async () => {
+    const sources = [...document.querySelectorAll('[data-src]')].filter((x) => x.checked).map((x) => x.dataset.src);
+    const res = await api('/api/news/sources', {sources, custom: S.newsCustom}, 'PUT');
+    if (!res.ok) { $('ns-msg').innerHTML = '<div class="err-box">' + esc(res.error || 'Błąd zapisu') + '</div>'; return; }
+    closeModal();
+    toast('Zapisano źródła wiadomości — pobieram nowe');
+    setTimeout(loadNews, 8000);
+  };
+}
+
+/* --- wygaszacz: zegar (styl, rozmiar, kolor) i Mochi co N slajdow ----------------------------- */
+function saverCfg() { return slidesCfg(); }
+function svApplyClock() {
+  const c = saverCfg(), sv = $('saver');
+  const st = c.saver_clock_style || 'bold';
+  sv.dataset.clk = st;
+  sv.style.setProperty('--svclk-size', (Number(c.saver_clock_size) || 150) + 'px');
+  sv.style.setProperty('--svclk-color', c.saver_clock_color || '#e8edf5');
+  sv.classList.toggle('no-date', c.saver_date === false);
+  sv.classList.toggle('no-wx', c.saver_weather === false);
+  const el = $('sv-clock');
+  if (st === 'analog') {
+    if (!el.querySelector('.js-analog')) el.innerHTML = analogSvg(!!c.saver_clock_seconds, c.saver_clock_color || '#e8edf5');
+    analogUpdate(el.querySelector('.js-analog'), new Date());
+  } else {
+    const d = new Date();
+    el.innerHTML = pad(d.getHours()) + ':' + pad(d.getMinutes()) + (c.saver_clock_seconds ? '<span class="sec">' + pad(d.getSeconds()) + '</span>' : '');
+  }
+}
+const MOCHI_TOPICS = [['pogoda', 'Pogoda'], ['godzina', 'Godzina i pora dnia'], ['ciekawostka', 'Ciekawostka'], ['prad', 'Prąd i koszty'], ['minutniki', 'Minutniki']];
+function mochiSays(topic) {
+  const s = S.state || {}, w = s.weather, d = new Date(), h = d.getHours();
+  if (topic === 'pogoda' && w) {
+    const t0 = (w.days || [])[0] || {};
+    let tip = '';
+    if ((t0.rain || 0) >= 60) tip = ' Weź parasol! ☂️';
+    else if (w.temp <= 0) tip = ' Czapka i rękawiczki! 🧤';
+    else if (w.temp >= 27) tip = ' Pij dużo wody! 💧';
+    else if (w.air && w.air.aqi > 60) tip = ' Powietrze kiepskie — nie wietrz długo.';
+    return 'Na dworze ' + w.temp + '°, ' + w.desc.toLowerCase() + '.' + tip;
+  }
+  if (topic === 'godzina') {
+    const part = h < 5 ? 'Późno już… dobranoc! 🌙' : h < 10 ? 'Dzień dobry! ☀️' : h < 13 ? 'Miłego przedpołudnia!' : h < 18 ? 'Miłego popołudnia!' : h < 22 ? 'Dobry wieczór!' : 'Pora powoli kończyć dzień. 🌙';
+    const ss = ((w && w.days) || [])[0];
+    let sun = '';
+    if (ss && ss.sunset) {
+      const [sh, sm] = ss.sunset.split(':').map(Number), left = sh * 60 + sm - (h * 60 + d.getMinutes());
+      if (left > 0 && left < 180) sun = ' Do zachodu słońca ' + (left >= 60 ? Math.floor(left / 60) + ' h ' : '') + (left % 60) + ' min.';
+    }
+    return 'Jest ' + pad(h) + ':' + pad(d.getMinutes()) + '. ' + part + sun;
+  }
+  if (topic === 'prad' && s.energy) {
+    const k = s.costs || {};
+    return 'Teraz dom bierze ' + fmt(s.energy.power_w) + ' W.' + (k.today ? ' Dziś prąd kosztował ' + zl(k.today.zl) + '.' : '') +
+      (k.forecast ? ' Prognoza na miesiąc: ok. ' + zl(k.forecast, 0) + '.' : '');
+  }
+  if (topic === 'minutniki' && (s.timers || []).length) {
+    const t = s.timers[0];
+    return 'Minutnik „' + t.label + '”: zostało ' + mmss(t.remaining - (Date.now() - S.stateAt) / 1000) + '.';
+  }
+  return 'Wiesz, że… ' + factFor(Math.floor(Date.now() / 60000));
+}
+function mochiTopicNext() {
+  const c = saverCfg(), wanted = (Array.isArray(c.saver_mochi_topics) && c.saver_mochi_topics.length ? c.saver_mochi_topics : ['ciekawostka']);
+  const s = S.state || {};
+  const ok = wanted.filter((t) => (t !== 'pogoda' || s.weather) && (t !== 'prad' || s.energy) && (t !== 'minutniki' || (s.timers || []).length));
+  const list = ok.length ? ok : ['ciekawostka'];
+  S.mochiTopicIdx = ((S.mochiTopicIdx || 0) + 1) % list.length;
+  return list[S.mochiTopicIdx];
+}
+function mochiArt() {
+  const pixel = theme().preset === 'pixel' || theme().preset === 'terminal';
+  return (pixel ? MOCHI_PIXEL : MOCHI_SVG).replace('data-s=""', 'data-s="happy"');
+}
+function mochiVisit(show) {
+  let box = $('sv-visit');
+  if (!box) { box = document.createElement('div'); box.id = 'sv-visit'; $('saver').appendChild(box); }
+  if (!show) { box.className = ''; box.innerHTML = ''; S.mochiVisiting = false; return; }
+  const secs = Math.max(8, Number(saverCfg().saver_seconds) || 12);
+  box.style.setProperty('--hop', secs + 's');
+  box.innerHTML = '<div class="hopper"><div class="bubble">' + esc(mochiSays(mochiTopicNext())) + '</div><div class="art">' + mochiArt() + '</div></div>';
+  box.className = 'on';
+  S.mochiVisiting = true;
+}
+/* Wolane przez panel.js co "Czas jednego slajdu": true = ten krok to wizyta Mochi (slajd stoi). */
+function saverStep() {
+  const every = Number(saverCfg().saver_mochi_every ?? 5);
+  S.saverStepN = (S.saverStepN || 0) + 1;
+  if (every > 0 && S.saverStepN % (every + 1) === 0 && saverMode() !== 'off') { mochiVisit(true); return true; }
+  if (S.mochiVisiting) mochiVisit(false);
+  return false;
+}
+
+/* --- widok prosty na telefon (dostep zdalny) ------------------------------------------------- */
+function viewPref() {
+  const q = new URLSearchParams(location.search).get('view');
+  if (q === 'simple' || q === 'full') return q;
+  try { return localStorage.getItem('domhub.view') || ''; } catch (e) { return ''; }
+}
+function mobileWanted() {
+  const p = viewPref();
+  if (p) return p === 'simple';
+  return !!(S.who && S.who.local === false) && Math.min(window.innerWidth, screen.width || 9999) < 760;
+}
+function setView(v) {
+  try { localStorage.setItem('domhub.view', v); } catch (e) { /* prywatne okno */ }
+  location.href = location.pathname;          // bez ?view=..., wybor zapamietany w przegladarce
+}
+function mobileInit() {
+  if (!mobileWanted()) {
+    if (S.who && S.who.local === false) {             // na komputerze zdalnie: przycisk do widoku prostego
+      const b = document.createElement('button');
+      b.className = 'view-btn'; b.textContent = '📱 Widok prosty'; b.onclick = () => setView('simple');
+      document.querySelector('.bar-right').prepend(b);
+    }
+    return false;
+  }
+  S.mobile = true;
+  document.body.classList.add('mobile');
+  const box = document.createElement('div');
+  box.id = 'mobile';
+  box.innerHTML = '<header class="mb-top"><b>DomHub</b><span class="mb-wx" id="mb-wx"></span><span class="conn" id="mb-conn"></span>' +
+    '<button class="btn small" id="mb-full">Pełny panel</button></header><div id="mb-dyn"></div>' +
+    '<section class="mb-card mb-ask"><h3>🎙️ Powiedz Mochi</h3><div class="mb-ask-row"><input type="text" id="mb-q" placeholder="np. zgaś światło, ile kosztował prąd?" enterkeyhint="send">' +
+    '<button class="btn" id="mb-mic" aria-label="Mów" hidden>🎤</button><button class="btn primary" id="mb-send">Wyślij</button></div>' +
+    '<label class="mb-speak"><input type="checkbox" id="mb-speak"> Odpowiedz też na głos w domu</label><div class="mb-reply" id="mb-reply"></div></section>';
+  document.body.appendChild(box);
+  $('mb-full').onclick = () => setView('full');
+  box.addEventListener('click', onAction);
+  box.addEventListener('input', onInput);
+  box.addEventListener('change', onChange);
+  box.addEventListener('pointerdown', (ev) => { if (ev.target.type === 'range') S.mbHold = Date.now() + 8000; });
+  box.addEventListener('pointerup', () => { S.mbHold = Date.now() + 1500; });
+  const send = async () => {
+    const text = $('mb-q').value.trim();
+    if (!text) return;
+    $('mb-reply').innerHTML = '<span class="muted">Myślę…</span>';
+    const r = await api('/api/command', {text, speak: $('mb-speak').checked});
+    $('mb-reply').innerHTML = '<div class="q">„' + esc(text) + '”</div><div>' + esc((r && r.reply) || (r && r.error) || 'Brak odpowiedzi') + '</div>';
+    $('mb-q').value = '';
+  };
+  $('mb-send').onclick = send;
+  $('mb-q').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') send(); });
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (SR) {
+    $('mb-mic').hidden = false;
+    $('mb-mic').onclick = () => {
+      const rec = new SR();
+      rec.lang = 'pl-PL'; rec.interimResults = false; rec.maxAlternatives = 1;
+      $('mb-mic').classList.add('rec');
+      rec.onresult = (e) => { $('mb-q').value = e.results[0][0].transcript; send(); };
+      rec.onerror = (e) => toast('Mikrofon: ' + (e.error === 'not-allowed' ? 'brak zgody przeglądarki' : e.error), 'err');
+      rec.onend = () => $('mb-mic').classList.remove('rec');
+      rec.start();
+    };
+  }
+  renderMobile();
+  return true;
+}
+function renderMobile() {
+  if (!S.mobile || !$('mb-dyn')) return;
+  if (S.mbHold && Date.now() < S.mbHold) return;      // nie przerysowuj pod palcem przesuwajacym suwak
+  const s = S.state || {}, w = s.weather, bulbs = byKind('bulb'), plugs = byKind('switch'), on = bulbs.some((e) => e.on);
+  $('mb-wx').textContent = w ? w.icon + ' ' + w.temp + '°' : '';
+  $('mb-conn').classList.toggle('ok', S.connected);
+  let h = '<section class="mb-card"><h3>💡 Światła<span class="r">' + bulbs.filter((e) => e.on).length + ' z ' + bulbs.length + '</span></h3>';
+  if (bulbs.length) {
+    h += '<button class="big-btn sw-btn mb-master ' + (on ? 'is-on' : 'is-off') + '" data-a="mb-lights">' + (on ? '🌙 Zgaś wszystkie' : '💡 Zapal wszystkie') + '</button>';
+    h += bulbs.map((e) => '<div class="mb-dev' + (e.online ? '' : ' offline') + '"><div class="mb-row"><span class="dev-ico' + (e.on ? ' on' : '') + '">' + I.bulb + '</span>' +
+      '<span class="mb-name">' + esc(e.name) + '<small>' + esc(devStatus(e)) + '</small></span><button class="switch' + (e.on ? ' on' : '') + '" data-a="toggle" data-id="' +
+      esc(e.id) + '" aria-label="Przełącz"></button></div>' +
+      (e.on && e.brightness !== null && e.brightness !== undefined ? '<input type="range" class="mb-bri bri" min="1" max="100" value="' + e.brightness + '" data-a="bri" data-id="' + esc(e.id) +
+        '" style="--v:' + e.brightness + '%" aria-label="Jasność">' : '') + '</div>').join('');
+    h += '<div class="mb-presets">' + ['jasno', 'cieple', 'relaks', 'noc'].map(presetById).filter(Boolean).map((p) =>
+      '<button class="chip" data-a="preset" data-p="' + p.id + '" data-t="bulbs">' + p.e + ' ' + esc(p.n) + '</button>').join('') + '</div>';
+  } else h += '<p class="muted">Brak żarówek.</p>';
+  h += '</section>';
+  if (plugs.length) {
+    h += '<section class="mb-card"><h3>🔌 Gniazdka<span class="r">' + plugs.filter((e) => e.on).length + ' włączonych</span></h3>' + plugs.map((e) =>
+      '<div class="mb-dev' + (e.online ? '' : ' offline') + '"><div class="mb-row"><span class="dev-ico plug' + (e.on ? ' on' : '') + '">' + I.plug + '</span><span class="mb-name">' +
+      esc(e.name) + '<small>' + esc(e.online ? (e.on ? 'włączone' : 'wyłączone') : offText(e)) + (e.power_w ? ' · ' + fmt(e.power_w, e.power_w < 10 ? 1 : 0) + ' W' : '') +
+      '</small></span><button class="switch teal' + (e.on ? ' on' : '') + '" data-a="toggle" data-id="' + esc(e.id) + '" aria-label="Przełącz"></button></div></div>').join('') + '</section>';
+  }
+  if (s.energy) {
+    const k = s.costs || {}, sm = S.summary || {};
+    h += '<section class="mb-card"><h3>⚡ Prąd</h3><div class="mb-vals"><div><b>' + fmt(s.energy.power_w) + ' W</b><span>teraz</span></div>' +
+      '<div><b>' + fmt(sm.today_kwh, 2) + ' kWh</b><span>dziś</span></div>' +
+      (k.today ? '<div><b>' + zl(k.today.zl) + '</b><span>dziś</span></div><div><b>' + zl(k.month.zl) + '</b><span>ten miesiąc</span></div>' : '') + '</div></section>';
+  }
+  const tms = s.timers || [];
+  if (tms.length) h += '<section class="mb-card"><h3>⏲️ Minutniki</h3>' + tms.map((t) => '<div class="mb-row"><span class="mb-name">' + esc(t.label) + '</span><b>' +
+    mmss(t.remaining) + '</b><button class="btn small danger" data-a="tm" data-op="cancel" data-t="' + t.id + '">✕</button></div>').join('') + '</section>';
+  $('mb-dyn').innerHTML = h;
+}

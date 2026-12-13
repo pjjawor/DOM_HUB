@@ -19,7 +19,7 @@ import sys
 import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
@@ -46,7 +46,11 @@ DEFAULTS = {
     "screen": {"idle_seconds": 180, "brightness_day": 80, "brightness_night": 15,
                "night_start": "22:30", "night_end": "06:30",
                "saver": "news", "saver_brightness": 30, "saver_night_off": True,
-               "saver_seconds": 12, "saver_news": True, "saver_weather_every": 4, "saver_energy_every": 6},
+               "saver_seconds": 12, "saver_news": True, "saver_weather_every": 4, "saver_energy_every": 6,
+               # zegar na wygaszaczu i Mochi miedzy slajdami
+               "saver_clock_style": "bold", "saver_clock_size": 150, "saver_clock_color": "#e8edf5",
+               "saver_clock_seconds": False, "saver_date": True, "saver_weather": True,
+               "saver_mochi_every": 5, "saver_mochi_topics": ["pogoda", "godzina", "ciekawostka", "prad"]},
     "sound": {"volume": 60, "timer": True, "notify": False, "voice": True,
               "quiet_start": "22:00", "quiet_end": "07:00"},
     "voice": {"enabled": True, "wake_words": list(wake.DEFAULT_WAKE),
@@ -461,6 +465,52 @@ WMO = {0: ("Bezchmurnie", "☀️"), 1: ("Prawie bezchmurnie", "🌤️"), 2: ("
 DAYS = ["pon.", "wt.", "śr.", "czw.", "pt.", "sob.", "niedz."]
 
 
+def _hm(iso) -> str:
+    """'2026-12-13T07:52' -> '07:52'."""
+    return str(iso)[11:16] if iso and len(str(iso)) >= 16 else ""
+
+
+def _r1(v):
+    return None if v is None else round(float(v), 1)
+
+
+AQI_LEVELS = ((20, "bardzo dobre", "#2fd16b"), (40, "dobre", "#9be15d"), (60, "umiarkowane", "#ffcc00"),
+              (80, "złe", "#ff8a00"), (100, "bardzo złe", "#ff3b30"))
+
+
+def aqi_label(aqi: float) -> tuple[str, str]:
+    for top, label, color in AQI_LEVELS:
+        if aqi <= top:
+            return label, color
+    return "skrajnie złe", "#bf5af2"
+
+
+def hours_from(hourly: dict, now_iso: str | None, n: int = 12) -> list[dict]:
+    """Prognoza godzinowa od biezacej godziny: [{h, temp, rain, icon}]."""
+    times = hourly.get("time") or []
+    if not times:
+        return []
+    start = 0
+    if now_iso:
+        cur = str(now_iso)[:13]
+        for i, tm in enumerate(times):
+            if str(tm)[:13] >= cur:
+                start = i
+                break
+    out = []
+    for i in range(start, min(len(times), start + n)):
+        try:
+            code = hourly["weather_code"][i]
+            icon = WMO.get(code, ("", "🌡️"))[1]
+            if icon == "☀️" and not hourly.get("is_day", [1] * len(times))[i]:
+                icon = "🌙"
+            out.append({"h": str(times[i])[11:13], "temp": round(hourly["temperature_2m"][i]),
+                        "rain": hourly.get("precipitation_probability", [None] * len(times))[i], "icon": icon})
+        except (KeyError, IndexError, TypeError):
+            break
+    return out
+
+
 class Weather:
     def __init__(self, cfg):
         self.cfg = cfg["general"]
@@ -471,7 +521,8 @@ class Weather:
         params = {
             "latitude": self.cfg["latitude"], "longitude": self.cfg["longitude"],
             "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,relative_humidity_2m,is_day",
-            "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+            "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset",
+            "hourly": "temperature_2m,precipitation_probability,weather_code,is_day",
             "timezone": "auto", "forecast_days": 5}
         try:
             async with session.get("https://api.open-meteo.com/v1/forecast", params=params) as resp:
@@ -487,14 +538,35 @@ class Weather:
                              "code": daily["weather_code"][i],
                              "max": round(daily["temperature_2m_max"][i]),
                              "min": round(daily["temperature_2m_min"][i]),
-                             "rain": daily["precipitation_probability_max"][i]})
+                             "rain": daily["precipitation_probability_max"][i],
+                             "sunrise": _hm(daily.get("sunrise", [None] * 9)[i]),
+                             "sunset": _hm(daily.get("sunset", [None] * 9)[i])})
             self.data = {"city": self.cfg["city"], "temp": round(cur["temperature_2m"]),
                          "feels": round(cur["apparent_temperature"]), "desc": desc, "icon": icon,
                          "wind": round(cur["wind_speed_10m"]), "humidity": cur["relative_humidity_2m"],
-                         "days": days, "code": cur["weather_code"], "is_day": bool(cur.get("is_day", 1))}
+                         "days": days, "code": cur["weather_code"], "is_day": bool(cur.get("is_day", 1)),
+                         "hours": hours_from(raw.get("hourly") or {}, cur.get("time")),
+                         "air": self.data.get("air") if self.data else None}
             self.fetched = time.time()
         except Exception as exc:  # noqa: BLE001
             log.warning("Pogoda: %s", exc)
+        await self.refresh_air(session)
+
+    async def refresh_air(self, session: ClientSession):
+        """Jakosc powietrza (Open-Meteo, darmowe, bez klucza): europejski indeks AQI i pyly."""
+        params = {"latitude": self.cfg["latitude"], "longitude": self.cfg["longitude"],
+                  "current": "european_aqi,pm2_5,pm10", "timezone": "auto"}
+        try:
+            async with session.get("https://air-quality-api.open-meteo.com/v1/air-quality", params=params) as resp:
+                resp.raise_for_status()
+                cur = (await resp.json())["current"]
+            aqi = cur.get("european_aqi")
+            if self.data is not None and aqi is not None:
+                label, color = aqi_label(aqi)
+                self.data["air"] = {"aqi": round(aqi), "pm25": _r1(cur.get("pm2_5")), "pm10": _r1(cur.get("pm10")),
+                                    "label": label, "color": color}
+        except Exception as exc:  # noqa: BLE001
+            log.info("Jakosc powietrza: %s", exc)
 
     def spoken(self) -> str:
         w = self.data
@@ -646,8 +718,15 @@ def validate_panel(data) -> dict:
 
 SETTINGS_SCREEN = {"idle_seconds": (0, 3600), "brightness_day": (5, 100), "brightness_night": (0, 100),
                    "saver_brightness": (0, 100), "saver_seconds": (5, 120), "saver_weather_every": (0, 30),
-                   "saver_energy_every": (0, 30)}
+                   "saver_energy_every": (0, 30), "saver_clock_size": (60, 320), "saver_mochi_every": (0, 30)}
 SAVERS = ("news", "clock", "mochi", "off")
+CLOCK_STYLES = ("bold", "pixel", "thin", "digital", "analog")
+MOCHI_TOPICS = ("pogoda", "godzina", "ciekawostka", "prad", "minutniki")
+SCREEN_BOOLS = ("saver_night_off", "saver_news", "saver_clock_seconds", "saver_date", "saver_weather")
+SCREEN_KEYS = ("idle_seconds", "brightness_day", "brightness_night", "night_start", "night_end", "saver",
+               "saver_brightness", "saver_night_off", "saver_seconds", "saver_news", "saver_weather_every",
+               "saver_energy_every", "saver_clock_style", "saver_clock_size", "saver_clock_color",
+               "saver_clock_seconds", "saver_date", "saver_weather", "saver_mochi_every", "saver_mochi_topics")
 
 
 # --------------------------------------------------------------------------
@@ -696,6 +775,7 @@ class Hub:
         # kiosk (Chromium na ekranie): czy panel naprawde sie zaladowal - pilnuje tego kiosk-session.sh
         self.kiosk_ws: set = set()
         self.kiosk_since = time.time()
+        self.costs: dict = {"ok": False, "set": False}      # zlotowki z arkusza (refresh_costs)
         self.inputs = inputs.InputControl(cfg["input"])
         self.news = news.News(cfg["news"])
         self.interim_said, self._speak_now = False, False
@@ -931,8 +1011,7 @@ class Hub:
                 "weather": self.weather.data, "voice": self.voice,
                 "screen": {"idle_seconds": sc["idle_seconds"], "asleep": self.backlight.asleep,
                            "saver": sc.get("saver", "news"), "saver_night_off": bool(sc.get("saver_night_off", True)),
-                           "slides": {k: sc.get(k) for k in ("saver_seconds", "saver_news", "saver_weather_every",
-                                                             "saver_energy_every")},
+                           "slides": {k: sc.get(k) for k in SCREEN_KEYS if k.startswith("saver_")},
                            "night": in_night(datetime.now(), sc["night_start"], sc["night_end"])},
                 "assistant": self.llm.provider(),
                 "wake_words": [w.title() for w in self.listener.report["active"]] if self.listener else [],
@@ -941,6 +1020,7 @@ class Hub:
                 "key_errors": sorted({e["name"] for e in self.devices.entities() if e.get("key_error")}),
                 "discovery": bool(self.discovery and self.discovery.listening),
                 "tuya_auto": self.tuya.auto_ready(),
+                "costs": self.costs,
                 "ts": int(time.time())}
 
     async def broadcast(self):
@@ -988,10 +1068,7 @@ class Hub:
 
     def settings(self) -> dict:
         sc = self.cfg["screen"]
-        return {"screen": {k: sc.get(k) for k in ("idle_seconds", "brightness_day", "brightness_night",
-                                                    "night_start", "night_end", "saver", "saver_brightness",
-                                                    "saver_night_off", "saver_seconds", "saver_news",
-                                                    "saver_weather_every", "saver_energy_every")},
+        return {"screen": {k: sc.get(k) for k in SCREEN_KEYS},
                 "sound": dict(self.cfg["sound"]),
                 "assistant": {"provider": self.cfg["assistant"]["provider"], "active": self.llm.provider(),
                               "claude_key": bool(self.cfg["assistant"].get("claude_api_key")),
@@ -1001,6 +1078,31 @@ class Hub:
                 "energy": {k: self.cfg["energy"][k] for k in ("poll_seconds", "sheet_resolution_minutes",
                                                               "send_minutes", "samples_keep_days")},
                 "config_file": str(self.cfg_path)}
+
+    def write_config(self, section: str, values: dict):
+        """Zapis kilku wartosci do config.toml (sprawdzony TOML, prawa pliku bez zmian) i do pamieci."""
+        import sheet_setup
+        if values and self.cfg_path.exists():
+            text = self.cfg_path.read_text(encoding="utf-8")
+            for k, v in values.items():
+                text = sheet_setup.set_value(text, section, k, v)
+            tomllib.loads(text)
+            tmp = self.cfg_path.with_suffix(".tmp")
+            tmp.write_text(text, encoding="utf-8")
+            os.chmod(tmp, self.cfg_path.stat().st_mode & 0o777)
+            tmp.replace(self.cfg_path)
+        self.cfg.setdefault(section, {}).update(values)
+
+    def save_news_sources(self, body: dict) -> dict:
+        ids = [i for i in (body.get("sources") or []) if i in news.CATALOG_IDS]
+        custom = news.parse_custom([f"{c.get('name', '')}|{c.get('url', '')}" for c in (body.get("custom") or [])
+                                    if isinstance(c, dict)])
+        if not ids and not custom:
+            raise ValueError("Wybierz co najmniej jedno źródło wiadomości.")
+        self.write_config("news", {"sources": ids, "custom": [f"{c['name']}|{c['url']}" for c in custom]})
+        active = {f["url"] for f in news.resolve_feeds(self.cfg["news"])}
+        self.news.errors = {u: e for u, e in self.news.errors.items() if u in active}
+        return self.news.sources()
 
     def save_update_settings(self, body: dict) -> dict:
         import re as _re
@@ -1040,8 +1142,18 @@ class Hub:
                 if v not in SAVERS:
                     raise ValueError("saver: news | clock | mochi | off")
                 new[k] = v
-            elif k in ("saver_night_off", "saver_news"):
+            elif k in SCREEN_BOOLS:
                 new[k] = bool(v)
+            elif k == "saver_clock_style":
+                if v not in CLOCK_STYLES:
+                    raise ValueError("saver_clock_style: " + " | ".join(CLOCK_STYLES))
+                new[k] = v
+            elif k == "saver_clock_color":
+                if not _re.fullmatch(r"#[0-9a-fA-F]{6}", str(v)):
+                    raise ValueError("saver_clock_color: #rrggbb")
+                new[k] = str(v).lower()
+            elif k == "saver_mochi_topics":
+                new[k] = [x for x in MOCHI_TOPICS if x in (v or [])]
         if new and self.cfg_path.exists():
             text = self.cfg_path.read_text(encoding="utf-8")
             for k, v in new.items():
@@ -1139,6 +1251,45 @@ class Hub:
         self.backlight.set_percent(0)
         self.backlight.asleep = True
         self.backlight.mode = "off"
+
+    # --- koszty w zl: liczy arkusz Google (cennik z datami), Chromebook tylko pyta -----------
+    async def cost_loop(self):
+        await asyncio.sleep(25)
+        while True:
+            try:
+                await self.refresh_costs()
+            except Exception:  # noqa: BLE001
+                log.exception("Koszty z arkusza")
+            await asyncio.sleep(1800 if self.costs.get("ok") else 600)
+
+    async def refresh_costs(self) -> dict:
+        if not self.energy or not self.energy.sheet["configured"]:
+            self.costs = {"ok": False, "set": False, "error": "arkusz Google nie jest połączony (hubctl sheet-setup)"}
+            return self.costs
+        now = datetime.now().astimezone()
+        out: dict = {"ok": True, "set": True, "at": int(time.time())}
+        for key, period in (("today", "today"), ("month", "month"), ("prev", "last_month")):
+            frm, to = assistant.period_range(period, now)
+            r = await self.energy.sheet_cost(frm, to, [])
+            if not r.get("ok"):
+                old = {k: v for k, v in self.costs.items() if k in ("today", "month", "prev", "forecast", "devices")}
+                self.costs = dict(old, ok=False, set=True, error=r.get("error") or "błąd arkusza", at=int(time.time()))
+                await self.broadcast()
+                return self.costs
+            out[key] = {"zl": round(float(r.get("zl") or 0), 2), "kwh": round(float(r.get("kwh") or 0), 2),
+                        "no_rate": int(r.get("bez_stawki") or 0)}
+            if key == "month":
+                devs = [{"id": k, "name": v.get("nazwa") or k, "zl": round(float(v.get("zl") or 0), 2),
+                         "kwh": round(float(v.get("kwh") or 0), 2)} for k, v in (r.get("urzadzenia") or {}).items()]
+                out["devices"] = sorted(devs, key=lambda d: -d["zl"])[:15]
+        start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        nxt = (start + timedelta(days=32)).replace(day=1)
+        frac = (now - start).total_seconds() / (nxt - start).total_seconds()
+        out["forecast"] = round(out["month"]["zl"] / frac, 2) if frac > 0.05 and out["month"]["zl"] > 0 else None
+        out["no_rate"] = out["month"]["no_rate"] + out["today"]["no_rate"]
+        self.costs = out
+        await self.broadcast()
+        return out
 
     async def screen_loop(self):
         """Poczatek i koniec nocy: jasnosc dzienna/nocna bez dotykania ekranu, wygaszacz <-> zgaszony ekran."""
@@ -1364,6 +1515,7 @@ class Hub:
                         asyncio.create_task(self.weather_loop())]
         app["tasks"].append(asyncio.create_task(self.audio_loop()))
         app["tasks"].append(asyncio.create_task(self.screen_loop()))
+        app["tasks"].append(asyncio.create_task(self.cost_loop()))
         if self.discovery:
             await self.discovery.start()
             app["tasks"].append(asyncio.create_task(self.discovery.loop()))
@@ -1534,6 +1686,10 @@ def make_app(hub: Hub) -> web.Application:
                     hub.kiosk_since = time.time()
         return ws
 
+    @r.post("/api/costs/refresh")
+    async def costs_refresh(_):
+        return web.json_response(await hub.refresh_costs())
+
     @r.get("/api/kiosk")
     async def kiosk_alive(_):
         # kiosk-session.sh: panel na ekranie zyje, gdy ma otwarte polaczenie WebSocket z tego komputera
@@ -1691,6 +1847,28 @@ def make_app(hub: Hub) -> web.Application:
             hub.news.session = hub.session
         await hub.news.refresh()
         return web.json_response(dict(hub.news.status(), ok=True))
+
+    @r.get("/api/news/sources")
+    async def news_sources(_):
+        return web.json_response(hub.news.sources())
+
+    @r.put("/api/news/sources")
+    async def news_sources_put(request):
+        try:
+            res = hub.save_news_sources(await request.json())
+        except (ValueError, TypeError, OSError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        if hub.news.session is None:
+            hub.news.session = hub.session
+        asyncio.create_task(hub.news.refresh())
+        return web.json_response(dict(res, ok=True))
+
+    @r.post("/api/news/test")
+    async def news_test(request):
+        body = await request.json()
+        if hub.news.session is None:
+            hub.news.session = hub.session
+        return web.json_response(await hub.news.test_feed(str(body.get("url", "")).strip()))
 
     @r.get("/api/news/article")
     async def news_article(request):

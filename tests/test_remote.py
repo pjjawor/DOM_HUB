@@ -1,6 +1,7 @@
 """Dostep zdalny: osobny port HTTPS z logowaniem, kiosk bez hasla, lista sieci, blokada po zlych haslach,
 ciasteczko HttpOnly/Secure/SameSite, Origin (CSRF i WebSocket), tokeny API, wylogowanie, naglowki."""
-import asyncio, json, shutil, ssl, subprocess, sys, tempfile
+import asyncio
+import time, json, shutil, ssl, subprocess, sys, tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -87,7 +88,7 @@ async def main():
         async with s.post(R + "/api/login", json={"password": "haslo-do-testow-123", "name": "Laptop"}, headers=O) as r:
             ok(r.status == 200 and (await r.json())["ok"], "logowanie")
             sc = r.headers.get("Set-Cookie", "")
-            ok("HttpOnly" in sc and "Secure" in sc and "SameSite=Strict" in sc and "domhub_s=" in sc, sc)
+            ok("HttpOnly" in sc and "Secure" in sc and "SameSite=Lax" in sc and "domhub_s=" in sc and "Max-Age=31536000" in sc, sc)
         ok("domhub_s" not in (tmp / "sessions.json").read_text() and len(json.loads((tmp / "sessions.json").read_text())) == 1,
            "na dysku tylko skrot tokenu")
         async with s.get(R + "/api/state") as r:
@@ -107,6 +108,28 @@ async def main():
         async with s.ws_connect(R + "/ws", headers=O) as ws:
             msg = await ws.receive(timeout=5)
             ok("devices" in json.loads(msg.data), "WebSocket po zalogowaniu")
+        # zapamietana przegladarka: termin od OSTATNIEGO uzycia - bliski koniec sam sie przedluza, z nowym ciasteczkiem
+        rec = next(iter(h.remote.sessions.data.values()))
+        rec["expires"] = int(time.time()) + 3 * 86400
+        async with s.get(R + "/api/state") as r:
+            sc2 = r.headers.get("Set-Cookie", "")
+            ok(r.status == 200 and "Max-Age=31536000" in sc2 and "SameSite=Lax" in sc2, ("przedluzone ciasteczko", sc2))
+        ok(rec["expires"] > time.time() + 364 * 86400, "sesja przedluzona o rok od teraz")
+        async with s.get(R + "/api/state") as r:
+            ok(r.status == 200 and "domhub_s" not in r.headers.get("Set-Cookie", ""), "bez przedluzania przy kazdym zapytaniu")
+        old = {"id": "x1", "kind": "session", "name": "stara", "ip": "", "created": int(time.time()) - 29 * 86400,
+               "last": 0, "expires": int(time.time()) + 86400}          # sesja sprzed zmiany: bez pola "days"
+        h.remote.sessions.data[remote._h("stary-token")] = old
+        ok(h.remote.sessions.check("stary-token", "127.0.0.1").get("renewed") and old["expires"] > time.time() + 300 * 86400,
+           "stare zapamietane sesje tez sie przedluzaja")
+        h.remote.sessions.data.pop(remote._h("stary-token"))
+        short = h.remote.sessions.create("session", "bez zapamietania", "", 0.5)
+        ok(not h.remote.sessions.check(short, "127.0.0.1").get("renewed"), "sesja bez 'Zapamiętaj' sie nie przedluza")
+        h.remote.sessions.revoke(token=short)
+        async with s.get(R + "/login") as r:
+            ok("api/whoami" in await r.text(), "strona logowania sama przechodzi do panelu, gdy zalogowany")
+        async with s.get(R + "/api/state") as r:
+            ok("microphone=(self)" in r.headers.get("Permissions-Policy", ""), "mikrofon dla polecen z telefonu")
         async with s.get(R + "/api/remote") as r:
             st = await r.json()
             ok(st["enabled"] and st["password_set"] and len(st["sessions"]) == 1 and "password_hash" not in json.dumps(st), st.keys())

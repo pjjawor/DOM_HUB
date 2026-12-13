@@ -8,7 +8,7 @@
 - Stan projektu, decyzje i architektura: plik 00-ustalenia-projektu.md w projekcie claude.ai
   "DomHub - Chromebook i zuzycie pradu". Kontrakt paczki do Apps Script: KOLEKTOR.md.
 - Zasady: Chromebook mierzy (parametry fizyczne), arkusz Google interpretuje (zlotowki). Bez dodatkowego serwera.
-- Przed commitem: python -I tests/test_energy.py && python -I tests/test_hub.py && python -I tests/test_devices_sp6.py && python -I tests/test_panel.py && python -I tests/test_assistant.py && python -I tests/test_remote.py && python -I tests/test_tuya_cloud.py && python -I tests/test_voice.py && python -I tests/test_discovery.py && python -I tests/test_kiosk.py && python -I tests/test_panel_ui.py && sudo python3 -I tests/test_update_runner.py ; bash -n na skryptach.
+- Przed commitem: python -I tests/test_energy.py && python -I tests/test_hub.py && python -I tests/test_devices_sp6.py && python -I tests/test_panel.py && python -I tests/test_assistant.py && python -I tests/test_remote.py && python -I tests/test_tuya_cloud.py && python -I tests/test_voice.py && python -I tests/test_discovery.py && python -I tests/test_kiosk.py && python -I tests/test_extras.py && python -I tests/test_panel_ui.py && sudo python3 -I tests/test_update_runner.py ; bash -n na skryptach.
   Te same testy uruchamia GitHub Actions (.github/workflows/testy.yml) przy kazdym pushu.
 - Komunikaty i komentarze po polsku bez ogonkow w kodzie (konsola Chromebooka), interfejs panelu z ogonkami.
 - Mow wprost, co jest przetestowane, a co nie (prawdziwy sprzet: Chromebook Lenovo Yoga 11e, gniazdka Gosund SP6 Tuya 3.5).
@@ -39,3 +39,14 @@
   (bez tlumaczenia). Aktualizacja ze zmienionym kiosk-session.sh sama restartuje X.
 - Wygaszacz liczy od ostatniego dotyku (S.lastInput), nie od aktualizacji stanu. Noc: usluga (Hub.screen_loop, screen_dim)
   gasi ekran i przelacza jasnosc dzien/noc bez dotyku.
+- panel2.js (laduje sie po panel.js, uzywa jego funkcji): nowe moduly (zegary w stylach i wskazowkowy, zegary swiata,
+  kalendarz ze swietami PL, odliczanie, powietrze, prognoza godzinowa, slonce, ciekawostka, koszt pradu), przycisk
+  lights_toggle (Zgas/Zapal w jednym miejscu; migratePanel zmienia stary domyslny przycisk), wybor modulow w kategoriach,
+  zrodla wiadomosci, zegar i Mochi na wygaszaczu (saverStep co N slajdow), widok prosty na telefon (zdalnie, waski ekran;
+  ?view=simple|full, localStorage domhub.view).
+- Koszty w zl: Hub.cost_loop co 30 min pyta arkusz akcja "koszt" (bez zmian w Apps Script) o dzis/miesiac/poprzedni;
+  prognoza = miesiac / ulamek miesiaca. Stan: state.costs.
+- Wiadomosci: news.CATALOG (sprawdzone kanaly), w config.toml [news] sources = [id] i custom = ["Nazwa|URL"];
+  bez tych kluczy stara lista feeds. Na dysku nic nie zostaje (pamiec), cache Chromium ograniczony do 100 MB.
+- Logowanie zdalne: sesja "Zapamietaj" 365 dni od OSTATNIEGO uzycia (Sessions.check przedluza, middleware odnawia
+  ciasteczko), SameSite=Lax, /login sam przechodzi do panelu, gdy zalogowany.

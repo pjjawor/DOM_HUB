@@ -145,13 +145,15 @@
      "config": {
       "label": "Zgaś światła",
       "icon": "🌙",
-      "action": "lights_off",
+      "action": "lights_toggle",
       "target": "bulbs",
       "preset": "jasno",
       "page": 1,
       "minutes": 10,
       "text": "",
-      "accent": true
+      "accent": true,
+      "label_off": "Zapal światła",
+      "icon_off": "💡"
      }
     }
    ]

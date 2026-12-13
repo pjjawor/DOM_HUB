@@ -22,7 +22,7 @@ O tym, czy trzeba się zalogować, decyduje **port**, na który przyszło połą
 | Lista sieci (`allow`) | Port zdalny wpuszcza tylko sieć domową (192.168/16, 10/8, 172.16/12) i VPN (Tailscale 100.64/10, IPv6 ULA). Adres z internetu dostaje 403 jeszcze przed logowaniem. |
 | Hasło | Min. 12 znaków. W `config.toml` jest tylko skrót **scrypt** (n=16384, r=8, p=1, losowa sól). Samego hasła nie zapisuje się nigdzie. |
 | Blokada | 5 złych haseł z jednego adresu = blokada na 15 minut, do tego 1 s opóźnienia po każdym błędzie. |
-| Sesja | Losowy token 256-bitowy w ciasteczku `HttpOnly; Secure; SameSite=Strict`. Na dysku tylko skrót SHA-256 (`/var/lib/domhub/remote_sessions.json`, prawa 600). Sesja trwa 30 dni (albo 12 h bez „Zapamiętaj”). |
+| Sesja | Losowy token 256-bitowy w ciasteczku `HttpOnly; Secure; SameSite=Lax` (Lax: adres otwarty z innej aplikacji też jest zalogowany; przed obcymi stronami chroni sprawdzanie Origin). Na dysku tylko skrót SHA-256 (`/var/lib/domhub/remote_sessions.json`, prawa 600). Z „Zapamiętaj” sesja trwa 365 dni od **ostatniego użycia** — przedłuża się sama, więc używana przeglądarka nie loguje się ponownie (bez „Zapamiętaj”: 12 h). Strona logowania sama przechodzi do panelu, gdy przeglądarka jest zalogowana. |
 | Wylogowanie | ⚙ → Dostęp zdalny: lista zalogowanych urządzeń, wylogowanie jednego albo wszystkich. Z konsoli: `hubctl remote-revoke`. |
 | CSRF i WebSocket | Zmiany (POST/PUT) i WebSocket z ciasteczkiem muszą mieć nagłówek Origin z tego samego adresu. Obca strona w przeglądarce nie wyśle polecenia do panelu. |
 | HTTPS | TLS 1.2+, własny certyfikat EC P-256 na 10 lat (`hubctl remote-cert`; w certyfikacie są adres IP w sieci domowej i adres Tailscale, jeśli jest). Przeglądarka raz ostrzeże o nieznanym wystawcy: porównaj odcisk SHA-256 z `hubctl remote-cert`. |
@@ -55,7 +55,7 @@ Adresy Tailscale (100.64.0.0/10) są już na liście `allow`, a `hubctl remote-c
 
 ## Telefon
 
-- **Teraz:** przeglądarka na telefonie w sieci domowej, potem „Dodaj do ekranu głównego”. Panel ma manifest aplikacji (`/manifest.webmanifest`) i ikonę.
+- **Teraz:** przeglądarka na telefonie w sieci domowej, potem „Dodaj do ekranu głównego”. Na wąskim ekranie otwiera się **widok prosty** (światła, gniazdka, prąd i koszty, polecenia do Mochi tekstem albo mikrofonem telefonu); „Pełny panel” przełącza na zwykły widok, a na komputerze przycisk „📱 Widok prosty” robi odwrotnie. Wybór przeglądarka pamięta. Panel ma manifest aplikacji (`/manifest.webmanifest`) i ikonę.
 - **Później (aplikacja):** zamiast ciasteczka token API.
   - `hubctl remote-token telefon` pokazuje token jeden raz.
   - Aplikacja wysyła nagłówek `Authorization: Bearer <token>` na port 8443.

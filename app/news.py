@@ -29,6 +29,51 @@ NEWS_DEFAULTS = {
     "refresh_minutes": 20,
     "max_items": 30,
 }
+# Katalog sprawdzonych kanalow (grudzien 2026). Wybor w panelu: ⚙ -> Wiadomosci; wlasne kanaly RSS tez.
+CATALOG = [
+    {"id": "epoznan", "name": "epoznan.pl", "url": "https://epoznan.pl/rss", "group": "Poznań"},
+    {"id": "radiopoznan", "name": "Radio Poznań", "url": "https://radiopoznan.fm/rss/informacje", "group": "Poznań"},
+    {"id": "tvn24", "name": "TVN24 – najnowsze", "url": "https://tvn24.pl/najnowsze.xml", "group": "Polska i świat"},
+    {"id": "rmf24", "name": "RMF24", "url": "https://www.rmf24.pl/feed", "group": "Polska i świat"},
+    {"id": "rmf24_fakty", "name": "RMF24 – fakty", "url": "https://www.rmf24.pl/fakty/feed", "group": "Polska i świat"},
+    {"id": "polsat", "name": "Polsat News – wszystkie", "url": "https://www.polsatnews.pl/rss/wszystkie.xml", "group": "Polska i świat"},
+    {"id": "polsat_polska", "name": "Polsat News – Polska", "url": "https://www.polsatnews.pl/rss/polska.xml", "group": "Polska i świat"},
+    {"id": "polsat_swiat", "name": "Polsat News – świat", "url": "https://www.polsatnews.pl/rss/swiat.xml", "group": "Polska i świat"},
+    {"id": "wyborcza", "name": "Wyborcza.pl", "url": "https://wyborcza.pl/pub/rss/najnowsze_wyborcza.xml", "group": "Polska i świat"},
+    {"id": "polsat_biznes", "name": "Polsat News – biznes", "url": "https://www.polsatnews.pl/rss/biznes.xml", "group": "Biznes i technologie"},
+    {"id": "pb", "name": "Puls Biznesu", "url": "https://www.pb.pl/rss/najnowsze.xml", "group": "Biznes i technologie"},
+    {"id": "polsat_tech", "name": "Polsat News – technologie", "url": "https://www.polsatnews.pl/rss/technologie.xml", "group": "Biznes i technologie"},
+    {"id": "rmf24_nauka", "name": "RMF24 – nauka", "url": "http://www.rmf24.pl/nauka/feed", "group": "Nauka"},
+    {"id": "crazynauka", "name": "Crazy Nauka", "url": "https://crazynauka.pl/feed/", "group": "Nauka"},
+    {"id": "polsat_sport", "name": "Polsat News – sport", "url": "https://www.polsatnews.pl/rss/sport.xml", "group": "Sport i kultura"},
+    {"id": "polsat_kultura", "name": "Polsat News – kultura", "url": "https://www.polsatnews.pl/rss/kultura.xml", "group": "Sport i kultura"},
+]
+CATALOG_IDS = {c["id"]: c for c in CATALOG}
+MAX_CUSTOM = 10
+
+
+def parse_custom(lines) -> list[dict]:
+    """["Nazwa|https://..."] -> [{name, url}] (zapis w config.toml jako lista napisow)."""
+    out = []
+    for raw in lines or []:
+        name, _, url = str(raw).partition("|")
+        if not url:
+            name, url = "", name
+        url = url.strip()
+        if url.startswith(("http://", "https://")) and len(url) < 500:
+            out.append({"name": (name.strip() or url.split("/")[2])[:40], "url": url})
+    return out[:MAX_CUSTOM]
+
+
+def resolve_feeds(cfg: dict) -> list[dict]:
+    """Kanaly do pobierania: wybrane z katalogu + wlasne; bez wyboru - stara lista feeds z config.toml."""
+    if "sources" not in cfg and "custom" not in cfg:
+        return list(cfg.get("feeds", []))
+    feeds = [{"name": CATALOG_IDS[i]["name"], "url": CATALOG_IDS[i]["url"]} for i in cfg.get("sources") or []
+             if i in CATALOG_IDS]
+    return feeds + parse_custom(cfg.get("custom"))
+
+
 UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) DomHub/1.0 (panel domowy)"}
 MEDIA = "{http://search.yahoo.com/mrss/}"
 ATOM = "{http://www.w3.org/2005/Atom}"
@@ -183,7 +228,8 @@ class News:
 
     async def refresh(self) -> list[dict]:
         items = []
-        for f in self.cfg.get("feeds", []):
+        feeds = resolve_feeds(self.cfg)
+        for f in feeds:
             try:
                 items += parse_feed(await self._get(f["url"]), f.get("name") or f["url"])
                 self.errors.pop(f["url"], None)
@@ -191,13 +237,17 @@ class News:
                 self.errors[f["url"]] = str(exc)
                 log.warning("Kanal %s: %s", f.get("name"), exc)
         if items:
-            seen, uniq = set(), []
+            seen, uniq, per = set(), [], {}
+            limit = int(self.cfg.get("max_items", 30))
+            # zeby jeden czesto piszacy kanal nie zagluszyl reszty: najwyzej tyle z jednego zrodla
+            cap = max(4, -(-limit // max(1, len(feeds))) + 2)
             for it in sorted(items, key=lambda x: -x["ts"]):
                 key = it["title"].lower()[:60]
-                if key not in seen:
+                if key not in seen and per.get(it["source"], 0) < cap:
                     seen.add(key)
+                    per[it["source"]] = per.get(it["source"], 0) + 1
                     uniq.append(it)
-            self.items = uniq[: int(self.cfg.get("max_items", 30))]
+            self.items = uniq[:limit]
             self.updated = time.time()
         return self.items
 
@@ -217,7 +267,30 @@ class News:
 
     def status(self) -> dict:
         return {"enabled": bool(self.cfg.get("enabled", True)), "items": self.items, "updated": int(self.updated),
-                "errors": self.errors, "feeds": self.cfg.get("feeds", [])}
+                "errors": self.errors, "feeds": resolve_feeds(self.cfg)}
+
+    def sources(self) -> dict:
+        active = resolve_feeds(self.cfg)
+        urls = {f["url"] for f in active}
+        counts: dict[str, int] = {}
+        for it in self.items:
+            counts[it["source"]] = counts.get(it["source"], 0) + 1
+        return {"catalog": [dict(c, on=c["url"] in urls) for c in CATALOG],
+                "custom": parse_custom(self.cfg.get("custom")) if ("sources" in self.cfg or "custom" in self.cfg)
+                else [f for f in active if f["url"] not in {c["url"] for c in CATALOG}],
+                "errors": self.errors, "counts": counts, "updated": int(self.updated)}
+
+    async def test_feed(self, url: str) -> dict:
+        """Sprawdzenie wlasnego kanalu przed dodaniem: czy to RSS/Atom i ile ma wiadomosci."""
+        if not str(url).startswith(("http://", "https://")):
+            return {"ok": False, "error": "Adres musi zaczynać się od http:// albo https://"}
+        try:
+            items = parse_feed(await self._get(url), "test")
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": f"Nie udało się pobrać kanału ({exc})"}
+        if not items:
+            return {"ok": False, "error": "To nie wygląda na kanał RSS (brak wiadomości)."}
+        return {"ok": True, "count": len(items), "first": items[0]["title"]}
 
     async def loop(self, session):
         self.session = session

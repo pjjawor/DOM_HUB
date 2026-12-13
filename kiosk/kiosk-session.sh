@@ -73,6 +73,7 @@ while true; do
     --overscroll-history-navigation=0 --disable-pinch --touch-events=enabled \
     --autoplay-policy=no-user-gesture-required --password-store=basic \
     --check-for-update-interval=31536000 --force-device-scale-factor=1 --lang=pl \
+    --disk-cache-size=104857600 \
     "${EXTRA[@]}" &
   CPID=$!
 

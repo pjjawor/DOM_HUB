@@ -113,6 +113,6 @@ tls = true                  # HTTPS z wlasnym certyfikatem (hubctl remote-cert)
 password_hash = ""          # tylko skrot scrypt, ustawiany przez hubctl remote-password
 # skad wolno sie laczyc: siec domowa i VPN (Tailscale 100.64.0.0/10); nie otwieraj portu na routerze
 allow = ["192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "100.64.0.0/10", "fd00::/8", "fe80::/10"]
-session_days = 30           # jak dlugo przegladarka zostaje zalogowana
+session_days = 365          # zapamietana przegladarka: tyle dni od OSTATNIEGO uzycia (przedluzane samo)
 max_failures = 5            # po tylu zlych haslach...
 lockout_minutes = 15        # ...blokada adresu na tyle minut

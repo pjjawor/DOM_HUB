@@ -40,7 +40,7 @@ REMOTE_DEFAULTS = {
     "tls_key": "/etc/domhub/remote.key",
     "password_hash": "",
     "allow": ["192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "100.64.0.0/10", "fd00::/8", "fe80::/10"],
-    "session_days": 30,
+    "session_days": 365,          # zapamietana przegladarka: liczone od OSTATNIEGO uzycia (przedluzane samo)
     "max_failures": 5,
     "lockout_minutes": 15,
     "state_file": "/var/lib/domhub/remote_sessions.json",
@@ -81,8 +81,9 @@ def _h(token: str) -> str:
 class Sessions:
     """Plik JSON (0600) ze skrotami tokenow: sesje przegladarek (wygasaja) i tokeny API (bez terminu)."""
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, default_days: float = 365):
         self.path = Path(path)
+        self.default_days = float(default_days)
         self.data: dict[str, dict] = {}
         self.load()
 
@@ -114,7 +115,7 @@ class Sessions:
         token = secrets.token_urlsafe(32)
         now = int(time.time())
         self.data[_h(token)] = {"id": secrets.token_hex(4), "kind": kind, "name": name[:60], "ip": ip,
-                                "created": now, "last": now,
+                                "created": now, "last": now, "days": float(days) if days else 0,
                                 "expires": now + int(days * 86400) if days else 0}
         self.prune()
         self.save()
@@ -128,10 +129,17 @@ class Sessions:
         now = int(time.time())
         if not s or s["kind"] not in kinds or (s["expires"] and s["expires"] < now):
             return None
-        if now - s.get("last", 0) > 300:          # nie zapisuj przy kazdym zapytaniu
+        # zapamietana przegladarka: termin liczony od ostatniego uzycia - kto uzywa, nie loguje sie ponownie
+        days = s.get("days")
+        if days is None and s["expires"] and s["expires"] - s.get("created", now) > 2 * 86400:
+            days = self.default_days                      # sesje sprzed tej zmiany (bez "days")
+        renewed = False
+        if s["kind"] == "session" and days and days >= 1 and s["expires"] - now < days * 86400 - 86400:
+            s["expires"], s["days"], renewed = now + int(days * 86400), float(days), True
+        if renewed or now - s.get("last", 0) > 300:          # nie zapisuj przy kazdym zapytaniu
             s["last"], s["ip"] = now, ip
             self.save()
-        return s
+        return dict(s, renewed=True) if renewed else s
 
     def revoke(self, sid: str | None = None, token: str | None = None) -> int:
         before = len(self.data)
@@ -203,14 +211,14 @@ SECURITY_HEADERS = {
     "Content-Security-Policy": ("default-src 'self'; img-src * data: blob:; style-src 'self' 'unsafe-inline'; "
                                 "script-src 'self' 'unsafe-inline'; connect-src 'self'; font-src 'self'; "
                                 "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"),
-    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Permissions-Policy": "camera=(), microphone=(self), geolocation=()",   # mikrofon: polecenia glosem z telefonu
 }
 
 
 class Remote:
     def __init__(self, cfg: dict):
         self.cfg = cfg
-        self.sessions = Sessions(cfg["state_file"])
+        self.sessions = Sessions(cfg["state_file"], cfg.get("session_days", 365))
         self.lock = Lockout(cfg["max_failures"], cfg["lockout_minutes"])
         self.remote_port: int | None = int(cfg["port"]) if cfg.get("enabled") else None
 
@@ -266,6 +274,8 @@ class Remote:
             resp = await handler(request)
             if isinstance(resp, web.StreamResponse) and not resp.prepared:
                 remote._headers(resp)
+                if user and user.get("renewed") and user["kind"] == "session":   # przedluzone: nowy termin ciasteczka
+                    remote.set_cookie(resp, request.cookies.get(COOKIE, ""), user["days"])
             return resp
         return mw
 
@@ -304,10 +314,15 @@ class Remote:
         token = self.sessions.create("session", name, ip, days)
         log.info("Zalogowano z %s (%s)", ip, name)
         resp = web.json_response({"ok": True})
-        resp.set_cookie(COOKIE, token, max_age=int(days * 86400), httponly=True, secure=bool(self.cfg.get("tls", True)),
-                        samesite="Strict", path="/")
+        self.set_cookie(resp, token, days)
         self._headers(resp)
         return resp
+
+    def set_cookie(self, resp, token: str, days: float):
+        # Lax, nie Strict: adres otwarty z innej aplikacji (komunikator, zakladka na ekranie telefonu) tez ma ciasteczko.
+        # Przed obcymi stronami chroni sprawdzanie Origin (same_origin) przy kazdej zmianie.
+        resp.set_cookie(COOKIE, token, max_age=int(days * 86400), httponly=True, secure=bool(self.cfg.get("tls", True)),
+                        samesite="Lax", path="/")
 
     async def logout(self, request: web.Request) -> web.Response:
         tok = request.cookies.get(COOKIE)
@@ -352,6 +367,8 @@ button{width:100%;border:0;border-radius:12px;background:#ffb547;color:#2b1c03;f
 <label><input type="checkbox" id="rm" checked> Zapamiętaj to urządzenie</label>
 <button>Zaloguj</button><div class="err" id="e"></div></form>
 <script>
+// juz zalogowany (zapamietana przegladarka)? od razu do panelu, bez formularza
+fetch('/api/whoami', {credentials: 'same-origin'}).then((r) => { if (r.ok) location.replace('/'); }).catch(() => {});
 document.getElementById('f').onsubmit = async (ev) => {
   ev.preventDefault();
   const r = await fetch('/api/login', {method: 'POST', headers: {'Content-Type': 'application/json'},

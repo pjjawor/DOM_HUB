@@ -506,6 +506,43 @@ async def main():
         await pg.wait_for_timeout(500)
         ok('sources = ["epoznan", "radiopoznan", "tvn24"]' in (d / "config.toml").read_text(encoding="utf-8"), "zapisane zrodla")
 
+        # wlasny tryb swiatla (jasnosc 100%, najcieplejsza) jako domyslny po zapaleniu
+        await pg.click("#btn-settings")
+        await pg.click("[data-m=modes]")
+        await pg.wait_for_selector("[data-defsel]")
+        await pg.click("#mm-new")
+        await pg.wait_for_selector("#pe-n")
+        ok(await pg.input_value("#pe-bri") == "100" and await pg.input_value("#pe-tmp") == "0", "nowy tryb: 100% i najcieplejsza")
+        await pg.fill("#pe-n", "Pełne ciepłe")
+        await pg.click("[data-pe-e='🔥']")
+        await pg.select_option("#pe-def", "bulbs")
+        await pg.click("#pe-save")
+        await pg.wait_for_selector("[data-mm-edit]")
+        pres = json.loads((d / "panel.json").read_text(encoding="utf-8"))["presets"]
+        ok(len(pres) == 1 and pres[0]["n"] == "Pełne ciepłe" and pres[0]["e"] == "🔥" and pres[0]["v"] == {"brightness": 100, "temp": 0, "on": True}, pres)
+        bulb_ids = [e["id"] for e in h.devices.entities() if e["kind"] == "bulb"]
+        ok(all((h.prefs.get(i) or {}).get("default", {}).get("brightness") == 100 for i in bulb_ids), "domyslne dla wszystkich zarowek")
+        lists = [m["config"].get("list") for pg_ in json.loads((d / "panel.json").read_text(encoding="utf-8"))["pages"] for m in pg_["modules"] if m["type"] in ("light", "scenes")]
+        ok(lists and all(pres[0]["id"] in (x or []) for x in lists), ("tryb w szybkich trybach modulow", lists))
+        sel = await pg.locator("[data-defsel]").first.input_value()
+        ok(sel == pres[0]["id"], ("lista pokazuje wybrany tryb", sel))
+        await pg.click("#modal [data-close]")
+        await pg.click(".pages button:first-child")
+        await pg.wait_for_timeout(500)
+        ok(await pg.locator(f".mod [data-a=preset][data-p='{pres[0]['id']}']").count() >= 1, "przycisk trybu w module swiatla")
+        # przytrzymanie kafla zarowki: "Po zapaleniu" i ustawienie obecnego swiatla jako domyslne
+        await setLightsOn(h, True)
+        await h.devices.set(bulb_ids[0], brightness=40, temp=80)
+        await h.devices.poll_all(); await h.broadcast(); await pg.wait_for_timeout(300)
+        await pg.evaluate(f"openDevice({json.dumps(bulb_ids[0])})")
+        await pg.wait_for_selector(".def-box")
+        ok("Pełne ciepłe" in await pg.inner_text(".def-box"), "okno zarowki pokazuje domyslne")
+        await pg.click("[data-a=def-now]")
+        await pg.wait_for_timeout(700)
+        dflt = h.prefs[bulb_ids[0]]["default"]
+        ok(dflt.get("brightness") == 40 and dflt.get("temp") == 80, ("obecne jako domyslne", dflt))
+        await pg.click("#modal [data-close]")
+
         # widok prosty na telefonie
         ph = await b.new_page(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
         ph.on("pageerror", lambda e: errs.append("telefon: " + str(e)))

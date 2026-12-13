@@ -42,6 +42,12 @@ ok([f["name"] for f in news.resolve_feeds({"sources": ["tvn24", "nie-ma"], "cust
 ok(news.parse_custom(["https://x.pl/feed"])[0] == {"name": "x.pl", "url": "https://x.pl/feed"}, "wlasny bez nazwy")
 
 
+async def dev_poll(h, dev):
+    async with h.devices.locks[dev.id]:
+        await h.devices._run(dev.poll)
+    h.devices.check_back(dev)
+
+
 async def main():
     h, runner, d = await panel_demo.start(18652, days=1)
     api = "http://127.0.0.1:18652"
@@ -142,6 +148,84 @@ async def main():
         ok(sl["saver_clock_style"] == "analog" and sl["saver_mochi_every"] == 3 and sl["saver_seconds"] == sc["saver_seconds"], "panel zna ustawienia")
         async with s.get(api + "/api/settings") as r:
             ok((await r.json())["screen"]["saver_clock_size"] == 320, "odczyt ustawien")
+        # --- ustawienie domyslne zarowki: jasnosc 100%, najcieplejsza barwa przy kazdym zapaleniu ----------
+        bulb = next(e for e in h.devices.entities() if e["kind"] == "bulb")
+        eid, did = bulb["id"], bulb["device"]
+        dps = panel_demo.STATE[did]
+
+        def ent():
+            return next(e for e in h.entities() if e["id"] == eid)
+        async with s.put(api + "/api/devices/prefs", json={eid: {"default": {"brightness": "100", "temp": 0, "name": "Pełne ciepłe"},
+                                                               "default_power": True}}) as r:
+            ok((await r.json())["ok"], "zapis ustawienia domyslnego")
+        ok(h.prefs[eid]["default"] == {"brightness": 100, "temp": 0, "name": "Pełne ciepłe"} and ent()["default_power"] is True, h.prefs[eid])
+        async with s.post(api + f"/api/device/{eid}", json={"on": False}) as r:
+            await r.json()
+        dps["22"], dps["23"] = 300, 800
+        await h.devices.poll_all()
+        async with s.post(api + f"/api/device/{eid}", json={"on": True}) as r:
+            await r.json()
+        await h.devices.poll_all()
+        ok(dps["20"] is True and dps["22"] == 1000 and dps["23"] == 0 and dps["21"] == "white", ("zapalenie = 100%, najcieplejsza", dps))
+        dps["22"] = 400
+        await h.devices.poll_all()
+        async with s.post(api + f"/api/device/{eid}", json={"on": True}) as r:
+            await r.json()
+        await h.devices.poll_all()
+        ok(dps["22"] == 400, "juz swiecaca: bez zmian")
+        async with s.post(api + f"/api/device/{eid}", json={"on": False}) as r:
+            await r.json()
+        async with s.post(api + f"/api/device/{eid}", json={"on": True, "brightness": 30}) as r:
+            await r.json()
+        await h.devices.poll_all()
+        ok(280 <= dps["22"] <= 320, ("tryb z wlasna jasnoscia ma pierwszenstwo", dps["22"]))
+        async with s.post(api + "/api/all", json={"on": False}) as r:
+            await r.json()
+        dps["23"] = 900
+        await h.devices.poll_all()
+        async with s.post(api + "/api/all", json={"on": True}) as r:
+            await r.json()
+        await h.devices.poll_all()
+        ok(dps["22"] == 1000 and dps["23"] == 0, "Zapal wszystkie tez z ustawieniem domyslnym")
+        # powrot pradu (przelacznik scienny): zarowka sama swieci jak ostatnio -> DomHub ustawia domyslne
+        dev = h.devices.devices[did]
+        dps["22"], dps["23"] = 250, 700
+        dev.online = False
+        h.devices.check_back(dev)
+        await dev_poll(h, dev)
+        await asyncio.sleep(0.3)
+        await h.devices.poll_all()
+        ok(dps["22"] == 1000 and dps["23"] == 0, ("po wlaczeniu pradu: domyslne", dps))
+        h.devices.devices[did]._was_online = None          # start uslugi: nie przestawiaj swiatel
+        dps["22"] = 250
+        await h.devices.poll_all()
+        await asyncio.sleep(0.2)
+        ok(dps["22"] == 250, "restart uslugi nie zmienia swiatla")
+        async with s.put(api + "/api/devices/prefs", json={eid: {"default_power": False}}) as r:
+            await r.json()
+        dev.online = False
+        h.devices.check_back(dev)
+        await dev_poll(h, dev)
+        await asyncio.sleep(0.2)
+        ok(dps["22"] == 250, "bez opcji 'po wlaczeniu pradu' zostaje jak bylo")
+        for bad in ({"brightness": "x"}, {}, {"temp": None}):
+            async with s.put(api + "/api/devices/prefs", json={eid: {"default": bad}}) as r:
+                await r.json()
+            ok("default" not in h.prefs.get(eid, {}), ("zle albo puste = bez ustawienia domyslnego", bad))
+        async with s.put(api + "/api/devices/prefs", json={eid: {"default": {"brightness": 60, "color": "#FF0000"}}}) as r:
+            await r.json()
+        ok(h.prefs[eid]["default"] == {"brightness": 60, "color": "#ff0000"}, "domyslny kolor")
+
+        # --- wlasne tryby w ukladzie panelu ---------------------------------------------------------
+        pnl = h.load_panel()
+        pnl["presets"] = [{"id": "u_1", "n": "Pełne ciepłe", "e": "⭐", "v": {"on": True, "brightness": 140, "temp": -5}},
+                          {"id": "zly", "n": "x", "v": {"brightness": 50}}, {"id": "u_2", "n": "Pusty", "v": {}},
+                          {"id": "u_3", "n": "Czerwony", "e": "❤️", "v": {"brightness": 40, "color": "#FF2D2D"}}] + \
+                         [{"id": f"u_x{i}", "n": f"T{i}", "v": {"brightness": 50, "temp": 50}} for i in range(20)]
+        async with s.put(api + "/api/panel", json=pnl) as r:
+            saved = (await r.json())["panel"]["presets"]
+        ok(saved[0] == {"id": "u_1", "n": "Pełne ciepłe", "e": "⭐", "c": "#ffb547", "v": {"brightness": 100, "temp": 0, "on": True}}
+           and saved[1]["id"] == "u_3" and saved[1]["v"]["color"] == "#ff2d2d" and len(saved) == 16, saved[:2])
     await runner.cleanup()
     print(f"TEST DODATKOW OK: {N} sprawdzen")
 

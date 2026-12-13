@@ -383,6 +383,8 @@ class DeviceManager:
         self.devices: dict[str, TuyaDevice | DemoDevice] = {}
         self.locks: dict[str, asyncio.Lock] = {}
         self.locked: set[str] = set()      # encje zablokowane w panelu (Hub.apply_prefs)
+        self.defaults: dict[str, dict] = {}  # encja -> jasnosc/barwa/kolor po wlaczeniu (Hub.apply_prefs)
+        self.on_back = None                # wolane, gdy urzadzenie wraca po braku pradu (Hub.device_back)
         self.demo = False
         self.load()
 
@@ -429,6 +431,7 @@ class DeviceManager:
         async def one(dev):
             async with self.locks[dev.id]:
                 await self._run(dev.poll)
+            self.check_back(dev)
         await asyncio.gather(*(one(d) for d in list(self.devices.values())))
 
     async def set(self, entity_id: str, on=None, brightness=None, temp=None, color=None):
@@ -439,9 +442,22 @@ class DeviceManager:
             name = next((e["name"] for e in dev.entities() if e["id"] == entity_id), entity_id)
             raise Locked(f"{name} jest zablokowane w panelu")
         async with self.locks[dev.id]:
+            d = self.defaults.get(entity_id)
+            if d and on is True and brightness is None and temp is None and color is None:
+                cur = next((e for e in dev.entities() if e["id"] == entity_id), None)
+                if cur is not None and not cur.get("on"):     # wlaczenie zgaszonej: od razu ustawienie domyslne
+                    brightness, temp, color = d.get("brightness"), d.get("temp"), d.get("color")
             values = dev.command(entity_id, on=on, brightness=brightness, temp=temp, color=color)
             if values:
                 await self._run(dev.write, values)
+
+    def check_back(self, dev):
+        """Urzadzenie widziane juz wczesniej wraca po przerwie (np. wlaczony prad przelacznikiem)."""
+        online = bool(getattr(dev, "online", False))
+        was = getattr(dev, "_was_online", None)
+        dev._was_online = online
+        if online and was is False and self.on_back:
+            self.on_back(dev)
 
     async def set_many(self, entity_ids, on=None, brightness=None, temp=None, color=None) -> list[str]:
         results = await asyncio.gather(
@@ -679,6 +695,23 @@ class Timers:
 PANEL_LIMITS = {"cols": 12, "rows": 8, "pages": 12, "modules": 80}
 
 
+def clean_presets(raw) -> list[dict]:
+    """Wlasne tryby swiatla z panelu: [{id 'u_...', n, e, c, v: {on, brightness, temp|color}}], najwyzej 16."""
+    out = []
+    for p in raw if isinstance(raw, list) else []:
+        if not isinstance(p, dict) or not str(p.get("id", "")).startswith("u_"):
+            continue
+        v = Hub.clean_light(p.get("v"))
+        if not v:
+            continue
+        v.pop("name", None)
+        out.append({"id": str(p["id"])[:24], "n": str(p.get("n") or "Mój tryb").strip()[:24], "e": str(p.get("e") or "⭐")[:4],
+                    "c": v.get("color") or ("#ffb547" if v.get("temp", 0) < 50 else "#cfe3ff"), "v": dict(v, on=True)})
+        if len(out) >= 16:
+            break
+    return out
+
+
 def validate_panel(data) -> dict:
     """Sprawdza uklad panelu przyslany z edytora. Zwraca poprawiony uklad albo rzuca ValueError."""
     if not isinstance(data, dict) or not isinstance(data.get("pages"), list):
@@ -710,7 +743,7 @@ def validate_panel(data) -> dict:
         out_pages.append({"id": str(p.get("id") or f"p{len(out_pages)}")[:40],
                           "title": str(p.get("title") or "Strona")[:30], "modules": mods})
     theme = data.get("theme") if isinstance(data.get("theme"), dict) else {}
-    out = {"version": 1, "pages": out_pages, "theme": theme}
+    out = {"version": 1, "pages": out_pages, "theme": theme, "presets": clean_presets(data.get("presets"))}
     if len(json.dumps(out)) > 400_000:
         raise ValueError("uklad za duzy")
     return out
@@ -893,6 +926,7 @@ class Hub:
                     was = dev.online
                     dev.woken = time.monotonic()
                     await self.devices._run(dev.poll)
+                    self.devices.check_back(dev)
                     if dev.online and not was:
                         log.info("Tuya %s: znow odpowiada", dev.name)
             if changed or dev.online:
@@ -968,6 +1002,47 @@ class Hub:
 
     def apply_prefs(self):
         self.devices.locked = {eid for eid, p in self.prefs.items() if isinstance(p, dict) and p.get("protect") == "lock"}
+        self.devices.defaults = {eid: p["default"] for eid, p in self.prefs.items()
+                                 if isinstance(p, dict) and isinstance(p.get("default"), dict)}
+        self.devices.on_back = self.device_back
+
+    @staticmethod
+    def clean_light(v) -> dict | None:
+        """{brightness 1-100, temp 0 (cieple)-100 albo color #rrggbb, name} -> poprawione albo None."""
+        import re as _re
+        if not isinstance(v, dict):
+            return None
+        out = {}
+        try:
+            if v.get("brightness") not in (None, ""):
+                out["brightness"] = max(1, min(100, int(float(v["brightness"]))))
+            if v.get("color") and _re.fullmatch(r"#[0-9a-fA-F]{6}", str(v["color"])):
+                out["color"] = str(v["color"]).lower()
+            elif v.get("temp") not in (None, ""):
+                out["temp"] = max(0, min(100, int(float(v["temp"]))))
+        except (TypeError, ValueError):
+            return None
+        if not out:
+            return None
+        if v.get("name"):
+            out["name"] = str(v["name"]).strip()[:30]
+        return out
+
+    def device_back(self, dev):
+        """Zarowka wrocila po braku pradu: ustawienie domyslne, jesli wybrano "takze po wlaczeniu pradu"."""
+        for e in dev.entities():
+            p = self.prefs.get(e["id"]) or {}
+            d = p.get("default")
+            if e.get("on") and isinstance(d, dict) and p.get("default_power"):
+                log.info("%s: wrocil prad - ustawienie domyslne", e["name"])
+                asyncio.get_running_loop().create_task(self._apply_default(e["id"], d))
+
+    async def _apply_default(self, eid: str, d: dict):
+        try:
+            await self.devices.set(eid, brightness=d.get("brightness"), temp=d.get("temp"), color=d.get("color"))
+            await self.broadcast()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Ustawienie domyslne %s: %s", eid, exc)
 
     def save_prefs(self, changes: dict) -> dict:
         known = {e["id"] for e in self.devices.entities()}
@@ -977,6 +1052,14 @@ class Hub:
             p = val.get("protect")
             if p in self.PROTECT:
                 self.prefs.setdefault(eid, {})["protect"] = p
+            if "default" in val:                  # ustawienie po wlaczeniu (None = jak ostatnio swiecila)
+                d = self.clean_light(val["default"])
+                if d:
+                    self.prefs.setdefault(eid, {})["default"] = d
+                else:
+                    (self.prefs.get(eid) or {}).pop("default", None)
+            if "default_power" in val:
+                self.prefs.setdefault(eid, {})["default_power"] = bool(val["default_power"])
             for k in ("name", "room"):
                 if k in val:
                     v = str(val[k] or "").strip()[:40]
@@ -996,6 +1079,10 @@ class Hub:
         for e in ents:
             self.apply_names(e)
             e["protect"] = self.protect_of(e)
+            p = self.prefs.get(e["id"]) or {}
+            if e["kind"] == "bulb":
+                e["default"] = p.get("default")
+                e["default_power"] = bool(p.get("default_power"))
         if self.energy:
             for e in ents:
                 lv = self.energy.live.get(f"tuya:{e['device']}")

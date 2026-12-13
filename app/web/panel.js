@@ -934,6 +934,7 @@ function deviceHtml(id) {
   let h = '';
   if (e.kind === 'bulb') {
     h += lightHtml({id: 'popup', config: {id: e.id, temp: true, presets: true, colors: true, list: PRESETS.map((p) => p.id)}}, {pw: 760, ph: 330});
+    if (typeof defaultRowHtml === 'function') h += defaultRowHtml(e);
   } else {
     const d = (S.summary && S.summary.devices || []).find((x) => x.id === 'tuya:' + e.device);
     h += '<div class="dev-head"><div class="dev-ico plug' + (e.on ? ' on' : '') + '">' + I.plug + '</div><div class="dev-text"><div class="dev-name">' +
@@ -1235,6 +1236,7 @@ $('btn-settings').addEventListener('click', () => {
   showModal('Ustawienia', '<div class="menu">' +
     '<button data-m="look"><span class="e">🎨</span><b>Wygląd</b><span>motyw, pixel art, czcionka, kolory, rozmiar</span></button>' +
     '<button data-m="screen"><span class="e">🖥️</span><b>Ekran i wygaszacz</b><span>jasność, noc, wiadomości na wygaszaczu</span></button>' +
+    '<button data-m="modes"><span class="e">💡</span><b>Tryby i domyślne światła</b><span>własne tryby, światło po zapaleniu</span></button>' +
     '<button data-m="news"><span class="e">📰</span><b>Wiadomości</b><span>źródła: Poznań, Polska, nauka, własne RSS</span></button>' +
     '<button data-m="sound"><span class="e">🔊</span><b>Dźwięk i powiadomienia</b><span>głośność, cisza, dźwięki</span></button>' +
     '<button data-m="input"><span class="e">⌨️</span><b>Klawiatura i touchpad</b><span>wyłącz, żeby obsługiwać tylko dotykiem</span></button>' +
@@ -1253,6 +1255,7 @@ $('btn-settings').addEventListener('click', () => {
     const m = b.dataset.m;
     if (m === 'screen') return openScreen();
     if (m === 'news') return openNewsSources();
+    if (m === 'modes') return openLightModes();
     if (m === 'look') return openLook();
     if (m === 'remote') return openRemote();
     if (m === 'logout') { await api('/api/logout', {}); location.href = '/login'; return; }

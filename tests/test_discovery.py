@@ -293,6 +293,7 @@ state_dir = "{d}"
         ok(h.devices.devices["bf_pc"].key_error, "zly klucz wykryty")
         h.check_key_errors()
         ok(await _await_for(lambda: not h.devices.devices["bf_pc"].key_error and h.devices.devices["bf_pc"].online, 5), "klucz naprawiony sam")
+        await _await_for(lambda: h.flash and "Odświeżono klucze" in h.flash["text"], 3)   # powiadomienie idzie po odczycie
         ok(len(fetches) == 3 and "Odświeżono klucze" in h.flash["text"], (fetches, h.flash))
         # blad chmury (np. wygasl darmowy okres IoT Core): jedno czytelne powiadomienie, bez petli
         def cloud_down(c, old):

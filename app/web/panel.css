@@ -739,3 +739,22 @@ body.mobile { display: block; overflow-y: auto; overflow-x: hidden; height: 100%
 html:has(body.mobile) { overflow-y: auto; height: auto; }
 body.mobile { height: auto; overflow: visible; }
 #sv-visit.on { background: linear-gradient(0deg, rgba(0, 0, 0, .55), transparent 55%); }
+/* tryby swiatla i ustawienia domyslne */
+.def-list { display: flex; flex-direction: column; gap: 4px; }
+.def-row { display: grid; grid-template-columns: minmax(110px, 1fr) 2fr; gap: 6px 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.def-row b { font-size: 16px; }
+.def-row select { width: 100%; }
+.def-row .def-pow { grid-column: 2; color: var(--muted); font-size: 14px; display: flex; gap: 8px; align-items: center; }
+.my-modes { display: flex; flex-direction: column; gap: 6px; }
+.mm-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.mm-row .e { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; font-size: 22px; flex: 0 0 auto; }
+.mm-row .mm-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.mm-row .mm-t small { color: var(--muted); }
+.pe-emoji { display: flex; flex-wrap: wrap; gap: 6px; }
+.pe-emoji .chip { font-size: 20px; padding: 6px 10px; }
+.pe-emoji .chip.on { background: var(--amber); border-color: var(--amber); }
+.pe-mode button { font-size: 15px; padding: 9px 14px; }
+.form .chk { display: flex; gap: 8px; align-items: center; color: var(--text); }
+.def-box { margin-top: 14px; padding: 12px 14px; border-radius: 14px; background: var(--card2); display: flex; flex-direction: column; gap: 8px; }
+.def-box small { color: var(--muted); }
+.def-btns { display: flex; flex-wrap: wrap; gap: 8px; }

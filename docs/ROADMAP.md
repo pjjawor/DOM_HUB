@@ -1,6 +1,36 @@
-# DomHub: plan rozwoju
+# DomHub: stan projektu, dziennik zmian i plan rozwoju
 
-Przegląd z 2026-12-11. Wzorce: Home Assistant (widok Sections, karty z szybkimi kontrolkami), panele ścienne na tabletach (Fully Kiosk), monitory energii (Sense, HomeWizard, Homey Energy).
+Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Piotra i co dalej. Aktualizowany przy każdej większej zmianie (zasada w `CLAUDE.md`). Szczegóły techniczne („jak to jest zbudowane”) są w `CLAUDE.md`, a pełna historia zmian w historii commitów na GitHubie.
+
+## Stan na 2026-12-14
+
+**Etap:** DomHub działa na co dzień na Chromebooku (panel kiosk, światła i gniazdka Tuya, pomiar prądu, Mochi głosem, dostęp z telefonu). Ostatnie dni to dopracowanie: koszty w złotówkach i nowy arkusz, dodawanie urządzeń bez konta dewelopera Tuya, Mochi na telefonie. Kilka rzeczy jest gotowych w kodzie, ale czeka na wgranie albo sprawdzenie na prawdziwym sprzęcie (lista niżej).
+
+**Testy:** wszystkie testy z `CLAUDE.md` przechodzą lokalnie i w GitHub Actions (ostatnio dla commita `cdf3eb0`). Testy działają na udawanym sprzęcie: atrapy gniazdek Tuya, chmury Tuya, Vosk, rozpoznawania mowy Google i Apps Script.
+
+### Czeka na Piotra (ręcznie)
+
+1. **Arkusz kosztów, nowy panel:** w arkuszu Rozszerzenia → Apps Script:
+   1. wklej nowy `sheets/odbior.gs`;
+   2. dodaj plik `panel` z `sheets/panel.gs`;
+   3. po lewej **Usługi (+) → Google Sheets API → Dodaj** (bez tego błąd 403 SERVICE_DISABLED);
+   4. uruchom `zbudujPanel` i zgódź się na uprawnienia;
+   5. dopiero potem Wdróż → Nowa wersja.
+
+   Opis: `sheets/README.md`.
+2. **Cennik w arkuszu:** opcjonalnie wpisz w żółte pola zużycie i kwotę z faktury, żeby sprawdzić stawki. Zapytaj ENEA, czy przedział opłaty mocowej pasuje do rocznego zużycia.
+3. **Aktualizacja DomHuba** (Ustawienia → Aktualizacja), potem odświeżenie panelu na telefonie.
+4. **Sprawdzić na prawdziwym sprzęcie:**
+   - logowanie kodem QR z aplikacji Tuya;
+   - Mochi na telefonie: nasłuch „Hej Mochi”, dalsza rozmowa, tryb „DomHub”, minutniki.
+5. **Mochi:** pliki prawdziwej maskotki (stany: spokój, radość, sen, słuchanie, mówienie).
+
+### Zrobione, ale nieprzetestowane na prawdziwym sprzęcie
+
+- `sheets/panel.gs` na koncie Piotra. Formuły i wykresy sprawdzone na żywym arkuszu podglądowym z danymi przykładowymi, ale nie przez Apps Script na jego koncie.
+- Logowanie kodem QR Tuya. Sprawdzone na udawanej chmurze; podpis nieporównany uruchomieniowo z oficjalnym SDK.
+- Mochi na telefonie z prawdziwym rozpoznawaniem Google, rozpoznawaniem na telefonie (polski pakiet?) i prawdziwym Vosk na Chromebooku.
+- Czułość słowa budzącego w domu (`[voice] wake_sensitivity`) i to, że w domu i na telefonie odpowiada tylko jedno urządzenie.
 
 ## Wnioski z przeglądu
 
@@ -40,11 +70,51 @@ Przegląd z 2026-12-11. Wzorce: Home Assistant (widok Sections, karty z szybkimi
 - Słowo budzące „Hej Mochi” (polskie warianty ze słownika Vosk, kontrola, które frazy model słyszy), wybór słów w panelu.
 - Mikrofon i głośnik USB: „Automatycznie” wybiera USB, test mikrofonu z oceną poziomu, test głośnika.
 
+## Zrobione 2026-12-12 (druga tura)
+
+- Kiosk: flagi Chromium w `kiosk.env` (np. `--disable-gpu` na biały ekran), jedno `--disable-features`.
+- Kopia kluczy Tuya jako pliki w folderze KLUCZE (zamiast wierszy w arkuszu).
+- Krótki instalator `docs/i`: komunikat na starcie, limity czasu, zapas przez IPv4.
+
+## Zrobione 2026-12-13
+
+- **Urządzenia Tuya po ID, nie po IP:** nowy adres po restarcie routera nie gubi urządzenia (nasłuch rozgłoszeń, zapytania do urządzeń 3.5).
+- **Strażnik białego ekranu kiosku:** restart Chromium, potem wyczyszczenie pamięci podręcznej Chromium, potem restart X. Bez okienka tłumaczenia.
+- **Wygaszacz i noc:**
+  - wygaszacz liczy czas od ostatniego dotyku;
+  - noc gasi ekran bez dotyku;
+  - poprawki przycisków +/− i klawiatury.
+- **Automatyczne dodawanie urządzeń Tuya:** sparuj w aplikacji Tuya, a kafelek pojawi się sam.
+- **Nowe moduły:** zegary w stylach, zegary świata, kalendarz ze świętami, odliczanie, powietrze, prognoza godzinowa, słońce, ciekawostka, koszt prądu.
+- **Koszt prądu w zł z arkusza** (dziś, miesiąc, prognoza), przycisk Zgaś/Zapal, zegar i Mochi na wygaszaczu, wybór źródeł wiadomości.
+- **Widok prosty na telefon:** Mochi, urządzenia, prąd i koszty. Logowanie „Zapamiętaj” na rok od ostatniego użycia.
+- **Domyślne światło dla każdej żarówki** (też po powrocie prądu) i własne nazwane tryby świateł.
+- **Arkusz kosztów jako panel:** Pulpit, Statystyki z wyborem urządzenia i okresu, Zestawienie, Cennik ze stawkami ENEA G11 z faktury (tylko stawki, bez danych osobowych). Nowe urządzenie pojawia się samo.
+- **Logowanie kodem QR z aplikacji Tuya** (jak Home Assistant): bez konta Tuya Developer i bez przedłużania okresu próbnego. Projekt iot.tuya.com zostaje jako zapas.
+- **Naprawa panelu arkusza:** usługa Google Sheets API i czytelny komunikat przy błędzie 403.
+- **Mochi na telefonie, pierwsza wersja:**
+  - nasłuch „Hej Mochi” bez dotykania;
+  - odpowiedzi czytane przez głośnik telefonu;
+  - „Hej Mochi”/„emoji” ucinane z pytania;
+  - jasna opcja „Mów też w domu”.
+
+## Zrobione 2026-12-14
+
+- **Mochi na telefonie, rozbudowa po przeglądzie Home Assistant, Google Assistant i Alexy:**
+  - dalsza rozmowa przez 8 s bez „Hej Mochi” (gdy Mochi pyta, zawsze albo nigdy); „dziękuję” albo cisza kończy;
+  - rozpoznawanie pytania przez Google, przez sam telefon albo prywatnie przez DomHub (wtedy działa „Hej Mochi, zgaś światło” jednym tchem);
+  - gdy „Hej Mochi” usłyszy naraz dom i telefon, odpowiada tylko jedno urządzenie;
+  - czułość słowa budzącego na telefonie i w domu;
+  - telefon wysyła do DomHuba dźwięk tylko wtedy, gdy ktoś mówi;
+  - sygnały i wibracje, rozmowa w dymkach, minutniki dzwonią też na telefonie, skrót „Zapytaj Mochi” z ikony.
+- **Ten plik stał się dziennikiem projektu** (stan, zadania dla Piotra, nieprzetestowane rzeczy).
+
 ## Następne (propozycja kolejności)
 
 1. **Mochi**: podmiana zastępczej postaci na prawdziwą maskotkę (pliki od Piotra, stany: spokój, radość, sen, słuchanie, mówienie).
 2. **Lepsze rozpoznawanie mowy:** Vosk mały model PL myli słowa; do sprawdzenia whisper.cpp (model tiny/base) na Celeronie: czas vs jakość. Słowo budzące: jeśli warianty „Mochi” w Vosk będą zawodne, do rozważenia openWakeWord z własnym modelem (trening poza Chromebookiem).
-2a. **Polecenie zaraz po słowie budzącym** („Hej Mochi, zgaś światło” jednym tchem) - dziś trzeba poczekać na sygnał.
+2a. **Polecenie zaraz po słowie budzącym** („Hej Mochi, zgaś światło” jednym tchem): na telefonie działa w trybie „DomHub” (2026-12-14). Do zrobienia na głośniku w domu.
+2b. **Mochi na telefonie w tle** (przy zablokowanym ekranie): przeglądarka na to nie pozwala; wymagałoby osobnej aplikacji na Androida z własnym słowem budzącym (jak aplikacja Home Assistant).
 3. **Moduł „Na teraz”** z regułami: długo włączony piekarnik, urządzenie offline, nietypowo wysokie stałe zużycie, brak wysyłki do arkusza.
 4. **Harmonogramy**: o 23:00 przyciemnij światło, rano barwa zimna, w nocy tryb nocny panelu.
 5. **Widoczność warunkowa** modułów (pora dnia, stan urządzenia).

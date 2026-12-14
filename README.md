@@ -7,6 +7,8 @@ Domowe centrum dowodzenia na starym Chromebooku (Lenovo ThinkPad Yoga 11e, Debia
 - **Głos** (opcjonalnie): „hej domu…”, komendy po polsku (Vosk), mowa (Piper), rozmowa przez Gemini.
 - **`hubctl`**: obsługa i diagnostyka z konsoli lub przez SSH.
 
+Stan projektu, dziennik zmian i plan: [docs/ROADMAP.md](docs/ROADMAP.md).
+
 ## Instalacja
 
 ### 1. Pendrive z Debianem (na komputerze z Windows)

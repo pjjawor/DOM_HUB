@@ -10,7 +10,7 @@
 - Dziennik projektu w repo: docs/ROADMAP.md (stan, zrobione wedlug dni, co czeka na Piotra, co nieprzetestowane, co dalej).
   Po kazdej wiekszej zmianie dopisz ja tam w tym samym commicie i zaktualizuj sekcje "Stan na ...". Bez danych osobowych.
 - Zasady: Chromebook mierzy (parametry fizyczne), arkusz Google interpretuje (zlotowki). Bez dodatkowego serwera.
-- Przed commitem: python -I tests/test_energy.py && python -I tests/test_hub.py && python -I tests/test_devices_sp6.py && python -I tests/test_panel.py && python -I tests/test_assistant.py && python -I tests/test_remote.py && python -I tests/test_tuya_cloud.py && python -I tests/test_tuya_app.py && python -I tests/test_voice.py && python -I tests/test_discovery.py && python -I tests/test_kiosk.py && python -I tests/test_extras.py && python -I tests/test_panel_ui.py && sudo python3 -I tests/test_update_runner.py ; bash -n na skryptach.
+- Przed commitem: python -I tests/test_energy.py && python -I tests/test_hub.py && python -I tests/test_devices_sp6.py && python -I tests/test_panel.py && python -I tests/test_assistant.py && python -I tests/test_remote.py && python -I tests/test_tuya_cloud.py && python -I tests/test_tuya_app.py && python -I tests/test_voice.py && python -I tests/test_discovery.py && python -I tests/test_kiosk.py && python -I tests/test_extras.py && python -I tests/test_estimates.py && python -I tests/test_panel_ui.py && sudo python3 -I tests/test_update_runner.py ; bash -n na skryptach.
   Te same testy uruchamia GitHub Actions (.github/workflows/testy.yml) przy kazdym pushu.
   Aktualizacja z panelu uruchamia je NA CHROMEBOOKU (update-runner.sh), wiec test nie moze czytac prawdziwych sciezek
   (/var/lib/domhub, /etc/domhub, modele Vosk/Piper): kazda sciezka z DEFAULTS uzyta w tescie musi byc podmieniona
@@ -80,3 +80,10 @@
   "resume". Sygnaly mvTone, historia w sessionStorage, minutnik z state.flash dzwoni tez na telefonie, skrot PWA ?ask=1.
   wake.strip_wake (i wakeStrip w JS) ucina "Hej Mochi"/"emoji". Ustawienia telefonu w localStorage domhub.mb, czulosc w domu:
   [voice] wake_sensitivity (domyslnie high = jak dawniej). Dziala tylko przy otwartej stronie (przegladarka).
+- Szacowanie zuzycia (app/estimates.py, /var/lib/domhub/estimates.json): kolejne zrodlo kolektora (EstimateSource, source
+  "szacunek"). Tuya bez pomiaru: szac:<id encji> (zarowka: moc znamionowa x jasnosc, kolor x0,6, off 0,5 W, offline 0 W;
+  domyslnie wlaczone dla zarowek, moc z product_name np. "14W", inaczej 10 W; gniazdko bez licznika dopiero po wpisaniu W).
+  Reczne: reczne:<slug> - "const" (W x godzin/24) albo "use" (kWh na uzycie rozlozone na czas trwania po Start).
+  Nazwa w bazie i arkuszu z dopiskiem " (szacunek)". Wylaczenie/usuniecie = brak nowych probek, historia zostaje.
+  API /api/estimates (+ /device, /manual, /manual/delete, /run), state.estimates; UI: openEstimates w panel2.js
+  (⚙ -> Szacowanie zuzycia), modul "Bez czujnika", karta na telefonie. Test: tests/test_estimates.py.

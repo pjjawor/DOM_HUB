@@ -133,7 +133,9 @@ async def main():
         ok(st == 404, "nieznany minutnik -> 404")
 
         st, sm = await call("GET", "/api/energy/summary")
-        ok(sm["ok"] and len(sm["devices"]) == 6 and sm["month_kwh"] > 0 and sm["baseline_w"] > 0, sm)
+        ok(sm["ok"] and len([x for x in sm["devices"] if x["id"].startswith("tuya:")]) == 6 and sm["month_kwh"] > 0 and sm["baseline_w"] > 0, sm)
+        ok([x["id"] for x in sm["devices"] if x["id"].startswith("szac:")] == ["szac:bf_test_room_led"],
+           "zarowka bez czujnika: szacunek domyslnie wlaczony")
         lodowka = next(x for x in sm["devices"] if x["name"] == "LODÓWKA")
         ok(abs(lodowka["baseline_w"] - 2.5) < 0.6, f"stale zuzycie lodowki ~2.5 W: {lodowka}")
         ok(sm["devices"][0]["today_kwh"] >= sm["devices"][-1]["today_kwh"], "posortowane")

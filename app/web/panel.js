@@ -850,6 +850,8 @@ async function onAction(ev) {
   const a = t.dataset.a;
   if (a === 'toggle') return toggle(t.dataset.id);
   if (a === 'add-dev') return openTuya();
+  if (a === 'est-open') return openEstimates();
+  if (a === 'est-run') return estRun(t.dataset.id, t.dataset.op);
   if (a === 'preset') { const p = presetById(t.dataset.p); if (p) { t.classList.add('on'); await setLights(t.dataset.t, p.v); } return; }
   if (a === 'color') {
     const target = t.dataset.id || (findMod(t.dataset.mid) || {config: {}}).config.target || 'bulbs';
@@ -1237,6 +1239,7 @@ $('btn-settings').addEventListener('click', () => {
   const u = (S.state && S.state.update) || {};
   showModal('Ustawienia', '<div class="menu">' +
     '<button data-m="tuya"><span class="e">➕</span><b>Dodaj urządzenia</b><span>' + ((S.state && S.state.key_errors || []).length ? '⚠️ ' + esc(S.state.key_errors.join(', ')) + ': zły klucz' : (S.state && S.state.tuya_auto ? 'automatycznie po sparowaniu ✓' : 'nowe z aplikacji Tuya Smart')) + '</span></button>' +
+    '<button data-m="est"><span class="e">≈</span><b>Szacowanie zużycia</b><span>żarówki i urządzenia bez czujnika (pralka, router…)</span></button>' +
     '<button data-m="look"><span class="e">🎨</span><b>Wygląd</b><span>motyw, pixel art, czcionka, kolory, rozmiar</span></button>' +
     '<button data-m="screen"><span class="e">🖥️</span><b>Ekran i wygaszacz</b><span>jasność, noc, wiadomości na wygaszaczu</span></button>' +
     '<button data-m="modes"><span class="e">💡</span><b>Tryby i domyślne światła</b><span>własne tryby, światło po zapaleniu</span></button>' +
@@ -1267,6 +1270,7 @@ $('btn-settings').addEventListener('click', () => {
     if (m === 'voice') return openVoice();
     if (m === 'devices') return openProtect();
     if (m === 'tuya') return openTuya();
+    if (m === 'est') return openEstimates();
     if (m === 'update') return openUpdates();
     if (m === 'reload') { closeModal(); await api('/api/reload', {}); return toast('Wczytano urządzenia ponownie'); }
     if (m === 'reset') return confirmBox('Przywrócić domyślny panel? Twój układ zostanie usunięty.', async () => {

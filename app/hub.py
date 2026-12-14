@@ -29,6 +29,7 @@ import assistant
 import audio
 import discovery
 import energy
+import estimates
 import inputs
 import intents
 import news
@@ -104,6 +105,7 @@ class TuyaDevice:
         self.room = override.get("room", "")
         self.hidden = bool(override.get("hidden", False))
         self.category = raw.get("category", "")
+        self.product = str(raw.get("product_name") or "")      # np. "KP... A60 14W RGB+CW" - moc do szacowania zuzycia
         self.forced_kind = override.get("type", "")
         self.ip = raw.get("ip") or None
         self.mapping = raw.get("mapping") if isinstance(raw.get("mapping"), dict) else {}
@@ -840,6 +842,24 @@ class Hub:
                 self.energy = energy.EnergyCollector(
                     ecfg, get_tuya_devices=lambda: self.devices.devices.values(),
                     tuya_overrides=cfg.get("devices", {}))
+        # szacowanie zuzycia urzadzen bez czujnika (estimates.py) - kolejne zrodlo kolektora
+        self.estimates = estimates.Estimates(self.state_dir / "estimates.json")
+        self.est_source = estimates.EstimateSource(
+            self.estimates, self.entities, self._product_of, self._has_meter)
+        if self.energy:
+            self.energy.sources.append(self.est_source)
+
+    def _product_of(self, dev_id: str) -> str:
+        return getattr(self.devices.devices.get(dev_id), "product", "")
+
+    def _has_meter(self, dev_id: str) -> bool:
+        dev = self.devices.devices.get(dev_id)
+        if dev is None or not hasattr(dev, "dps"):
+            return False
+        tuya_src = next((s for s in (self.energy.sources if self.energy else []) if s.name == "tuya"), None)
+        if tuya_src is None:
+            return False
+        return dev.id in tuya_src.meters or tuya_src.is_meter(dev)
 
     # --- urzadzenia odnajduja sie same po zmianie adresu IP (discovery.py) -----------
     def devices_missing(self) -> bool:
@@ -1114,6 +1134,7 @@ class Hub:
                 "key_errors": sorted({e["name"] for e in self.devices.entities() if e.get("key_error")}),
                 "discovery": bool(self.discovery and self.discovery.listening),
                 "tuya_auto": self.tuya.auto_ready(),
+                "estimates": self.estimates.brief(),
                 "kiosk_qr": self.kiosk_qr if self.kiosk_qr and self.kiosk_qr["until"] > time.time() else None,
                 "costs": self.costs,
                 "ts": int(time.time())}
@@ -2295,6 +2316,59 @@ def make_app(hub: Hub) -> web.Application:
     def no_energy():
         return web.json_response({"ok": False, "error": "kolektor pradu wylaczony (sprawdz [energy] i logi)"},
                                  status=503)
+
+    # --- szacowanie zuzycia urzadzen bez czujnika ------------------------------------
+    def est_view():
+        now = time.time()
+        devs = []
+        for e, c in hub.est_source.device_rows():
+            p = None
+            if c["on"]:
+                p = estimates.bulb_power(float(c["w"]), e) if e["kind"] == "bulb" else (float(c["w"]) if e.get("online") and e.get("on") else 0.0)
+            devs.append({"id": e["id"], "name": e["name"], "kind": e["kind"], "on": c["on"], "w": c["w"], "hint": c["hint"],
+                         "custom": c["custom"], "power_w": p, "online": bool(e.get("online")), "lit": bool(e.get("on"))})
+        man = []
+        for m in hub.estimates.manual():
+            u = hub.estimates.running(m["id"], now) if m["type"] == "use" else None
+            man.append(dict(m, until=u, power_w=hub.estimates.manual_power(m, u) if m.get("active", True) else 0.0))
+        return {"ok": True, "devices": devs, "manual": man, "presets": estimates.PRESETS,
+                "energy": bool(hub.energy), "suffix": estimates.SUFFIX.strip()}
+
+    async def est_do(fn, *args):
+        try:
+            res = fn(*args)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        await hub.broadcast()
+        out = est_view()
+        if isinstance(res, dict):
+            out["item"] = res
+        return web.json_response(out)
+
+    @r.get("/api/estimates")
+    async def est_get(_):
+        return web.json_response(est_view())
+
+    @r.put("/api/estimates/device")
+    async def est_device(request):
+        b = await body_of(request)
+        ent = next((e for e in hub.entities() if e["id"] == str(b.get("id"))), None)
+        if not ent:
+            return web.json_response({"ok": False, "error": "Nie ma takiego urządzenia"}, status=404)
+        return await est_do(hub.estimates.set_device, ent["id"], b.get("on"), b.get("w"))
+
+    @r.post("/api/estimates/manual")
+    async def est_manual(request):
+        return await est_do(hub.estimates.upsert, await body_of(request))
+
+    @r.post("/api/estimates/manual/delete")
+    async def est_delete(request):
+        return await est_do(hub.estimates.delete, str((await body_of(request)).get("id") or ""))
+
+    @r.post("/api/estimates/run")
+    async def est_run(request):
+        b = await body_of(request)
+        return await est_do(hub.estimates.run, str(b.get("id") or ""), b.get("op", "start") == "start")
 
     @r.get("/api/energy/status")
     async def energy_status(_):

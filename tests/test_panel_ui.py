@@ -3,7 +3,7 @@ Klika jak palec: przelaczanie, tryby swiatla, minutnik, przesuwanie stron, edyto
 Bez Playwrighta albo Chrome test sie pomija (kod 0), zeby nie blokowac testow na Chromebooku."""
 import asyncio
 import types
-import json, os, shutil, sys
+import json, os, shutil, sys, time
 from datetime import datetime
 from pathlib import Path
 
@@ -631,6 +631,39 @@ async def main():
         ok(await pg.evaluate("document.querySelector('#modal-body [data-m]').dataset.m") == "tuya", "Dodaj urzadzenia na gorze menu ⚙")
         await pg.click("#modal [data-close]")
 
+        # szacowanie zuzycia: zarowka bez czujnika domyslnie szacowana, zmiana mocy, pralka z podpowiedzi, Start
+        await pg.click("#btn-settings")
+        await pg.click("[data-m=est]")
+        await pg.wait_for_selector("[data-est-on='bf_test_room_led']")
+        ok(await pg.is_checked("[data-est-on='bf_test_room_led']") and "szacunek" in await pg.inner_text("#modal-body"), "zarowka: szacunek domyslnie wlaczony")
+        await pg.fill("[data-est-w='bf_test_room_led']", "15")
+        await pg.dispatch_event("[data-est-w='bf_test_room_led']", "change")
+        await pg.wait_for_selector("#modal-body .ok-box")
+        ok(h.estimates.data["devices"]["bf_test_room_led"]["w"] == 15.0, "moc zarowki zapisana")
+        if SHOTS: await pg.screenshot(path=str(SHOTS / "est-list.png"))
+        await pg.click("#est-add")
+        await pg.wait_for_selector("#es-presets [data-p]")
+        await pg.click("#es-presets [data-p='0']")
+        ok(await pg.input_value("#es_name") == "Pralka" and await pg.input_value("#es_kwh") == "0,7" and "etykieta" in await pg.inner_text("#es-note"),
+           "podpowiedz wypelnia pralke")
+        ok(await pg.locator("#es_w").is_hidden() and await pg.locator("#es_kwh").is_visible(), "na uzycie: tylko pola kWh i czas")
+        if SHOTS: await pg.screenshot(path=str(SHOTS / "est-edit.png"))
+        await pg.fill("#es_name", "")
+        await pg.click("#es-save")
+        await pg.wait_for_selector("#est-msg .err-box")
+        ok("nazwę" in await pg.inner_text("#est-msg"), "bez nazwy: czytelny blad")
+        errs[:] = [e for e in errs if "status of 400" not in e]      # zamierzona odmowa zapisu
+        await pg.fill("#es_name", "Pralka Whirlpool")
+        await pg.click("#es-save")
+        await pg.wait_for_selector("[data-est-run='pralka-whirlpool']")
+        ok(h.estimates.find("pralka-whirlpool")["kwh"] == 0.7, "pralka zapisana")
+        await pg.click("[data-est-run='pralka-whirlpool']")
+        await pg.wait_for_selector("[data-est-run='pralka-whirlpool'][data-op=stop]")
+        ok(h.estimates.running("pralka-whirlpool", time.time()) is not None, "Start pralki z okna szacunkow")
+        await pg.click("[data-est-run='pralka-whirlpool']")
+        await pg.wait_for_selector("[data-est-run='pralka-whirlpool'][data-op=start]")
+        await pg.click("#modal [data-close]")
+
         # widok prosty na telefonie
         phctx = await b.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
         await phctx.grant_permissions(["microphone"], origin="http://127.0.0.1:18620")
@@ -711,6 +744,15 @@ async def main():
         await ph.click("#modal [data-close]")
         await ph.wait_for_timeout(300)
         ok("pojawi się tu samo" in await ph.inner_text("#mb-dyn"), "telefon: po polaczeniu podpowiedz o automacie")
+        # telefon: karta "Bez czujnika" - Start pralki
+        await ph.wait_for_selector("#mb-dyn [data-a=est-run][data-id='pralka-whirlpool']")
+        await ph.click("#mb-dyn [data-a=est-run][data-id='pralka-whirlpool']")
+        await ph.wait_for_function("document.querySelector(\"#mb-dyn [data-a=est-run][data-id='pralka-whirlpool']\").dataset.op === 'stop'", timeout=5000)
+        ok(h.estimates.running("pralka-whirlpool", time.time()) is not None and "pracuje do" in await ph.inner_text("#mb-dyn"), "telefon: Start pralki")
+        if SHOTS: await ph.screenshot(path=str(SHOTS / "phone-est.png"), full_page=True)
+        await ph.click("#mb-dyn [data-a=est-run][data-id='pralka-whirlpool']")
+        await ph.wait_for_timeout(500)
+        ok(h.estimates.running("pralka-whirlpool", time.time()) is None, "telefon: Stop pralki")
         await ph.fill("#mb-q", "zgaś światło")
         await ph.click("#mb-send")
         await ph.wait_for_function("window.__said.length >= 1", timeout=10000)

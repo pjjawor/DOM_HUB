@@ -30,6 +30,8 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 - `sheets/panel.gs` na koncie Piotra. Formuły i wykresy sprawdzone na żywym arkuszu podglądowym z danymi przykładowymi, ale nie przez Apps Script na jego koncie.
 - Logowanie kodem QR Tuya. Sprawdzone na udawanej chmurze; podpis nieporównany uruchomieniowo z oficjalnym SDK.
 - Ekran startowy kiosku i nowy czas strażnika na prawdziwym Chromebooku (sprawdzone w Chrome z `--disable-gpu` i na atrapach w `test_kiosk`).
+- Szacowanie zużycia na prawdziwym Chromebooku i w prawdziwym arkuszu (sprawdzone w testach na atrapach i w Chrome).
+- Kod QR z telefonu na ekranie DomHuba z prawdziwą aplikacją Smart Life (sprawdzone na udawanej chmurze).
 - Mochi na telefonie z prawdziwym rozpoznawaniem Google, rozpoznawaniem na telefonie (polski pakiet?) i prawdziwym Vosk na Chromebooku.
 - Czułość słowa budzącego w domu (`[voice] wake_sensitivity`) i to, że w domu i na telefonie odpowiada tylko jedno urządzenie.
 
@@ -123,6 +125,12 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
   - panel: przycisk „＋ Dodaj” w module „Urządzenia” (pusty moduł ma duży przycisk zamiast komendy `hubctl`), „Dodaj urządzenia” na górze menu ⚙;
   - telefon: przycisk „➕ Dodaj urządzenie” w widoku prostym. Jednorazowe połączenie z aplikacją Tuya: kod użytkownika wklejasz na telefonie, kod QR pokazuje ekran DomHuba (`state.kiosk_qr`), skanujesz go tym samym telefonem; potem nowe urządzenia sparowane w Smart Life dodają się same;
   - telefon: powiadomienia u góry, bez przypiętego komunikatu o aktualizacji (zasłaniał przyciski okien).
+
+- **Szacowanie zużycia urządzeń bez czujnika** (`app/estimates.py`, ⚙ → Szacowanie zużycia, moduł „Bez czujnika”, karta na telefonie):
+  - żarówki: moc znamionowa × jasność (kolor ×0,6, wyłączona w aplikacji 0,5 W, wyłączona na ścianie 0 W); domyślnie włączone, moc z nazwy produktu (np. „14W”) albo 10 W, do zmiany;
+  - gniazdka bez licznika: wpisana moc, gdy włączone;
+  - urządzenia ręczne: stały pobór (W × godzin dziennie) albo „na użycie” (kWh na jedno użycie, Start/Stop w panelu i na telefonie), podpowiedzi typowych wartości;
+  - w statystykach i arkuszu jako osobne urządzenia z dopiskiem „(szacunek)”, źródło `szacunek`; zmiana mocy i wyłączenie działają od teraz, historia zostaje.
 
 ## Następne (propozycja kolejności)
 

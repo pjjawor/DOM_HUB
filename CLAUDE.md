@@ -12,6 +12,9 @@
 - Zasady: Chromebook mierzy (parametry fizyczne), arkusz Google interpretuje (zlotowki). Bez dodatkowego serwera.
 - Przed commitem: python -I tests/test_energy.py && python -I tests/test_hub.py && python -I tests/test_devices_sp6.py && python -I tests/test_panel.py && python -I tests/test_assistant.py && python -I tests/test_remote.py && python -I tests/test_tuya_cloud.py && python -I tests/test_tuya_app.py && python -I tests/test_voice.py && python -I tests/test_discovery.py && python -I tests/test_kiosk.py && python -I tests/test_extras.py && python -I tests/test_panel_ui.py && sudo python3 -I tests/test_update_runner.py ; bash -n na skryptach.
   Te same testy uruchamia GitHub Actions (.github/workflows/testy.yml) przy kazdym pushu.
+  Aktualizacja z panelu uruchamia je NA CHROMEBOOKU (update-runner.sh), wiec test nie moze czytac prawdziwych sciezek
+  (/var/lib/domhub, /etc/domhub, modele Vosk/Piper): kazda sciezka z DEFAULTS uzyta w tescie musi byc podmieniona
+  w configu testu (tests/panel_demo.py). Sprawdzenie: test przechodzi takze, gdy domyslne katalogi istnieja.
 - Komunikaty i komentarze po polsku bez ogonkow w kodzie (konsola Chromebooka), interfejs panelu z ogonkami.
 - Mow wprost, co jest przetestowane, a co nie (prawdziwy sprzet: Chromebook Lenovo Yoga 11e, gniazdka Gosund SP6 Tuya 3.5).
 - Panel: uklad w /var/lib/domhub/panel.json (domyslny app/web/default_panel.json), modul = wpis w MODULES w app/web/panel.js.

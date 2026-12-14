@@ -105,6 +105,8 @@ GRAMMARS = []
 
 class FakeModel:
     def __init__(self, path):
+        if "zepsuty" in str(path):            # jak prawdziwy vosk przy pustym/uszkodzonym katalogu modelu
+            raise Exception("Failed to create a model")
         self.path = path
 
     def vosk_model_find_word(self, w):
@@ -279,6 +281,13 @@ async def api_test():
         async with cs.ws_connect(base + "/ws/wake") as ws:
             m = await ws.receive_json(timeout=5)
             ok(m == {"ev": "error", "error": m.get("error")} and "modelu" in m["error"], f"bez modelu: czytelny blad {m}")
+        zepsuty = tmp / "zepsuty-model"
+        zepsuty.mkdir()
+        h.cfg["voice"]["model_dir"] = str(zepsuty)
+        async with cs.ws_connect(base + "/ws/wake") as ws:
+            m = await ws.receive_json(timeout=5)
+            ok(m["ev"] == "error" and "wczytać modelu" in m["error"] and h._phone_model is None,
+               f"uszkodzony model: czytelny blad zamiast zerwanego polaczenia {m}")
         h.cfg["voice"]["model_dir"] = str(tmp)
         h._phone_model = None
         SCRIPT.update(wake=["", "hej moczy", "hej moczy"])

@@ -1670,6 +1670,10 @@ class Hub:
                     except ImportError as exc:
                         raise RuntimeError("Na DomHubie brakuje biblioteki vosk (rozpoznawanie mowy). "
                                            "Zainstaluje ja: sudo ./install.sh") from exc
+                    except Exception as exc:  # noqa: BLE001 - zly/uszkodzony model: telefon dostaje opis, nie zerwane polaczenie
+                        log.warning("Model Vosk dla telefonu (%s): %s", mdir, exc)
+                        raise RuntimeError("Nie udało się wczytać modelu rozpoznawania mowy na DomHubie. "
+                                           "Zainstaluje go od nowa: sudo ./install.sh") from exc
                 model, built = self._phone_model
         if not built.get("map"):
             raise RuntimeError("Żadnego słowa budzącego nie ma w słowniku rozpoznawania mowy. "

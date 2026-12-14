@@ -219,6 +219,8 @@ panel_file = "{d / 'panel.json'}"
 mascot_dir = "{d / 'mascot'}"
 [voice]
 enabled = false
+model_dir = "{d / 'brak-modelu-vosk'}"
+piper_voice = "{d / 'brak-glosu.onnx'}"
 [screen]
 idle_seconds = 0
 night_start = "23:59"

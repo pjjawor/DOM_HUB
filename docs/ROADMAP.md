@@ -6,7 +6,7 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 
 **Etap:** DomHub działa na co dzień na Chromebooku (panel kiosk, światła i gniazdka Tuya, pomiar prądu, Mochi głosem, dostęp z telefonu). Ostatnie dni to dopracowanie: koszty w złotówkach i nowy arkusz, dodawanie urządzeń bez konta dewelopera Tuya, Mochi na telefonie. Kilka rzeczy jest gotowych w kodzie, ale czeka na wgranie albo sprawdzenie na prawdziwym sprzęcie (lista niżej).
 
-**Testy:** wszystkie testy z `CLAUDE.md` przechodzą lokalnie i w GitHub Actions (ostatnio dla commita `cdf3eb0`). Testy działają na udawanym sprzęcie: atrapy gniazdek Tuya, chmury Tuya, Vosk, rozpoznawania mowy Google i Apps Script.
+**Testy:** wszystkie testy z `CLAUDE.md` przechodzą lokalnie i w GitHub Actions (ostatnio dla commita `cdf3eb0`). Testy działają na udawanym sprzęcie: atrapy gniazdek Tuya, chmury Tuya, Vosk, rozpoznawania mowy Google i Apps Script. Nie mogą zależeć od tego, co jest zainstalowane na Chromebooku (modele mowy, `/etc/domhub`), bo aktualizacja z panelu uruchamia je właśnie tam.
 
 ### Czeka na Piotra (ręcznie)
 
@@ -108,6 +108,7 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
   - telefon wysyła do DomHuba dźwięk tylko wtedy, gdy ktoś mówi;
   - sygnały i wibracje, rozmowa w dymkach, minutniki dzwonią też na telefonie, skrót „Zapytaj Mochi” z ikony.
 - **Ten plik stał się dziennikiem projektu** (stan, zadania dla Piotra, nieprzetestowane rzeczy).
+- **Poprawka: aktualizacja z panelu zatrzymywała się na teście dostępu zdalnego.** Testy (`tests/panel_demo.py`) brały domyślną ścieżkę modelu Vosk, a na Chromebooku jest tam prawdziwy model. `test_remote` czekał na niego 5 s, `test_voice` dostawał „gotowe” zamiast „brak modelu”. Teraz testy mają własne, puste ścieżki modelu i głosu, więc nie zależą od tego, co jest zainstalowane. Przy okazji uszkodzony model daje na telefonie czytelny błąd zamiast zerwanego połączenia (nowe sprawdzenie w `test_voice`).
 
 ## Następne (propozycja kolejności)
 

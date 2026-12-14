@@ -817,3 +817,13 @@ body.mobile { height: auto; overflow: visible; }
 .mb-opts h4 { margin: 12px 0 2px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); }
 .mb-opt.sel.col { flex-direction: column; align-items: stretch; padding-left: 0; gap: 6px; }
 .mb-opt.sel.col select { width: 100%; }
+
+/* Dodawanie urzadzen: przycisk w naglowku modulu "Urzadzenia" i w widoku na telefon */
+.mod h3 .r .h-add { margin-left: 10px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line, rgba(255,255,255,.15));
+  background: transparent; color: var(--accent, #6ea8ff); font: inherit; font-size: .85em; font-weight: 700; cursor: pointer; }
+.mod h3 .r .h-add:active { transform: scale(.96); }
+.mb-add { width: 100%; margin-top: 4px; }
+/* Telefon: powiadomienia u gory - na dole sa przyciski okien (np. "Pokaz kod QR"), ktorych nie moga zaslaniac */
+body.mobile .toast { bottom: auto; top: 10px; transform: translate(-50%, -180px); font-size: 16px; padding: 12px 16px; }
+body.mobile .toast.show { transform: translate(-50%, 0); }
+body.mobile .sheet-foot { flex-wrap: wrap; row-gap: 8px; }

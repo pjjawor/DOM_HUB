@@ -282,8 +282,9 @@ const MODULES = {
       let list = picked.length ? picked.map((id) => ents().find((e) => e.id === id)).filter(Boolean) : byKind(m.config.kind || 'all');
       if (m.config.room && !picked.length) list = list.filter((e) => (e.room || '').toLowerCase() === m.config.room.toLowerCase());
       const on = list.filter((e) => e.on).length;
-      let h = '<h3>' + esc(m.config.title || 'Urządzenia') + '<span class="r">' + (list.length ? on + ' z ' + list.length + ' włączonych' : '') + '</span></h3>';
-      if (!list.length) return h + '<div class="empty">Brak urządzeń.<br>Dodaj je poleceniem <b>hubctl import-devices</b>.</div>';
+      let h = '<h3>' + esc(m.config.title || 'Urządzenia') + '<span class="r">' + (list.length ? on + ' z ' + list.length + ' włączonych' : '') +
+        '<button class="h-add" data-a="add-dev" aria-label="Dodaj urządzenie">＋ Dodaj</button></span></h3>';
+      if (!list.length) return h + '<div class="empty">Brak urządzeń.<br><button class="btn primary" data-a="add-dev">➕ Dodaj urządzenie</button></div>';
       const cols = Number(m.config.cols) || (c.pw > 640 ? 3 : c.pw > 300 ? 2 : 1);
       return h + '<div class="dev-list" style="--dc:' + cols + '">' + list.map((e) => {
         const plug = e.kind !== 'bulb';
@@ -848,6 +849,7 @@ async function onAction(ev) {
   if (!t || t.tagName === 'INPUT') return;
   const a = t.dataset.a;
   if (a === 'toggle') return toggle(t.dataset.id);
+  if (a === 'add-dev') return openTuya();
   if (a === 'preset') { const p = presetById(t.dataset.p); if (p) { t.classList.add('on'); await setLights(t.dataset.t, p.v); } return; }
   if (a === 'color') {
     const target = t.dataset.id || (findMod(t.dataset.mid) || {config: {}}).config.target || 'bulbs';
@@ -1234,6 +1236,7 @@ function openForm(title, fields, values, onOk, extraFoot) {
 $('btn-settings').addEventListener('click', () => {
   const u = (S.state && S.state.update) || {};
   showModal('Ustawienia', '<div class="menu">' +
+    '<button data-m="tuya"><span class="e">➕</span><b>Dodaj urządzenia</b><span>' + ((S.state && S.state.key_errors || []).length ? '⚠️ ' + esc(S.state.key_errors.join(', ')) + ': zły klucz' : (S.state && S.state.tuya_auto ? 'automatycznie po sparowaniu ✓' : 'nowe z aplikacji Tuya Smart')) + '</span></button>' +
     '<button data-m="look"><span class="e">🎨</span><b>Wygląd</b><span>motyw, pixel art, czcionka, kolory, rozmiar</span></button>' +
     '<button data-m="screen"><span class="e">🖥️</span><b>Ekran i wygaszacz</b><span>jasność, noc, wiadomości na wygaszaczu</span></button>' +
     '<button data-m="modes"><span class="e">💡</span><b>Tryby i domyślne światła</b><span>własne tryby, światło po zapaleniu</span></button>' +
@@ -1243,7 +1246,6 @@ $('btn-settings').addEventListener('click', () => {
     '<button data-m="voice"><span class="e">🎤</span><b>Głos i mikrofon</b><span>' + esc((S.state && S.state.wake_words || []).length ? '„' + S.state.wake_words[0] + '”' : 'słowo budzące, mikrofon USB') + '</span></button>' +
     '<button data-m="assistant"><span class="e">🎙️</span><b>Asystent</b><span>' + esc({claude: 'Claude', gemini: 'Gemini', local: 'tylko lokalne polecenia'}[S.state && S.state.assistant] || '') + '</span></button>' +
     '<button data-m="devices"><span class="e">🔒</span><b>Urządzenia i ochrona</b><span>co pyta, co zablokowane</span></button>' +
-    '<button data-m="tuya"><span class="e">➕</span><b>Dodaj urządzenia</b><span>' + ((S.state && S.state.key_errors || []).length ? '⚠️ ' + esc(S.state.key_errors.join(', ')) + ': zły klucz' : (S.state && S.state.tuya_auto ? 'automatycznie po sparowaniu ✓' : 'nowe z aplikacji Tuya Smart')) + '</span></button>' +
     '<button data-m="update"><span class="e">⬆️</span><b>Aktualizacje</b><span>' + (u.available ? 'dostępna nowa wersja' : 'wersja ' + esc(S.state && S.state.version || '?')) + '</span></button>' +
     '<button data-m="remote"><span class="e">🌐</span><b>Dostęp zdalny</b><span>' + (S.who && !S.who.local ? 'jesteś połączony zdalnie' : 'komputer, telefon, VPN') + '</span></button>' +
     (S.who && !S.who.local ? '<button data-m="logout"><span class="e">🚪</span><b>Wyloguj</b><span>to urządzenie</span></button>' : '') +
@@ -2020,6 +2022,7 @@ async function loadNews() {
 
 /* --- polaczenie ------------------------------------------------------------ */
 function onState(s) {
+  if (typeof kioskQr === 'function') kioskQr(s);
   S.state = s; S.stateAt = Date.now();
   $('conn').classList.toggle('ok', S.connected);
   if (s.flash && s.flash.ts > S.lastFlash) {
@@ -2027,7 +2030,7 @@ function onState(s) {
     S.lastFlash = s.flash.ts;
     if (fresh) {
       if (S.asleep && s.flash.kind === 'timer') wake();
-      if (s.flash.kind === 'update') toast(s.flash.text, 'update', true, ['Zobacz', () => openUpdates()]);
+      if (s.flash.kind === 'update') { if (!S.mobile) toast(s.flash.text, 'update', true, ['Zobacz', () => openUpdates()]); }   // telefon: aktualizacje z ekranu DomHuba
       else toast(s.flash.text, s.flash.kind, s.flash.kind === 'timer');
     }
   }

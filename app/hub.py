@@ -774,6 +774,7 @@ class Hub:
         self.backlight = Backlight()
         self.speaker = Speaker(cfg["voice"])
         self.listener: VoiceListener | None = None
+        self.kiosk_qr = None                  # kod QR logowania Tuya uruchomiony z telefonu - pokazuje go ekran DomHuba
         self.phone_wakes: set = set()          # telefony nasluchujace slowa budzacego (/ws/wake)
         self._phone_model = None               # model Vosk dla telefonow, gdy nasluch w domu wylaczony
         self._phone_lock = asyncio.Lock()
@@ -1113,6 +1114,7 @@ class Hub:
                 "key_errors": sorted({e["name"] for e in self.devices.entities() if e.get("key_error")}),
                 "discovery": bool(self.discovery and self.discovery.listening),
                 "tuya_auto": self.tuya.auto_ready(),
+                "kiosk_qr": self.kiosk_qr if self.kiosk_qr and self.kiosk_qr["until"] > time.time() else None,
                 "costs": self.costs,
                 "ts": int(time.time())}
 
@@ -2227,19 +2229,31 @@ def make_app(hub: Hub) -> web.Application:
     # --- logowanie aplikacja Tuya kodem QR (bez projektu iot.tuya.com) -------------
     @r.post("/api/tuya/app/start")
     async def tuya_app_start(request):
-        res, err = await tuya_run(hub.tuya.app_start, str((await body_of(request)).get("user_code") or ""))
+        body = await body_of(request)
+        res, err = await tuya_run(hub.tuya.app_start, str(body.get("user_code") or ""))
+        if not err and body.get("kiosk"):          # z telefonu: kod QR pokazuje ekran DomHuba (telefon nim skanuje)
+            hub.kiosk_qr = {"svg": res.get("svg", ""), "until": time.time() + float(res.get("seconds") or 170), "ts": time.time()}
+            await hub.broadcast()
         return err or web.json_response(res)
 
     @r.get("/api/tuya/app/poll")
     async def tuya_app_poll(_):
         res, err = await tuya_run(hub.tuya.app_poll)
+        if res and res.get("state") in ("ok", "expired"):
+            hub.kiosk_qr = None
         if res and res.get("state") == "ok":
-            await hub.broadcast()           # tuya_auto w stanie panelu
+            await hub.broadcast()           # tuya_auto w stanie panelu, kod QR znika z ekranu
+        elif res and res.get("state") == "expired":
+            await hub.broadcast()
         return err or web.json_response(res)
 
     @r.post("/api/tuya/app/cancel")
     async def tuya_app_cancel(_):
-        return web.json_response(hub.tuya.app_cancel())
+        res = hub.tuya.app_cancel()
+        if hub.kiosk_qr:
+            hub.kiosk_qr = None
+            await hub.broadcast()
+        return web.json_response(res)
 
     @r.post("/api/tuya/app/logout")
     async def tuya_app_logout(_):

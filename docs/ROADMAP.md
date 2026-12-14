@@ -119,6 +119,11 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 
 - **Mochi na telefonie z Androidem nie słyszał pytania po „Hej Mochi”:** Chrome na Androidzie nie obsługuje rozpoznawania mowy z przekazanego strumienia (`start(ścieżka)`), więc słuchał zwykłego mikrofonu zajętego przez nasłuch i dostawał ciszę. Teraz na Androidzie mikrofon jest zwalniany przed pytaniem, a w innych przeglądarkach cisza ze strumienia daje jedną próbę na zwykłym mikrofonie (test w przeglądarce: oba przypadki).
 
+- **Dodawanie urządzeń prościej:**
+  - panel: przycisk „＋ Dodaj” w module „Urządzenia” (pusty moduł ma duży przycisk zamiast komendy `hubctl`), „Dodaj urządzenia” na górze menu ⚙;
+  - telefon: przycisk „➕ Dodaj urządzenie” w widoku prostym. Jednorazowe połączenie z aplikacją Tuya: kod użytkownika wklejasz na telefonie, kod QR pokazuje ekran DomHuba (`state.kiosk_qr`), skanujesz go tym samym telefonem; potem nowe urządzenia sparowane w Smart Life dodają się same;
+  - telefon: powiadomienia u góry, bez przypiętego komunikatu o aktualizacji (zasłaniał przyciski okien).
+
 ## Następne (propozycja kolejności)
 
 1. **Mochi**: podmiana zastępczej postaci na prawdziwą maskotkę (pliki od Piotra, stany: spokój, radość, sen, słuchanie, mówienie).

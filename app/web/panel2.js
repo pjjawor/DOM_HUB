@@ -1155,6 +1155,9 @@ function renderMobile() {
       esc(e.name) + '<small>' + esc(e.online ? (e.on ? 'włączone' : 'wyłączone') : offText(e)) + (e.power_w ? ' · ' + fmt(e.power_w, e.power_w < 10 ? 1 : 0) + ' W' : '') +
       '</small></span><button class="switch teal' + (e.on ? ' on' : '') + '" data-a="toggle" data-id="' + esc(e.id) + '" aria-label="Przełącz"></button></div></div>').join('') + '</section>';
   }
+  h += '<section class="mb-card"><button class="btn primary mb-add" data-a="add-dev">➕ Dodaj urządzenie</button>' +
+    '<p class="muted small">' + (s.tuya_auto ? 'Sparuj nowe urządzenie w aplikacji Smart Life — pojawi się tu samo w ciągu ok. minuty.'
+      : 'Najpierw raz połącz DomHub z aplikacją Smart Life — potem nowe urządzenia dodają się same.') + '</p></section>';
   if (s.energy) {
     const k = s.costs || {}, sm = S.summary || {};
     h += '<section class="mb-card"><h3>⚡ Prąd</h3><div class="mb-vals"><div><b>' + fmt(s.energy.power_w) + ' W</b><span>teraz</span></div>' +
@@ -1359,11 +1362,28 @@ async function defaultAction(a, t) {
 const QR_MAX_AUTO = 3;          // ile razy sam odswiezam wygasly kod QR, zanim poprosze o dotkniecie
 let QR = null;                  // {timer, left, renew}
 function qrStop() { if (QR) { clearInterval(QR.timer); clearTimeout(QR.poll); } QR = null; }
+// Ekran DomHuba: kod QR logowania uruchomiony z telefonu (state.kiosk_qr) - pokaz go, po zalogowaniu/anulowaniu zamknij
+let KQR = 0;
+function kioskQr(s) {
+  if (S.mobile || !S.who || !S.who.local) return;          // tylko ekran DomHuba (127.0.0.1)
+  const q = s && s.kiosk_qr;
+  if (q && q.ts !== KQR) {
+    KQR = q.ts;
+    if (S.asleep) wake(false);
+    showModal('Zeskanuj kod telefonem', '<div class="qr-wrap" id="kqr"><div class="qr-img">' + (q.svg || '') + '</div><div class="qr-side">' +
+      '<ol class="steps big"><li>W aplikacji <b>Smart Life</b> / <b>Tuya Smart</b> dotknij <b>+</b> (prawy górny róg) → <b>Skanuj</b>.</li>' +
+      '<li>Zeskanuj ten kod i potwierdź <b>Zaloguj</b>.</li><li>Dalej prowadzi telefon.</li></ol></div></div>', '<button class="btn" data-close>Zamknij</button>');
+  } else if (!q && KQR) {
+    KQR = 0;
+    if ($('kqr') && !$('modal').hidden) closeModal();
+  }
+}
 async function openTuya() {
   qrStop();
   const st = await api('/api/tuya/cloud');
   if (!st.ok) return toast('Nie można wczytać ustawień: ' + (st.error || ''), 'err');
   if (st.app && st.app.logged) return tuyaAppView(st);
+  if (S.mobile) return tuyaQrForm(st);               // telefon: zawsze najprostsza droga (kod QR na ekranie DomHuba)
   if (!st.configured) return tuyaStartChoice(st);
   tuyaSearchView(st, '<div class="info-box">💡 Prościej: <b>zaloguj się aplikacją Tuya kodem QR</b> — bez projektu na iot.tuya.com i bez hasła sejfu. ' +
     '<button class="btn small" id="tc-goqr">📱 Zaloguj kodem QR</button></div>');
@@ -1385,25 +1405,32 @@ function tuyaQrForm(st, msg) {
   h += '<ol class="steps big"><li>Otwórz na telefonie aplikację <b>Smart Life</b> albo <b>Tuya Smart</b> (tę, w której masz urządzenia).</li>' +
     '<li>Wejdź w <b>Ja</b> → <b>⚙</b> (prawy górny róg) → <b>Konto i bezpieczeństwo</b> → <b>Kod użytkownika</b> (na dole). Dotknij go, żeby skopiować.</li>' +
     '<li>Wpisz ten kod tutaj i dotknij <b>Pokaż kod QR</b>.</li></ol>';
-  h += '<div class="form"><label for="qr_code">Kod użytkownika</label><input type="text" id="qr_code" data-osk autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="np. a1B2c3"></div>' + oskHtml();
-  h += '<div class="info-box small">Ta droga to logowanie, którego używa Home Assistant (oficjalny moduł Tuya od 2024 r.). ' +
+  const phone = !!S.mobile;            // telefon: kod wklejasz tutaj, kod QR pokaze ekran DomHuba, skanujesz tym telefonem
+  if (phone) h = (msg || '') + '<div id="tuya-msg"></div><p class="lead">Raz połącz DomHub z aplikacją, potem każde nowe urządzenie doda się samo.</p>' +
+    '<ol class="steps big"><li>W aplikacji <b>Smart Life</b> / <b>Tuya Smart</b>: <b>Ja</b> → <b>⚙</b> → <b>Konto i bezpieczeństwo</b> → <b>Kod użytkownika</b> — dotknij, żeby skopiować.</li>' +
+    '<li>Wklej kod poniżej i dotknij <b>Pokaż kod na DomHubie</b>.</li><li>Podejdź do ekranu DomHuba i zeskanuj kod tym telefonem.</li></ol>';
+  h += '<div class="form"><label for="qr_code">Kod użytkownika</label><input type="text" id="qr_code"' + (phone ? '' : ' data-osk') +
+    ' autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="np. a1B2c3"></div>' + (phone ? '' : oskHtml());
+  if (!phone) h += '<div class="info-box small">Ta droga to logowanie, którego używa Home Assistant (oficjalny moduł Tuya od 2024 r.). ' +
     'Nie jest opisana przez Tuya dla innych programów, więc kiedyś może przestać działać — wtedy zostaje projekt iot.tuya.com. ' +
     'Sesja daje dostęp do urządzeń Twojego konta, dlatego leży tylko na tym Chromebooku (jak klucze urządzeń) i nie trafia na Dysk. ' +
     '„Wyloguj” w tym oknie ją unieważnia.</div>';
   showModal('Aplikacja Tuya — kod QR', h, '<button class="btn" id="qr-back">← Wstecz</button><span style="flex:1"></span>' +
-    '<button class="btn" data-close>Anuluj</button><button class="btn primary osk-enter" id="qr-go">Pokaż kod QR</button>');
+    '<button class="btn" data-close>Anuluj</button><button class="btn primary osk-enter" id="qr-go">' + (phone ? 'Pokaż kod na DomHubie' : 'Pokaż kod QR') + '</button>');
   const body = $('modal-body');
-  oskBind(body);
+  if (!phone) oskBind(body);
+  if (phone) $('qr-back').hidden = true;
   $('qr-back').onclick = () => (st.configured ? openTuya() : tuyaStartChoice(st));
-  $('qr-go').onclick = () => tuyaQrShow(st, $('qr_code').value.trim(), 0);
+  $('qr-go').onclick = () => tuyaQrShow(st, $('qr_code').value.trim().replace(/\s+/g, ''), 0);
 }
 async function tuyaQrShow(st, code, renewed) {
   if (!code) { $('tuya-msg').innerHTML = tuyaError({error: 'Wpisz kod użytkownika z aplikacji.'}); return; }
   const btn = $('qr-go');
   if (btn) { btn.disabled = true; btn.textContent = 'Łączę…'; }
-  const res = await api('/api/tuya/app/start', {user_code: code});
+  const onKiosk = !!S.mobile;
+  const res = await api('/api/tuya/app/start', {user_code: code, kiosk: onKiosk});
   if (!res.ok) {
-    if (btn) { btn.disabled = false; btn.textContent = 'Pokaż kod QR'; }
+    if (btn) { btn.disabled = false; btn.textContent = onKiosk ? 'Pokaż kod na DomHubie' : 'Pokaż kod QR'; }
     if ($('tuya-msg')) $('tuya-msg').innerHTML = tuyaError(res); else tuyaQrForm(st, tuyaError(res));
     return;
   }
@@ -1412,7 +1439,9 @@ async function tuyaQrShow(st, code, renewed) {
     '<ol class="steps big"><li>W aplikacji dotknij <b>+</b> (prawy górny róg) → <b>Skanuj</b>.</li>' +
     '<li>Zeskanuj ten kod i potwierdź <b>Zaloguj</b> / <b>Autoryzuj</b>.</li><li>Gotowe — DomHub sam to zauważy.</li></ol>' +
     '<div class="qr-time" id="qr-time"></div><div id="tuya-msg"></div></div></div>';
-  h += '<div class="info-box small">Korzystasz z panelu na tym samym telefonie? Kodu nie zeskanujesz z własnego ekranu — otwórz to okno na ekranie DomHub albo na komputerze.</div>';
+  if (onKiosk) h = '<div class="ok-box">📺 <b>Kod QR jest teraz na ekranie DomHuba.</b></div><ol class="steps big">' +
+    '<li>Podejdź do ekranu DomHuba.</li><li>W aplikacji dotknij <b>+</b> (prawy górny róg) → <b>Skanuj</b> i zeskanuj kod.</li>' +
+    '<li>Potwierdź <b>Zaloguj</b> / <b>Autoryzuj</b>. Gotowe — ten telefon sam to zauważy.</li></ol><div class="qr-time" id="qr-time"></div><div id="tuya-msg"></div>';
   showModal('Zeskanuj kod w aplikacji Tuya', h, '<button class="btn" id="qr-back">← Wstecz</button><span style="flex:1"></span>' +
     '<button class="btn" id="qr-new">🔄 Nowy kod</button><button class="btn" id="qr-cancel">Anuluj</button>');
   QR = {left: res.seconds || 170, timer: null, poll: null};

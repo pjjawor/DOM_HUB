@@ -621,6 +621,16 @@ async def main():
         ok(dflt.get("brightness") == 40 and dflt.get("temp") == 80, ("obecne jako domyslne", dflt))
         await pg.click("#modal [data-close]")
 
+        # "＋ Dodaj" w module Urzadzenia otwiera dodawanie urzadzen
+        ok(await pg.locator(".mod h3 .h-add").count() >= 1, "przycisk Dodaj w module Urzadzenia")
+        await pg.evaluate("document.querySelector('.mod h3 .h-add').click()")
+        await pg.wait_for_selector("#modal:not([hidden])")
+        ok("urządze" in (await pg.inner_text("#modal")).lower(), "＋ Dodaj otwiera dodawanie urzadzen")
+        await pg.click("#modal [data-close]")
+        await pg.click("#btn-settings")
+        ok(await pg.evaluate("document.querySelector('#modal-body [data-m]').dataset.m") == "tuya", "Dodaj urzadzenia na gorze menu ⚙")
+        await pg.click("#modal [data-close]")
+
         # widok prosty na telefonie
         phctx = await b.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
         await phctx.grant_permissions(["microphone"], origin="http://127.0.0.1:18620")
@@ -679,6 +689,28 @@ async def main():
         await ph.wait_for_timeout(1200)
         ok(any(e["on"] for e in h.devices.entities() if e["kind"] == "bulb") != was, "telefon: zgaś/zapal wszystkie")
         ok("zł" in await ph.inner_text("#mb-dyn"), "telefon: koszty")
+        # dodawanie z telefonu: kod uzytkownika wklejony na telefonie, kod QR na ekranie DomHuba, telefon czeka na skan
+        fake2 = FakeTuyaCloud()
+        h.tuya.app.http = fake2
+        ok(await ph.locator("#mb-dyn [data-a=add-dev]").count() == 1, "telefon: przycisk Dodaj urzadzenie")
+        await ph.click("#mb-dyn [data-a=add-dev]")
+        await ph.wait_for_selector("#qr_code")
+        ok("DomHubie" in await ph.inner_text("#qr-go") and await ph.locator("#qr_code[data-osk]").count() == 0,
+           "telefon: formularz kodu, zwykla klawiatura telefonu")
+        if SHOTS: await ph.screenshot(path=str(SHOTS / "phone-add.png"))
+        await ph.fill("#qr_code", " abc123XY ")
+        await ph.click("#qr-go")
+        await ph.wait_for_function("document.querySelector('#modal-body').innerText.includes('na ekranie DomHuba')")
+        await pg.wait_for_selector("#kqr .qr-img svg", timeout=5000)
+        ok(await ph.locator(".qr-img svg").count() == 0 and h.kiosk_qr, "kod QR na ekranie DomHuba, nie na telefonie")
+        if SHOTS: await pg.screenshot(path=str(SHOTS / "kiosk-qr.png")); await ph.screenshot(path=str(SHOTS / "phone-qr-wait.png"))
+        fake2.scanned = True
+        await ph.wait_for_selector("#modal-body .stat", timeout=25000)
+        await pg.wait_for_function("document.querySelector('#modal').hidden && KQR === 0", timeout=5000)
+        ok(h.tuya.app.logged() and h.kiosk_qr is None, "telefon: zalogowano, kod zniknal z ekranu DomHuba")
+        await ph.click("#modal [data-close]")
+        await ph.wait_for_timeout(300)
+        ok("pojawi się tu samo" in await ph.inner_text("#mb-dyn"), "telefon: po polaczeniu podpowiedz o automacie")
         await ph.fill("#mb-q", "zgaś światło")
         await ph.click("#mb-send")
         await ph.wait_for_function("window.__said.length >= 1", timeout=10000)

@@ -57,6 +57,7 @@ rm -rf /opt/domhub/app
 cp -r "$SRC/app" /opt/domhub/app
 install -m 644 "$SRC/requirements.txt" /opt/domhub/requirements.txt
 install -m 755 "$SRC/kiosk/kiosk-start.sh" "$SRC/kiosk/kiosk-session.sh" "$SRC/kiosk/wifi-nopowersave.sh" /opt/domhub/
+install -m 644 "$SRC/kiosk/splash.html" /opt/domhub/kiosk-splash.html   # ekran startowy kiosku (zamiast czarnego/bialego)
 # Polityka Chromium w kiosku: bez pytania o tlumaczenie strony, hasel, logowania, pobierania modeli AI w tle
 install -d /etc/chromium/policies/managed
 install -m 644 "$SRC/kiosk/chromium-policy.json" /etc/chromium/policies/managed/domhub.json

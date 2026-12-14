@@ -29,6 +29,7 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 
 - `sheets/panel.gs` na koncie Piotra. Formuły i wykresy sprawdzone na żywym arkuszu podglądowym z danymi przykładowymi, ale nie przez Apps Script na jego koncie.
 - Logowanie kodem QR Tuya. Sprawdzone na udawanej chmurze; podpis nieporównany uruchomieniowo z oficjalnym SDK.
+- Ekran startowy kiosku i nowy czas strażnika na prawdziwym Chromebooku (sprawdzone w Chrome z `--disable-gpu` i na atrapach w `test_kiosk`).
 - Mochi na telefonie z prawdziwym rozpoznawaniem Google, rozpoznawaniem na telefonie (polski pakiet?) i prawdziwym Vosk na Chromebooku.
 - Czułość słowa budzącego w domu (`[voice] wake_sensitivity`) i to, że w domu i na telefonie odpowiada tylko jedno urządzenie.
 
@@ -109,6 +110,12 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
   - sygnały i wibracje, rozmowa w dymkach, minutniki dzwonią też na telefonie, skrót „Zapytaj Mochi” z ikony.
 - **Ten plik stał się dziennikiem projektu** (stan, zadania dla Piotra, nieprzetestowane rzeczy).
 - **Poprawka: aktualizacja z panelu zatrzymywała się na teście dostępu zdalnego.** Testy (`tests/panel_demo.py`) brały domyślną ścieżkę modelu Vosk, a na Chromebooku jest tam prawdziwy model. `test_remote` czekał na niego 5 s, `test_voice` dostawał „gotowe” zamiast „brak modelu”. Teraz testy mają własne, puste ścieżki modelu i głosu, więc nie zależą od tego, co jest zainstalowane. Przy okazji uszkodzony model daje na telefonie czytelny błąd zamiast zerwanego połączenia (nowe sprawdzenie w `test_voice`).
+
+- **Wolny start i zacinanie panelu:**
+  - zamiast czarnego, a potem białego ekranu od razu ciemny ekran startowy z licznikiem („Czekam na usługę DomHub… 12 s”); Chromium startuje bez czekania na usługę i sam przechodzi do panelu (`kiosk/splash.html`, po 90 s podpowiedź `hubctl diag`);
+  - strażnik daje panelowi 90 s zamiast 45 s (zimny start Chromium z eMMC po restarcie); wcześniej mógł zabić Chromium w trakcie wczytywania, stąd znowu czarny i biały ekran;
+  - testy i instalacja podczas aktualizacji z najniższym priorytetem (`nice -n 19`, `ionice -c 3`), żeby panel się nie zacinał;
+  - `hubctl diag` pokazuje czas startu systemu, najwolniejsze usługi, wpisy strażnika kiosku i procesy obciążające procesor.
 
 ## Następne (propozycja kolejności)
 

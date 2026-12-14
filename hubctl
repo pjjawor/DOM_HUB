@@ -403,6 +403,10 @@ EOF
       tail -n 15 /var/lib/domhub/update.log 2>/dev/null
       cat /sys/class/dmi/id/product_name 2>/dev/null; grep -m1 'model name' /proc/cpuinfo
       free -h | sed -n 1,3p; df -h / | tail -1; uptime
+      sec "Start systemu i obciazenie"; systemd-analyze 2>&1 | head -2; systemd-analyze blame 2>&1 | head -8
+      systemctl --user show domhub.service -p ActiveEnterTimestamp 2>&1
+      grep -E 'kiosk:' "$HOME/.local/share/domhub-x.log" 2>/dev/null | tail -n 8
+      ps -eo pcpu,pmem,etime,comm --sort=-pcpu 2>/dev/null | head -8; swapon --show 2>/dev/null
       sec "Siec"; ip -4 -br addr | grep -v '^lo'
       sec "Usluga"; systemctl --user --no-pager status domhub.service 2>&1 | head -8
       sec "Stan panelu"; curl -s -m 5 "$API/api/state" | "$PY" -c '

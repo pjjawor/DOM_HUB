@@ -42,6 +42,8 @@
 - Kiosk: straznik bialego ekranu w kiosk-session.sh pyta /api/kiosk (polaczenie WebSocket panelu z 127.0.0.1); brak panelu
   -> restart Chromium, po 2 porazkach czyszczenie cache, po 4 restart X. Polityka Chromium: kiosk/chromium-policy.json
   (bez tlumaczenia). Aktualizacja ze zmienionym kiosk-session.sh sama restartuje X.
+  Start: Chromium od razu z kiosk/splash.html (/opt/domhub/kiosk-splash.html#URL), ktory czeka na usluge i przechodzi
+  do panelu; straznik 90 s. update-runner: testy i install.sh przez nice -n 19 + ionice -c 3.
 - Wygaszacz liczy od ostatniego dotyku (S.lastInput), nie od aktualizacji stanu. Noc: usluga (Hub.screen_loop, screen_dim)
   gasi ekran i przelacza jasnosc dzien/noc bez dotyku.
 - panel2.js (laduje sie po panel.js, uzywa jego funkcji): nowe moduly (zegary w stylach i wskazowkowy, zegary swiata,

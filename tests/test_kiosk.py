@@ -46,7 +46,8 @@ esac
     prof = t / "home/.config/domhub-chromium/Default"; prof.mkdir(parents=True)
     (prof / "Cache").mkdir()
     env = dict(os.environ, PATH=f"{b}:{os.environ['PATH']}", HOME=str(t / "home"), KIOSK_ENV=str(t / "kiosk.env"),
-               KIOSK_LOAD_SECONDS="2", KIOSK_CHECK_SECONDS="1", KIOSK_SERVICE_WAIT="2")
+               KIOSK_LOAD_SECONDS="2", KIOSK_CHECK_SECONDS="1",
+               KIOSK_SPLASH=str(t / "brak-ekranu-startowego.html"))  # nie prawdziwy plik z /opt/domhub
     return t, env
 
 
@@ -120,6 +121,23 @@ time.sleep(4)
 time.sleep(3)
 out = stop(p)
 ok(launches(t) == 1 and "bialy ekran" not in out, ("bez falszywego alarmu", launches(t), out))
+
+# --- 3b. ekran startowy: Chromium od razu z ciemnym ekranem startowym (adres panelu we fragmencie) --------------
+t, env = setup(["ok"])
+(t / "splash.html").write_text("<html></html>")
+env["KIOSK_SPLASH"] = str(t / "splash.html")
+(t / "down").write_text("1")                    # usluga jeszcze nie wstala - Chromium i tak startuje od razu
+p = start(env)
+ok(wait_for(lambda: launches(t) == 1, 5), ("Chromium bez czekania na usluge", launches(t)))
+args = (t / "args.1").read_text().splitlines()
+ok(f"--app=file://{t / 'splash.html'}#http://127.0.0.1:8080/" in args, args)
+(t / "down").unlink()
+time.sleep(3)
+out = stop(p)
+ok(launches(t) == 1 and "bialy ekran" not in out, ("ekran startowy bez falszywego alarmu", launches(t), out))
+ok('kiosk/splash.html" /opt/domhub/kiosk-splash.html' in (ROOT / "install.sh").read_text(), "instalator kopiuje ekran startowy")
+spl = (ROOT / "kiosk/splash.html").read_text()
+ok("location.replace(url)" in spl and "#0b0e13" in spl and "hubctl diag" in spl, "ekran startowy: ciemny, przejscie do panelu")
 
 # --- 4. polityka Chromium: bez pytania o tlumaczenie strony; instalator ja kopiuje -------------------------
 import json  # noqa: E402

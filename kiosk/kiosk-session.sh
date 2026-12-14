@@ -25,14 +25,14 @@ fi
 
 openbox &
 
-# poczekaj na usluge (maks. 60 s)
-for _ in $(seq "${KIOSK_SERVICE_WAIT:-60}"); do
-  curl -fs -o /dev/null "${URL}api/state" && break
-  sleep 1
-done
+# Ekran startowy (ciemny, z licznikiem): Chromium startuje od razu, bez czekania na usluge przy czarnym ekranie.
+# Strona startowa sama sprawdza usluge co sekunde i przechodzi do panelu. Bez pliku - od razu adres panelu.
+SPLASH="${KIOSK_SPLASH:-/opt/domhub/kiosk-splash.html}"
+APP_URL="$URL"
+[ -f "$SPLASH" ] && APP_URL="file://$SPLASH#$URL"
 
 PROFILE="$HOME/.config/domhub-chromium"
-LOAD_SECONDS="${KIOSK_LOAD_SECONDS:-45}"     # tyle czeka na panel po starcie Chromium
+LOAD_SECONDS="${KIOSK_LOAD_SECONDS:-90}"     # tyle czeka na panel po starcie Chromium (zimny start z eMMC bywa dlugi)
 CHECK_SECONDS="${KIOSK_CHECK_SECONDS:-20}"   # co tyle sprawdza, czy panel dalej jest na ekranie
 log() { echo "[$(date '+%F %T')] kiosk: $*"; }
 
@@ -66,7 +66,7 @@ while true; do
   # po twardym wylaczeniu Chromium pokazuje dymek "przywroc strony" - kasujemy flage
   sed -i 's/"exited_cleanly":false/"exited_cleanly":true/; s/"exit_type":"Crashed"/"exit_type":"Normal"/' \
     "$PROFILE/Default/Preferences" 2>/dev/null
-  chromium --kiosk --app="$URL" --user-data-dir="$PROFILE" \
+  chromium --kiosk --app="$APP_URL" --user-data-dir="$PROFILE" \
     --no-first-run --noerrdialogs --disable-infobars --disable-session-crashed-bubble \
     --disable-translate --disable-features="$FEATURES" \
     --disable-background-networking --disable-component-update --disable-sync --no-default-browser-check \
@@ -77,7 +77,7 @@ while true; do
     "${EXTRA[@]}" &
   CPID=$!
 
-  # Straznik bialego ekranu: panel musi polaczyc sie z usluga w ciagu 45 s (liczone, gdy usluga dziala).
+  # Straznik bialego ekranu: panel musi polaczyc sie z usluga w ciagu LOAD_SECONDS (liczone, gdy usluga dziala).
   # Potem: 3 kolejne kontrole co 20 s bez panelu = restart Chromium. Dotad trzeba bylo recznie: hubctl kiosk-restart.
   ok=0; waited=0
   while kill -0 "$CPID" 2>/dev/null && [ "$waited" -lt "$LOAD_SECONDS" ]; do

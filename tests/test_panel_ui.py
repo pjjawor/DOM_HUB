@@ -33,10 +33,11 @@ def ok(cond, msg):
 
 # Rozpoznawanie i synteza mowy w telefonie (Google) - atrapy sterowane z testu (window.__srScript)
 PHONE_VOICE_MOCK = """
-window.__said = []; window.__sr = []; window.__srScript = [];
+window.__said = []; window.__sr = []; window.__srScript = []; window.__srTrack = [];
 class FakeSR {
   constructor() { window.__sr.push(this); }
-  start() {
+  start(track) {
+    window.__srTrack.push(!!track);
     const sc = window.__srScript.shift() || {r: [], e: 'no-speech'};
     setTimeout(() => {
       this.onstart && this.onstart();
@@ -733,6 +734,31 @@ async def main():
         b1 = wake_log["bytes"]
         await ph.wait_for_timeout(700)
         ok(wake_log["bytes"] == b1 and "wyłączony" in await ph.inner_text("#mb-wake-st"), "wylaczony nasluch nic nie wysyla")
+
+        # przegladarka przyjmuje start(sciezka), ale nic nie slyszy: ta sama proba raz na zwyklym mikrofonie
+        ncmd = lambda: len([x for x in sent if "/api/command" in x[0]])  # noqa: E731
+        await ph.wait_for_function("document.querySelector('#mb-ask').dataset.v === 'idle'")
+        await ph.evaluate("window.__srTrack = []; window.__srScript = [{r: [], e: 'no-speech'}, {r: [['zgaś światło', true]]}]")
+        n0 = ncmd()
+        await ph.click("#mb-wake")
+        await ph.wait_for_function(f"window.__srTrack.length >= 2 && window.__srScript.length === 0", timeout=15000)
+        await ph.wait_for_timeout(600)
+        ok(ncmd() > n0 and json.loads([x for x in sent if "/api/command" in x[0]][n0][1])["text"] == "zgaś światło",
+           ("cisza ze strumienia -> pytanie z mikrofonu", ncmd() - n0))
+        ok(await ph.evaluate("window.__srTrack.slice(0, 2)") == [True, False], await ph.evaluate("window.__srTrack"))
+        # Chrome na Androidzie: bez start(sciezka), mikrofon zwolniony przed pytaniem
+        await ph.evaluate("Object.defineProperty(navigator, 'userAgent', {value: 'Mozilla/5.0 (Linux; Android 14; K) Chrome/148 Mobile', configurable: true});"
+                          "window.__srTrack = []; window.__srScript = [{r: [['zapal światło', true]]}]")
+        n1 = ncmd()
+        await ph.wait_for_function("window.__srTrack.length >= 1 && window.__srScript.length === 0", timeout=15000)
+        await ph.wait_for_timeout(600)
+        ok(ncmd() > n1 and json.loads([x for x in sent if "/api/command" in x[0]][n1][1])["text"] == "zapal światło", "Android: pytanie po Hej Mochi")
+        ok(await ph.evaluate("window.__srTrack[0]") is False, "Android: rozpoznawanie bez naszego strumienia")
+        await ph.evaluate("delete navigator.userAgent")
+        await ph.wait_for_function("document.querySelector('#mb-ask').dataset.v === 'idle'", timeout=15000)
+        await ph.click("#mb-wake")
+        await ph.wait_for_timeout(400)
+        ok("wyłączony" in await ph.inner_text("#mb-wake-st"), "nasluch wylaczony po tescie Androida")
 
         # opcje: glos Mochi z DomHuba (WAV z /api/tts) i mowienie w domu
         await ph.click(".mb-opts summary")

@@ -861,7 +861,7 @@ function mvStopListening() {        // drugie dotkniecie mikrofonu: koniec mowie
 }
 
 /* pytanie przez rozpoznawanie mowy przegladarki (Google albo na telefonie) */
-function mvListen(why) {
+function mvListen(why, noTrack) {   // noTrack: zwykly mikrofon zamiast naszego strumienia
   const SR = SRClass();
   if (!SR) { toast('Ta przeglądarka nie rozpoznaje mowy — wybierz „DomHub” w ustawieniach albo wpisz pytanie.', 'err'); return mvIdle(); }
   const rec = new SR();
@@ -889,10 +889,12 @@ function mvListen(why) {
       try { localStorage.setItem('domhub.srtrack', '0'); } catch (e) { /* bez zapisu */ }
       return mvListen(why);
     }
+    // przegladarka przyjela nasz strumien, ale nic z niego nie uslyszala: ta sama proba raz na zwyklym mikrofonie
+    if (usedTrack && !heard && err === 'no-speech' && why !== 'follow') return mvListen(why, true);
     const q = wakeStrip(heard, MV.words);       // Android potrafi skonczyc bez wyniku koncowego
     if (q) { MV.tries = 0; mvTone('done'); return mvAsk(q, {voice: true}); }
     // samo "Hej Mochi" (albo krotka cisza zaraz po nim) -> slucham dalej, najwyzej 2 razy
-    if (why !== 'follow' && MV.tries < 2 && (heard || ((why === 'wake' || why === 'again') && err === 'no-speech'))) { MV.tries++; return mvListen('again'); }
+    if (why !== 'follow' && MV.tries < 2 && (heard || ((why === 'wake' || why === 'again') && err === 'no-speech'))) { MV.tries++; return mvListen('again', noTrack); }
     MV.tries = 0;
     const msg = {'not-allowed': 'Przeglądarka nie ma zgody na mikrofon (ikona kłódki obok adresu → Uprawnienia).',
       'service-not-allowed': 'Rozpoznawanie mowy jest wyłączone w przeglądarce.', 'network': 'Rozpoznawanie mowy Google potrzebuje internetu — możesz wybrać „DomHub” w ustawieniach.',
@@ -902,7 +904,10 @@ function mvListen(why) {
     if (err !== 'aborted' && (why !== 'tap' || err === 'no-speech')) { mvTone('error'); return mvIdle('Nie usłyszałem pytania.'); }
     mvIdle();
   };
-  const tr = MV.trackOk && MV.stream ? MV.stream.getAudioTracks()[0] : null;
+  // Chrome na Androidzie nie obsluguje start(sciezka): po cichu slucha zwyklego mikrofonu, a ten trzyma nasluch "Hej Mochi"
+  // -> cisza i "Nie uslyszalem pytania". Tam zawsze najpierw zwalniamy mikrofon (jak w pierwszej wersji).
+  const android = /Android/i.test(navigator.userAgent || '');
+  const tr = !noTrack && !android && MV.trackOk && MV.stream ? MV.stream.getAudioTracks()[0] : null;
   try {
     if (tr && tr.readyState === 'live') { mvHold(); usedTrack = true; rec.start(tr); }   // ten sam mikrofon, bez przerwy
     else { mvMicOff(); rec.start(); }

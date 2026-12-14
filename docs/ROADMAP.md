@@ -117,6 +117,8 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
   - testy i instalacja podczas aktualizacji z najniższym priorytetem (`nice -n 19`, `ionice -c 3`), żeby panel się nie zacinał;
   - `hubctl diag` pokazuje czas startu systemu, najwolniejsze usługi, wpisy strażnika kiosku i procesy obciążające procesor.
 
+- **Mochi na telefonie z Androidem nie słyszał pytania po „Hej Mochi”:** Chrome na Androidzie nie obsługuje rozpoznawania mowy z przekazanego strumienia (`start(ścieżka)`), więc słuchał zwykłego mikrofonu zajętego przez nasłuch i dostawał ciszę. Teraz na Androidzie mikrofon jest zwalniany przed pytaniem, a w innych przeglądarkach cisza ze strumienia daje jedną próbę na zwykłym mikrofonie (test w przeglądarce: oba przypadki).
+
 ## Następne (propozycja kolejności)
 
 1. **Mochi**: podmiana zastępczej postaci na prawdziwą maskotkę (pliki od Piotra, stany: spokój, radość, sen, słuchanie, mówienie).

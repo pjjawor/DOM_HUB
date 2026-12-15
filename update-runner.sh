@@ -60,7 +60,7 @@ status running "Testy nowej wersji na Chromebooku" "$new"
 LOW=(nice -n 19)
 command -v ionice >/dev/null 2>&1 && LOW+=(ionice -c 3)
 cd "$NEW" || fail "Brak katalogu $NEW"
-for t in ${DOMHUB_TESTS:-tests/test_energy.py tests/test_hub.py tests/test_devices_sp6.py tests/test_panel.py tests/test_assistant.py tests/test_remote.py tests/test_tuya_cloud.py tests/test_tuya_app.py tests/test_voice.py tests/test_discovery.py tests/test_kiosk.py tests/test_extras.py tests/test_estimates.py}; do
+for t in ${DOMHUB_TESTS:-tests/test_energy.py tests/test_hub.py tests/test_devices_sp6.py tests/test_panel.py tests/test_assistant.py tests/test_remote.py tests/test_tuya_cloud.py tests/test_tuya_app.py tests/test_voice.py tests/test_discovery.py tests/test_kiosk.py tests/test_extras.py tests/test_estimates.py tests/test_presence.py}; do
   [ -f "$t" ] || continue
   echo "--- $t"
   timeout 900 "${LOW[@]}" runuser -u "$HUB_USER" -- "$PY" -I "$t" > "$NEW.test.log" 2>&1 \

@@ -409,7 +409,7 @@ const MODULES = {
     after: (el, m) => drawChart(el, m),
   },
   news: {
-    n: 'Wiadomości', e: '📰', desc: 'Nagłówki z Poznania ze zdjęciami; dotknij, żeby przeczytać', size: [5, 4], min: [3, 2],
+    n: 'Wiadomości', e: '📰', desc: 'Nagłówki: Poznań i nowinki technologiczne; dotknij, żeby przeczytać', size: [5, 4], min: [3, 2],
     fields: [F.text('title', 'Tytuł'), F.check('images', 'Zdjęcia')], def: {title: 'Wiadomości', images: true},
     render: (m, c) => {
       const items = S.news || [];
@@ -1241,9 +1241,10 @@ $('btn-settings').addEventListener('click', () => {
     '<button data-m="tuya"><span class="e">➕</span><b>Dodaj urządzenia</b><span>' + ((S.state && S.state.key_errors || []).length ? '⚠️ ' + esc(S.state.key_errors.join(', ')) + ': zły klucz' : (S.state && S.state.tuya_auto ? 'automatycznie po sparowaniu ✓' : 'nowe z aplikacji Tuya Smart')) + '</span></button>' +
     '<button data-m="est"><span class="e">≈</span><b>Szacowanie zużycia</b><span>żarówki i urządzenia bez czujnika (pralka, router…)</span></button>' +
     '<button data-m="look"><span class="e">🎨</span><b>Wygląd</b><span>motyw, pixel art, czcionka, kolory, rozmiar</span></button>' +
-    '<button data-m="screen"><span class="e">🖥️</span><b>Ekran i wygaszacz</b><span>jasność, noc, wiadomości na wygaszaczu</span></button>' +
+    '<button data-m="screen"><span class="e">🖥️</span><b>Ekran i wygaszacz</b><span>jasność, noc, jak długo wygaszacz, potem wyłączenie</span></button>' +
+    '<button data-m="presence"><span class="e">🏠</span><b>Obecność w domu</b><span>' + esc(presenceLine()) + '</span></button>' +
     '<button data-m="modes"><span class="e">💡</span><b>Tryby i domyślne światła</b><span>własne tryby, światło po zapaleniu</span></button>' +
-    '<button data-m="news"><span class="e">📰</span><b>Wiadomości</b><span>źródła: Poznań, Polska, nauka, własne RSS</span></button>' +
+    '<button data-m="news"><span class="e">📰</span><b>Wiadomości</b><span>źródła: Poznań, technologie, nauka, własne RSS; bez przykrych</span></button>' +
     '<button data-m="sound"><span class="e">🔊</span><b>Dźwięk i powiadomienia</b><span>głośność, cisza, dźwięki</span></button>' +
     '<button data-m="input"><span class="e">⌨️</span><b>Klawiatura i touchpad</b><span>wyłącz, żeby obsługiwać tylko dotykiem</span></button>' +
     '<button data-m="voice"><span class="e">🎤</span><b>Głos i mikrofon</b><span>' + esc((S.state && S.state.wake_words || []).length ? '„' + S.state.wake_words[0] + '”' : 'słowo budzące, mikrofon USB') + '</span></button>' +
@@ -1259,6 +1260,7 @@ $('btn-settings').addEventListener('click', () => {
     if (!b) return;
     const m = b.dataset.m;
     if (m === 'screen') return openScreen();
+    if (m === 'presence') return openPresence();
     if (m === 'news') return openNewsSources();
     if (m === 'modes') return openLightModes();
     if (m === 'look') return openLook();
@@ -1479,8 +1481,12 @@ async function openScreen() {
     Object.assign(F.num('idle_seconds', 'Wygaszacz po', 0, 3600, 'Bez dotyku przez tyle sekund włącza się wygaszacz (w nocy: zgaszony ekran). Dotyk albo „Hej Mochi” budzi.'),
       {step: 10, unit: 's', presets: [[0, 'nigdy'], [30, '30 s'], [60, '1 min'], [120, '2 min'], [300, '5 min'], [900, '15 min']]}),
     F.head('Wygaszacz'), F.sel('saver', 'Na wygaszaczu', [['news', 'Zegar i wiadomości'], ['clock', 'Duży zegar'], ['mochi', 'Zegar i Mochi'], ['off', 'Wyłącz ekran']]),
+    Object.assign(F.num('saver_minutes', 'Wygaszacz działa przez', 0, 240, 'Potem ekran wyłącza się całkowicie i czeka na dotyk (albo „Hej Mochi”). 0 = wygaszacz do dotknięcia, jak dawniej.'),
+      {step: 1, unit: ' min', presets: [[0, 'do dotyku'], [2, '2 min'], [5, '5 min'], [10, '10 min'], [30, '30 min'], [60, '1 h']]}),
     {k: 'saver_brightness', l: 'Jasność wygaszacza', t: 'range', min: 5, max: 100, step: 5, unit: '%'},
     F.check('saver_night_off', 'W nocy wyłączaj ekran zamiast wygaszacza'),
+    F.sel('off_method', 'Wyłączony ekran to', [['dpms', 'wyłączony wyświetlacz (najmniej prądu)'], ['backlight', 'tylko podświetlenie na 0']],
+      'Jeśli po wyłączeniu ekran nie wraca po dotknięciu, wybierz „tylko podświetlenie”.'),
     F.head('Zegar na wygaszaczu'),
     F.sel('saver_clock_style', 'Styl zegara', [['bold', 'Pogrubiony (najczytelniejszy)'], ['pixel', 'Pikselowy'], ['thin', 'Cienki'],
       ['digital', 'Wyświetlacz LCD'], ['analog', 'Wskazówkowy']]),
@@ -1501,8 +1507,9 @@ async function openScreen() {
     const res = await api('/api/settings', {screen: v}, 'PUT');
     toast(res.ok ? 'Zapisano ustawienia' : 'Błąd: ' + (res.error || ''), res.ok ? '' : 'err');
     refresh();
-  }, '<button class="btn" id="sv-preview">▶ Podgląd wygaszacza</button><span style="flex:1"></span>');
+  }, '<button class="btn" id="sv-preview">▶ Podgląd wygaszacza</button><button class="btn" id="sv-presence">🏠 Obecność w domu</button><span style="flex:1"></span>');
   $('sv-preview').onclick = () => { closeModal(); sleep(); };
+  $('sv-presence').onclick = () => openPresence();
 }
 $('btn-update').addEventListener('click', () => openUpdates());
 
@@ -1816,10 +1823,24 @@ function anyModalOpen() { return !$('modal').hidden; }
 function saverMode() {
   const sc = (S.state && S.state.screen) || {};
   if (sc.night && sc.saver_night_off !== false) return 'off';   // w nocy zgaszony ekran zamiast wygaszacza
+  if (isAway() && sc.away_off !== false) return 'off';          // nikogo nie ma w domu: ekran wylaczony
   return sc.saver || 'news';
+}
+/* Obecnosc w domu (usluga: presence.py): "poza domem" tylko, gdy wykrywanie jest ustawione. */
+function isAway() { const p = S.state && S.state.presence; return !!(p && p.configured && p.home === false); }
+/* Wygaszacz -> po saver_minutes ekran calkowicie wylaczony (usluga: podswietlenie 0 + DPMS off). */
+function goDark() {
+  if (S.reader || S.edit) return;
+  clearInterval(S.saverTimer); clearTimeout(S.saverOffTimer); clearTimeout(S.idleTimer);
+  if (typeof mochiVisit === 'function') mochiVisit(false);
+  S.asleep = true; S.dark = true; S.sleepMode = 'off';
+  $('saver').className = 'saver show dark only-clock blank';
+  api('/api/screen', {action: 'sleep'});
 }
 function sleep() {
   if (S.reader) return armIdle();                 // czytanie artykulu nie wygasza ekranu
+  clearTimeout(S.saverOffTimer);
+  S.dark = false;
   S.asleep = true;
   const mode = saverMode(), sv = $('saver');
   sv.className = 'saver show' + (mode === 'clock' ? ' only-clock' : mode === 'mochi' ? ' only-mochi' : mode === 'off' ? ' dark only-clock' : '');
@@ -1831,6 +1852,8 @@ function sleep() {
   S.sleepMode = mode;
   clearInterval(S.saverTimer);
   if (mode === 'off') return;                     // zgaszony ekran: bez przewijania slajdow (mniej pracy procesora)
+  const mins = Number(slidesCfg().saver_minutes ?? 10);
+  if (mins > 0) S.saverOffTimer = setTimeout(goDark, mins * 60000);
   const secs = Math.max(5, Number(slidesCfg().saver_seconds) || 12);
   S.saverTimer = setInterval(() => {
     if (typeof saverStep === 'function' && saverStep()) return;     // wizyta Mochi: slajd stoi
@@ -1839,8 +1862,8 @@ function sleep() {
 }
 function wake(tell = true) {
   touched();
-  S.asleep = false; $('saver').className = 'saver';
-  clearInterval(S.saverTimer);
+  S.asleep = false; S.dark = false; $('saver').className = 'saver';
+  clearInterval(S.saverTimer); clearTimeout(S.saverOffTimer);
   if (typeof mochiVisit === 'function') mochiVisit(false);
   if (tell) api('/api/screen', {action: 'wake'});
   armIdle();
@@ -1993,7 +2016,14 @@ $('saver').addEventListener('pointerdown', (ev) => {
   if (n) { openReader(n.dataset.news); return; }
   setTimeout(wake, 150);
 });
-document.addEventListener('pointerdown', () => { touched(); if (!S.asleep) armIdle(); }, true);
+document.addEventListener('pointerdown', () => { touched(); presenceTouch(); if (!S.asleep) armIdle(); }, true);
+/* dotyk = ktos jest w domu (najwyzej raz na minute do uslugi; tylko ekran DomHuba, nie telefon zdalnie) */
+function presenceTouch() {
+  const p = S.state && S.state.presence;
+  if (!p || !p.configured || !isKiosk() || Date.now() - (S.presTouch || 0) < 60000) return;
+  S.presTouch = Date.now();
+  api('/api/presence/touch', {});
+}
 document.addEventListener('keydown', () => { touched(); if (!S.asleep) armIdle(); }, true);
 
 async function openReader(url) {
@@ -2056,9 +2086,27 @@ function onState(s) {
   const v = s.voice && s.voice.state;
   if (S.asleep && (v === 'listening' || v === 'speaking')) wake(false);
   renderBodies();
+  presenceScreen(s);
   // poczatek albo koniec nocy w trakcie wygaszacza: przejdz miedzy wygaszaczem a zgaszonym ekranem
-  if (S.asleep && saverMode() !== S.sleepMode) sleep();
+  // (ekran wylaczony po czasie wygaszacza zostaje wylaczony do dotyku)
+  if (S.asleep && !S.dark && saverMode() !== S.sleepMode) sleep();
   armIdle();
+}
+/* Wyjscie z domu: ekran wylaczony. Powrot: wygaszacz, panel albo dalej ciemno (⚙ → Obecność w domu). */
+function presenceScreen(s) {
+  const p = s.presence || {}, sc = s.screen || {};
+  const home = !(p.configured && p.home === false);
+  const was = S.wasHome;
+  S.wasHome = home;
+  if (was === undefined || was === home || !isKiosk() || sc.away_off === false) return;
+  if (!home) {
+    if (S.edit || S.reader) return;
+    if (anyModalOpen()) closeModal();
+    goDark();
+  } else if (S.dark || (S.asleep && S.sleepMode === 'off')) {
+    if (sc.arrive === 'panel') wake(false);
+    else if (sc.arrive !== 'dark') sleep();
+  }
 }
 async function refresh() {
   try { onState(await (await fetch('/api/state')).json()); } catch (e) { /* usluga niedostepna */ }

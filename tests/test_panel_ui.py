@@ -268,6 +268,75 @@ async def main():
         await pg.evaluate("wake()")
         await h.broadcast(); await pg.wait_for_timeout(300)
 
+        # wygaszacz przez saver_minutes, potem ekran calkowicie wylaczony (DPMS na atrapie), dotyk budzi
+        sc["saver_minutes"] = 0.03                     # ok. 1,8 s
+        await h.broadcast(); await pg.wait_for_timeout(300)
+        h.xset_calls.clear()
+        await pg.evaluate("sleep()")
+        await pg.wait_for_timeout(600)
+        ok(await pg.locator(".saver.show").count() == 1 and h.backlight.mode == "dim", "najpierw wygaszacz")
+        await pg.wait_for_timeout(2000)
+        ok(await pg.locator(".saver.show.dark.blank").count() == 1 and await pg.evaluate("S.dark") and h.backlight.mode == "off"
+           and h.xset_calls == ["dpms force off"], ("po czasie wygaszacza ekran wylaczony", h.backlight.mode, h.xset_calls))
+        await h.broadcast(); await pg.wait_for_timeout(300)
+        ok(await pg.locator(".saver.show.blank").count() == 1, "aktualizacja stanu nie wlacza wygaszacza z powrotem")
+        await pg.mouse.click(200, 400)
+        await pg.wait_for_timeout(400)
+        ok(await pg.locator(".saver.show").count() == 0 and h.backlight.mode == "on" and h.xset_calls[-2:] == ["dpms force on", "-dpms"],
+           ("dotyk budzi wylaczony ekran", h.xset_calls))
+        sc["saver_minutes"] = 10
+
+        # obecnosc: telefon znika -> ekran wylaczony; wraca -> wygaszacz
+        nb = h.presence.nb
+        nb.rows = [{"ip": "192.168.1.20", "mac": "da:a1:19:00:00:01", "state": "REACHABLE"}]
+        h.cfg["presence"]["phones"] = ["Pixel|da:a1:19:00:00:01"]
+        await h.presence_tick(); await h.broadcast(); await pg.wait_for_timeout(300)
+        ok(await pg.locator(".saver.show").count() == 0 and h.presence.state["home"], "telefon w sieci: panel dziala")
+        h.presence.seen["da:a1:19:00:00:01"]["ts"] = time.time() - 20 * 60
+        h.presence.last_touch = 0
+        nb.rows[0]["state"] = "FAILED"
+        await h.presence_tick(); await pg.wait_for_timeout(500)
+        ok(await pg.locator(".saver.show.blank").count() == 1 and h.backlight.mode == "off", "wyjscie z domu: ekran wylaczony od razu")
+        await pg.evaluate("sleep()")              # nawet wygaszacz z licznika nie zapala ekranu
+        await pg.wait_for_timeout(300)
+        ok(await pg.evaluate("S.sleepMode") == "off" and h.backlight.mode == "off", "przy nieobecnosci wygaszacz = wylaczony ekran")
+        nb.rows[0]["state"] = "REACHABLE"
+        await h.presence_tick(); await pg.wait_for_timeout(500)
+        ok(await pg.locator(".saver.show").count() == 1 and await pg.locator(".saver.show.dark").count() == 0
+           and h.backlight.mode == "dim", "powrot: wygaszacz z wiadomosciami")
+        await pg.evaluate("wake()")
+        await pg.wait_for_timeout(200)
+
+        # okno "Obecnosc w domu": wybor telefonu z sieci, harmonogram, zapis
+        nb.rows.append({"ip": "192.168.1.31", "mac": "6e:11:22:33:44:55", "state": "REACHABLE"})
+        await pg.click("#btn-settings")
+        await pg.click("[data-m=presence]")
+        await pg.wait_for_selector("#pr-save")
+        ok("Ktoś jest w domu" in await pg.inner_text("#modal-body"), "stan obecnosci w oknie")
+        await pg.click("#pr-scan")
+        await pg.wait_for_selector("[data-pick='6e:11:22:33:44:55']")
+        await pg.click("[data-pick='6e:11:22:33:44:55']")
+        ok(await pg.locator("[data-prdel]").count() == 2, "drugi telefon dodany z listy")
+        await pg.click("#pr-sadd")
+        await pg.wait_for_selector(".pr-rule")
+        await pg.click(".pr-rule [data-rd='5']")          # odznacz piatek
+        await pg.click("#pr-save")
+        await pg.wait_for_timeout(500)
+        pc = h.cfg["presence"]
+        ok(len(pc["phones"]) == 2 and pc["schedule"] == ["1-4 07:30-16:00"], ("zapis z okna obecnosci", pc["phones"], pc["schedule"]))
+        h.cfg["presence"].update(phones=[], schedule=[])
+        h.presence.evaluate(); await h.broadcast(); await pg.wait_for_timeout(300)
+
+        # wiadomosci: filtr przykrych w oknie zrodel
+        await pg.click("#btn-settings")
+        await pg.click("[data-m=news]")
+        await pg.wait_for_selector("#ns-sad")
+        ok(await pg.is_checked("#ns-sad") and await pg.is_checked("[data-src=spidersweb]"), "domyslnie: bez przykrych, z technologiami")
+        await pg.fill("#ns-words", "remont, utrudnienia")
+        await pg.click("#ns-save")
+        await pg.wait_for_timeout(500)
+        ok(h.cfg["news"]["sad_words"] == ["remont", "utrudnienia"] and h.cfg["news"]["hide_sad"] is True, h.cfg["news"].get("sad_words"))
+
         # klawiatura i touchpad
         await pg.click("#btn-settings")
         await pg.click("[data-m=input]")
@@ -578,11 +647,13 @@ async def main():
         await pg.click("#btn-settings")
         await pg.click("[data-m=news]")
         await pg.wait_for_selector("[data-src=tvn24]")
-        ok(not await pg.is_checked("[data-src=tvn24]") and await pg.is_checked("[data-src=epoznan]"), "domyslnie tylko dotychczasowe")
+        ok(not await pg.is_checked("[data-src=tvn24]") and await pg.is_checked("[data-src=epoznan]"), "domyslnie Poznan i technologie, bez TVN24")
         await pg.click("[data-src=tvn24]")
         await pg.click("#ns-save")
         await pg.wait_for_timeout(500)
-        ok('sources = ["epoznan", "radiopoznan", "tvn24"]' in (d / "config.toml").read_text(encoding="utf-8"), "zapisane zrodla")
+        import tomllib
+        saved = tomllib.loads((d / "config.toml").read_text(encoding="utf-8"))["news"]["sources"]
+        ok(set(saved) == {"epoznan", "radiopoznan", "spidersweb", "geekweek", "chip", "tvn24"}, ("zapisane zrodla", saved))
 
         # wlasny tryb swiatla (jasnosc 100%, najcieplejsza) jako domyslny po zapaleniu
         await pg.click("#btn-settings")

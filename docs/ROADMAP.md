@@ -2,7 +2,7 @@
 
 Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Piotra i co dalej. Aktualizowany przy każdej większej zmianie (zasada w `CLAUDE.md`). Szczegóły techniczne („jak to jest zbudowane”) są w `CLAUDE.md`, a pełna historia zmian w historii commitów na GitHubie.
 
-## Stan na 2026-12-14
+## Stan na 2026-12-15
 
 **Etap:** DomHub działa na co dzień na Chromebooku (panel kiosk, światła i gniazdka Tuya, pomiar prądu, Mochi głosem, dostęp z telefonu). Ostatnie dni to dopracowanie: koszty w złotówkach i nowy arkusz, dodawanie urządzeń bez konta dewelopera Tuya, Mochi na telefonie. Kilka rzeczy jest gotowych w kodzie, ale czeka na wgranie albo sprawdzenie na prawdziwym sprzęcie (lista niżej).
 
@@ -26,6 +26,10 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 5. **Mochi:** pliki prawdziwej maskotki (stany: spokój, radość, sen, słuchanie, mówienie).
 
 ### Zrobione, ale nieprzetestowane na prawdziwym sprzęcie
+
+- Wyłączanie wyświetlacza przez `xset dpms force off` na Yoga 11e (czy dotyk budzi ekran, czy podświetlenie wraca) i pobór prądu w obu trybach.
+- Wykrywanie telefonu w Wi-Fi na prawdziwej sieci (Android/iPhone w uśpieniu, adres prywatny), lista urządzeń w sieci i „To jest mój telefon” z telefonu.
+- Nowe kanały wiadomości na Chromebooku i filtr przykrych wiadomości na prawdziwych nagłówkach.
 
 - `sheets/panel.gs` na koncie Piotra. Formuły i wykresy sprawdzone na żywym arkuszu podglądowym z danymi przykładowymi, ale nie przez Apps Script na jego koncie.
 - Logowanie kodem QR Tuya. Sprawdzone na udawanej chmurze; podpis nieporównany uruchomieniowo z oficjalnym SDK.
@@ -131,6 +135,16 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
   - gniazdka bez licznika: wpisana moc, gdy włączone;
   - urządzenia ręczne: stały pobór (W × godzin dziennie) albo „na użycie” (kWh na jedno użycie, Start/Stop w panelu i na telefonie), podpowiedzi typowych wartości;
   - w statystykach i arkuszu jako osobne urządzenia z dopiskiem „(szacunek)”, źródło `szacunek`; zmiana mocy i wyłączenie działają od teraz, historia zostaje.
+
+## Zrobione 2026-12-15
+
+- **Ekran nie świeci do pustego mieszkania** (życzenie Piotra: wygaszacz przez kilka minut, potem całkiem ciemno):
+  - wygaszacz działa przez ustawiany czas (domyślnie 10 min, ⚙ → Ekran i wygaszacz), potem ekran wyłącza się całkowicie i czeka na dotyk albo „Hej Mochi”;
+  - wyłączony ekran to wyłączony wyświetlacz (`xset dpms force off`: matryca i podświetlenie), a nie tylko podświetlenie na 0; do wyboru „tylko podświetlenie”, gdyby na sprzęcie były kłopoty z budzeniem;
+  - wyłączony ekran nie przewija slajdów i nie rysuje zegara.
+- **Obecność w domu** (`app/presence.py`, ⚙ → Obecność w domu): telefon w domowym Wi-Fi (tablica ARP, bez roota i bez aplikacji na telefonie), dotyk panelu i głos, wybrane urządzenia z poborem ponad próg (np. komputer), opcjonalnie zapalone światło, harmonogram „zwykle mnie nie ma”. Gdy nikogo nie ma: ekran wyłączony od razu, bez wygaszacza. Powrót: wygaszacz, panel albo dalej ciemno. Telefon wybiera się z listy urządzeń w sieci albo przyciskiem „To jest mój telefon” na telefonie.
+- **Wiadomości nie tylko przykre:** domyślnie także nowinki technologiczne (Spider's Web, GeekWeek, CHIP; w katalogu też AntyWeb, Telepolis, benchmark.pl, Sekurak, Nauka w Polsce, Urania). Zapisane wcześniej źródła dostają je raz, potem decyduje wybór w panelu. Grupy idą na zmianę (Poznań, technologie). Filtr przykrych wiadomości (wypadki, przestępstwa, tragedie, wojny) domyślnie włączony, z własnymi słowami.
+- Testy: `tests/test_presence.py` (82 sprawdzenia), przeglądarka +15. Testy nie gaszą prawdziwego ekranu ani nie szturchają sieci (atrapy w `panel_demo`).
 
 ## Następne (propozycja kolejności)
 

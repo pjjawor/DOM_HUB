@@ -144,6 +144,11 @@ RSS = """<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><titl
 <item><title><![CDATA[Remont mostu Teatralnego: objazdy dla kierowców]]></title>
 <link><![CDATA[https://example.test/news-4?rss=1]]></link><pubDate>{d4}</pubDate></item>
 </channel></rss>"""
+TECH_RSS = """<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>{site}</title>
+<item><title><![CDATA[Nowy procesor od {site} zużywa o połowę mniej prądu]]></title><link>https://example.test/tech-{site}-1</link><pubDate>{d1}</pubDate></item>
+<item><title><![CDATA[Teleskop pokazał nieznaną galaktykę ({site})]]></title><link>https://example.test/tech-{site}-2</link><pubDate>{d2}</pubDate></item>
+<item><title><![CDATA[Wypadek autonomicznego auta w USA ({site})]]></title><link>https://example.test/tech-{site}-3</link><pubDate>{d3}</pubDate></item>
+</channel></rss>"""
 ARTICLE = """<html><head><title>Nowy tramwaj - epoznan.pl</title><meta property="og:title" content="Nowy tramwaj na Naramowicach">
 <meta property="og:site_name" content="epoznan.pl"></head><body><nav><p>Menu menu menu menu menu menu menu menu</p></nav>
 <article><h1>Nowy tramwaj</h1><p>Od poniedziałku tramwaje linii 10 i 12 pojadą na Naramowice co dziesięć minut przez cały dzień.</p>
@@ -163,7 +168,25 @@ async def fake_get(url, limit=3_000_000):
         return RSS.format(**{f"d{i}": format_datetime(now - timedelta(minutes=20 * i)) for i in range(1, 5)})
     if url.startswith("https://example.test/news-"):
         return ARTICLE
+    if any(x in url for x in ("spidersweb.pl", "geekweek.interia.pl", "chip.pl")):
+        name = url.split("/")[2]
+        return TECH_RSS.format(site=name, **{f"d{i}": format_datetime(now - timedelta(minutes=15 * i + 5)) for i in range(1, 4)})
     raise RuntimeError(f"brak w atrapie: {url}")
+
+
+class FakeNeighbors:
+    """Atrapa tablicy ARP (presence.Neighbors): rows = [{ip, mac, state}], poked = szturchniete adresy."""
+
+    def __init__(self):
+        self.rows, self.poked = [], []
+
+    async def table(self):
+        return [dict(r) for r in self.rows]
+
+    def poke(self, ips):
+        ips = list(ips)
+        self.poked += ips
+        return len(ips)
 
 
 async def fake_xinput(*args):
@@ -271,6 +294,16 @@ version_file = "{d / 'VERSION'}"
     h.inputs._run = fake_xinput
     h.tuya.fetch, h.tuya.scan, h.tuya.keys_call = fake_cloud_fetch, fake_cloud_scan, fake_keys_call
     h.tuya.keys = {"url": "https://script.google.com/demo", "secret": "demo"}
+    # ekran i siec: test na Chromebooku (aktualizacja z panelu) nie moze gasic prawdziwego ekranu
+    # ani szturchac prawdziwej sieci domowej
+    h.backlight.dir = None
+    h.xset_calls = []
+
+    async def fake_xset(calls):
+        h.xset_calls.extend(" ".join(c) for c in calls)
+    h._xset = fake_xset
+    h.presence.nb = FakeNeighbors()
+    h.presence.probe_wait = h.presence.scan_wait = 0.05
     app = hub.make_app(h)
     from aiohttp import web
     runner = web.AppRunner(app)

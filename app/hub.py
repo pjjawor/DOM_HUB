@@ -33,6 +33,7 @@ import estimates
 import inputs
 import intents
 import news
+import presence
 import remote
 import tuya_cloud
 import updater
@@ -52,7 +53,12 @@ DEFAULTS = {
                # zegar na wygaszaczu i Mochi miedzy slajdami
                "saver_clock_style": "bold", "saver_clock_size": 150, "saver_clock_color": "#e8edf5",
                "saver_clock_seconds": False, "saver_date": True, "saver_weather": True,
-               "saver_mochi_every": 5, "saver_mochi_topics": ["pogoda", "godzina", "ciekawostka", "prad"]},
+               "saver_mochi_every": 5, "saver_mochi_topics": ["pogoda", "godzina", "ciekawostka", "prad"],
+               # po ilu minutach wygaszacza ekran gasnie calkowicie (0 = wygaszacz do dotkniecia)
+               "saver_minutes": 10,
+               "off_method": "dpms",       # dpms = wyswietlacz wylaczony (xset) | backlight = tylko podswietlenie 0
+               "away_off": True,           # nikogo nie ma w domu (presence) -> ekran wylaczony
+               "arrive": "saver"},         # powrot do domu: saver | panel | dark
     "sound": {"volume": 60, "timer": True, "notify": False, "voice": True,
               "quiet_start": "22:00", "quiet_end": "07:00"},
     "voice": {"enabled": True, "wake_words": list(wake.DEFAULT_WAKE), "wake_sensitivity": "high",
@@ -83,8 +89,9 @@ def load_config(path: Path) -> dict:
     cfg["update"] = dict(updater.UPDATE_DEFAULTS, **(cfg.get("update") or {}))
     cfg["assistant"] = dict(assistant.ASSISTANT_DEFAULTS, **(cfg.get("assistant") or {}))
     cfg["input"] = dict(inputs.INPUT_DEFAULTS, **(cfg.get("input") or {}))
-    cfg["news"] = dict(news.NEWS_DEFAULTS, **(cfg.get("news") or {}))
+    cfg["news"] = news.merged_config(cfg.get("news"))
     cfg["remote"] = dict(remote.REMOTE_DEFAULTS, **(cfg.get("remote") or {}))
+    cfg["presence"] = dict(presence.PRESENCE_DEFAULTS, **(cfg.get("presence") or {}))
     return cfg
 
 
@@ -754,15 +761,19 @@ def validate_panel(data) -> dict:
 
 SETTINGS_SCREEN = {"idle_seconds": (0, 3600), "brightness_day": (5, 100), "brightness_night": (0, 100),
                    "saver_brightness": (0, 100), "saver_seconds": (5, 120), "saver_weather_every": (0, 30),
-                   "saver_energy_every": (0, 30), "saver_clock_size": (60, 320), "saver_mochi_every": (0, 30)}
+                   "saver_energy_every": (0, 30), "saver_clock_size": (60, 320), "saver_mochi_every": (0, 30),
+                   "saver_minutes": (0, 240)}
+OFF_METHODS = ("dpms", "backlight")
+ARRIVE = ("saver", "panel", "dark")
 SAVERS = ("news", "clock", "mochi", "off")
 CLOCK_STYLES = ("bold", "pixel", "thin", "digital", "analog")
 MOCHI_TOPICS = ("pogoda", "godzina", "ciekawostka", "prad", "minutniki")
-SCREEN_BOOLS = ("saver_night_off", "saver_news", "saver_clock_seconds", "saver_date", "saver_weather")
+SCREEN_BOOLS = ("saver_night_off", "saver_news", "saver_clock_seconds", "saver_date", "saver_weather", "away_off")
 SCREEN_KEYS = ("idle_seconds", "brightness_day", "brightness_night", "night_start", "night_end", "saver",
                "saver_brightness", "saver_night_off", "saver_seconds", "saver_news", "saver_weather_every",
                "saver_energy_every", "saver_clock_style", "saver_clock_size", "saver_clock_color",
-               "saver_clock_seconds", "saver_date", "saver_weather", "saver_mochi_every", "saver_mochi_topics")
+               "saver_clock_seconds", "saver_date", "saver_weather", "saver_mochi_every", "saver_mochi_topics",
+               "saver_minutes", "off_method", "away_off", "arrive")
 
 
 # --------------------------------------------------------------------------
@@ -820,6 +831,10 @@ class Hub:
         self.costs: dict = {"ok": False, "set": False}      # zlotowki z arkusza (refresh_costs)
         self.inputs = inputs.InputControl(cfg["input"])
         self.news = news.News(cfg["news"])
+        self.presence = presence.Presence(cfg["presence"], local_ip=lambda: self.ip,
+                                          power_of=self._power_of, lights_on=self._lights_on,
+                                          names=self._name_of)
+        self._dpms_off = False
         self.interim_said, self._speak_now = False, False
         self.llm = assistant.LLM(cfg["assistant"], cfg["gemini"], lambda: self.session, self.tool_call,
                                  interim=self.interim)
@@ -827,6 +842,13 @@ class Hub:
         self.prefs: dict[str, dict] = {}
         self.load_prefs()
         self.cfg_path = Path(os.environ.get("DOMHUB_CONFIG", "/etc/domhub/config.toml"))
+        mig = cfg["news"].pop("_save", None)
+        if mig:       # jednorazowo: nowinki technologiczne dopisane do zapisanych zrodel wiadomosci
+            try:
+                self.write_config("news", mig)
+                log.info("Wiadomosci: dopisano zrodla %s", ", ".join(mig.get("sources") or []))
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Wiadomosci: nie zapisano zmian w config.toml: %s", exc)
         self.flash: dict | None = None
         self.panel_file = Path(cfg["general"].get("panel_file") or "/var/lib/domhub/panel.json")
         self.mascot_dir = Path(cfg["general"].get("mascot_dir") or "/var/lib/domhub/mascot")
@@ -1126,7 +1148,10 @@ class Hub:
                 "screen": {"idle_seconds": sc["idle_seconds"], "asleep": self.backlight.asleep,
                            "saver": sc.get("saver", "news"), "saver_night_off": bool(sc.get("saver_night_off", True)),
                            "slides": {k: sc.get(k) for k in SCREEN_KEYS if k.startswith("saver_")},
-                           "night": in_night(datetime.now(), sc["night_start"], sc["night_end"])},
+                           "night": in_night(datetime.now(), sc["night_start"], sc["night_end"]),
+                           "mode": self.backlight.mode, "away_off": bool(sc.get("away_off", True)),
+                           "arrive": sc.get("arrive", "saver")},
+                "presence": self.presence.state,
                 "assistant": self.llm.provider(),
                 "wake_words": [w.title() for w in self.listener.report["active"]] if self.listener else [],
                 "gemini": bool(self.cfg["gemini"]["api_key"]), "ip": self.ip,
@@ -1215,7 +1240,15 @@ class Hub:
                                     if isinstance(c, dict)])
         if not ids and not custom:
             raise ValueError("Wybierz co najmniej jedno źródło wiadomości.")
-        self.write_config("news", {"sources": ids, "custom": [f"{c['name']}|{c['url']}" for c in custom]})
+        vals = {"sources": ids, "custom": [f"{c['name']}|{c['url']}" for c in custom], "tech_added": True}
+        if "hide_sad" in body:
+            vals["hide_sad"] = bool(body["hide_sad"])
+        if "sad_words" in body:
+            words = body["sad_words"]
+            if isinstance(words, str):
+                words = words.split(",")
+            vals["sad_words"] = [w for w in (re.sub(r'["\\\n]', "", str(x)).strip()[:30] for x in words or []) if w][:40]
+        self.write_config("news", vals)
         active = {f["url"] for f in news.resolve_feeds(self.cfg["news"])}
         self.news.errors = {u: e for u, e in self.news.errors.items() if u in active}
         return self.news.sources()
@@ -1270,6 +1303,14 @@ class Hub:
                 new[k] = str(v).lower()
             elif k == "saver_mochi_topics":
                 new[k] = [x for x in MOCHI_TOPICS if x in (v or [])]
+            elif k == "off_method":
+                if v not in OFF_METHODS:
+                    raise ValueError("off_method: " + " | ".join(OFF_METHODS))
+                new[k] = v
+            elif k == "arrive":
+                if v not in ARRIVE:
+                    raise ValueError("arrive: " + " | ".join(ARRIVE))
+                new[k] = v
         if new and self.cfg_path.exists():
             text = self.cfg_path.read_text(encoding="utf-8")
             for k, v in new.items():
@@ -1309,18 +1350,56 @@ class Hub:
     def screen_wake(self):
         sc = self.cfg["screen"]
         night = in_night(datetime.now(), sc["night_start"], sc["night_end"])
+        self.display_power(True)
         self.backlight.set_percent(sc["brightness_night"] if night else sc["brightness_day"])
         self.backlight.asleep = False
         self.backlight.mode = "on"
+
+    def display_power(self, on: bool):
+        """Wylaczenie samego wyswietlacza (DPMS przez xset w sesji X kiosku): gasnie podswietlenie i matryca,
+        czego nie daje samo podswietlenie 0. Dotyk budzi ekran sam (X wlacza go przy kazdym zdarzeniu)."""
+        if on:
+            if not self._dpms_off:
+                return
+            self._dpms_off = False
+            # "force on" i znow "-dpms": force off wlacza DPMS, a z nim domyslne 10-minutowe wygaszanie X
+            args = [["dpms", "force", "on"], ["-dpms"]]
+        else:
+            if self._dpms_off or self.cfg["screen"].get("off_method", "dpms") != "dpms":
+                return
+            self._dpms_off = True
+            args = [["dpms", "force", "off"]]
+        try:
+            asyncio.get_running_loop().create_task(self._xset(args))
+        except RuntimeError:          # bez petli zdarzen (testy jednostkowe)
+            pass
+
+    async def _xset(self, calls):
+        if not shutil.which("xset"):
+            return
+        for args in calls:
+            try:
+                proc = await asyncio.create_subprocess_exec("xset", *args, env=self.inputs.env(),
+                                                            stdout=asyncio.subprocess.DEVNULL,
+                                                            stderr=asyncio.subprocess.PIPE)
+                _, err = await asyncio.wait_for(proc.communicate(), timeout=5)
+                if proc.returncode:
+                    log.warning("xset %s: %s", " ".join(args), err.decode("utf-8", "replace").strip()[:200])
+            except Exception as exc:  # noqa: BLE001
+                log.warning("xset %s: %s", " ".join(args), exc)
 
     def screen_dim(self):
         """Wygaszacz z zegarem/wiadomosciami: przyciemnij zamiast wylaczac (w nocy wylacz, jesli tak ustawiono)."""
         sc = self.cfg["screen"]
         night = in_night(datetime.now(), sc["night_start"], sc["night_end"])
+        if sc.get("away_off", True) and not self.presence.state.get("home", True):
+            self.screen_sleep()              # nikogo nie ma: wylaczony, powrot do domu go obudzi (presence_changed)
+            return
         if sc.get("saver", "news") == "off" or (night and sc.get("saver_night_off", True)):
             self.screen_sleep()
             self.backlight.mode = "dim"      # zgaszony przez wygaszacz: rano wraca wygaszacz, nie pelny ekran
             return
+        self.display_power(True)
         self.backlight.set_percent(min(int(sc.get("saver_brightness", 30)),
                                        sc["brightness_night"] if night else sc["brightness_day"]))
         self.backlight.asleep = False
@@ -1365,8 +1444,112 @@ class Hub:
 
     def screen_sleep(self):
         self.backlight.set_percent(0)
+        self.display_power(False)
         self.backlight.asleep = True
         self.backlight.mode = "off"
+
+    # --- obecnosc w domu: ekran nie swieci do pustego mieszkania ----------------------------
+    def _power_of(self, uid: str):
+        if not self.energy:
+            return None
+        lv = self.energy.live.get(uid) or self.energy.live.get(f"tuya:{uid}")
+        return lv["power_w"] if lv and lv.get("ok") else None
+
+    def _lights_on(self) -> list[str]:
+        return [e["name"] for e in self.devices.entities() if e["kind"] == "bulb" and e.get("on") and e.get("online")]
+
+    def _name_of(self, uid: str) -> str:
+        if self.energy and uid in self.energy.live:
+            return self.energy.live[uid]["name"]
+        dev = self.devices.devices.get(uid.split(":", 1)[-1])
+        return dev.name if dev else uid
+
+    async def presence_tick(self, probe: bool = True) -> dict:
+        was = self.presence.state.get("home", True)
+        if probe and self.presence.phones():
+            await self.presence.probe()
+        st = self.presence.evaluate()
+        if st["home"] != was:
+            await self.presence_changed(st)
+        return st
+
+    async def presence_changed(self, st: dict):
+        sc = self.cfg["screen"]
+        if not st["home"]:
+            log.info("Obecnosc: nikogo nie ma (%s)", "; ".join(st.get("away_reasons") or []))
+            if sc.get("away_off", True) and self.backlight.mode != "off":
+                self.screen_sleep()
+        else:
+            log.info("Obecnosc: ktos jest (%s)", "; ".join(st.get("reasons") or []))
+            arrive = sc.get("arrive", "saver")
+            if self.backlight.mode == "off" and sc.get("away_off", True):
+                if arrive == "panel":
+                    self.screen_wake()
+                elif arrive == "saver":
+                    self.screen_dim()
+        await self.broadcast()
+
+    async def presence_loop(self):
+        await asyncio.sleep(15)
+        while True:
+            try:
+                await self.presence_tick()
+            except Exception:  # noqa: BLE001
+                log.exception("presence_loop")
+            await asyncio.sleep(max(10, int(self.cfg["presence"].get("probe_seconds", 30))))
+
+    def presence_info(self) -> dict:
+        pc = self.cfg["presence"]
+        devs = []
+        if self.energy:
+            for uid, lv in sorted(self.energy.live.items(), key=lambda x: x[1]["name"]):
+                if lv.get("source") != estimates.SOURCE:
+                    devs.append({"id": uid, "name": lv["name"], "power_w": lv["power_w"] if lv["ok"] else None})
+        chosen = {d["id"]: d["watts"] for d in presence.parse_devices(pc.get("devices"))}
+        for d in devs:
+            d["watts"] = chosen.get(d["id"])
+        return {"ok": True, "state": self.presence.evaluate(), "enabled": bool(pc.get("enabled", True)),
+                "phones": self.presence.phone_status(), "away_minutes": int(pc.get("away_minutes", 15)),
+                "touch_minutes": int(pc.get("touch_minutes", 30)), "lights": bool(pc.get("lights")),
+                "schedule": self.presence.schedule(), "devices": devs,
+                "screen": {k: self.cfg["screen"].get(k) for k in ("away_off", "arrive", "saver_minutes", "off_method")}}
+
+    def save_presence(self, body: dict) -> dict:
+        new: dict = {}
+        if "enabled" in body:
+            new["enabled"] = bool(body["enabled"])
+        if "lights" in body:
+            new["lights"] = bool(body["lights"])
+        for k, lo, hi in (("away_minutes", 3, 240), ("touch_minutes", 1, 240)):
+            if k in body:
+                new[k] = max(lo, min(hi, int(body[k])))
+        if "phones" in body:
+            lines = []
+            for p in body["phones"] or []:
+                mac = presence.norm_mac(p.get("mac", "")) if isinstance(p, dict) else ""
+                if not mac:
+                    raise ValueError("Zły adres MAC telefonu (6 par znaków, np. a4:5e:60:12:34:56).")
+                name = re.sub(r"[|\"\n]", " ", str(p.get("name") or "Telefon")).strip()[:30] or "Telefon"
+                lines.append(f"{name}|{mac}")
+            new["phones"] = [f"{p['name']}|{p['mac']}" for p in presence.parse_phones(lines)]
+        if "devices" in body:
+            new["devices"] = [f"{d['id']}|{d['watts']:g}" for d in presence.parse_devices(
+                [f"{d.get('id')}|{d.get('watts', 20)}" for d in body["devices"] or [] if isinstance(d, dict)])]
+        if "schedule" in body:
+            rules = []
+            for r in body["schedule"] or []:
+                days = sorted({int(x) for x in (r.get("days") or []) if str(x).isdigit() and 1 <= int(x) <= 7})
+                line = ",".join(str(x) for x in days) + f" {r.get('start', '')}-{r.get('end', '')}"
+                parsed = presence.parse_schedule([line])
+                if not parsed:
+                    raise ValueError("Harmonogram: wybierz dni i dwie różne godziny (GG:MM).")
+                rules.append(presence.schedule_text(parsed[0]))
+            new["schedule"] = rules
+        self.write_config("presence", new)
+        scr = {k: v for k, v in (body.get("screen") or {}).items() if k in ("away_off", "arrive")}
+        if scr:
+            self.save_settings({"screen": scr})
+        return self.presence_info()
 
     # --- koszty w zl: liczy arkusz Google (cennik z datami), Chromebook tylko pyta -----------
     async def cost_loop(self):
@@ -1574,6 +1757,7 @@ class Hub:
         """Wywolywane z watku nasluchu."""
         async def run():
             if event == "wake":
+                self.presence.touch()
                 self.screen_wake()
                 await self.speaker.beep()
                 await self.set_voice(state="listening", heard="", said="")
@@ -1632,6 +1816,7 @@ class Hub:
         app["tasks"].append(asyncio.create_task(self.audio_loop()))
         app["tasks"].append(asyncio.create_task(self.screen_loop()))
         app["tasks"].append(asyncio.create_task(self.cost_loop()))
+        app["tasks"].append(asyncio.create_task(self.presence_loop()))
         if self.discovery:
             await self.discovery.start()
             app["tasks"].append(asyncio.create_task(self.discovery.loop()))
@@ -2201,10 +2386,83 @@ def make_app(hub: Hub) -> web.Application:
         elif body.get("action") == "dim":
             hub.screen_dim()
         else:
+            hub.presence.touch()
+            was_home = hub.presence.state.get("home", True)
             hub.screen_wake()
+            if not was_home and hub.presence.evaluate()["home"]:
+                await hub.broadcast()
         if "brightness" in body:
             hub.backlight.set_percent(int(body["brightness"]))
         return web.json_response({"ok": True, "asleep": hub.backlight.asleep})
+
+    # --- obecnosc w domu ------------------------------------------------------------------------
+    @r.get("/api/presence")
+    async def presence_get(_):
+        return web.json_response(hub.presence_info())
+
+    @r.put("/api/presence")
+    async def presence_put(request):
+        try:
+            hub.save_presence(await request.json())
+        except (ValueError, TypeError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        st = await hub.presence_tick(probe=False)
+        if not st["home"] and hub.cfg["screen"].get("away_off", True) and hub.backlight.mode != "off":
+            await hub.presence_changed(st)
+        return web.json_response(hub.presence_info())
+
+    @r.post("/api/presence/touch")
+    async def presence_touch(_):
+        was = hub.presence.state.get("home", True)
+        hub.presence.touch()
+        if not was and hub.presence.evaluate()["home"]:
+            await hub.broadcast()
+        return web.json_response({"ok": True})
+
+    @r.post("/api/presence/check")
+    async def presence_check(_):
+        await hub.presence_tick()
+        return web.json_response(hub.presence_info())
+
+    @r.get("/api/presence/network")
+    async def presence_network(_):
+        """Urzadzenia w sieci domowej (do wyboru telefonu): szturchniecie podsieci, potem tablica ARP."""
+        nb = hub.presence.nb
+        nb.poke(presence.subnet_hosts(hub.ip))
+        await asyncio.sleep(hub.presence.scan_wait)
+        tuya_ips = {getattr(d, "ip", None) for d in hub.devices.devices.values()}
+        rows = []
+        for r in await nb.table():
+            if r["mac"] and r["state"] not in ("FAILED", "INCOMPLETE"):
+                rows.append({"ip": r["ip"], "mac": r["mac"], "state": r["state"], "tuya": r["ip"] in tuya_ips,
+                             "random": presence.is_random_mac(r["mac"])})
+        loop = asyncio.get_running_loop()
+
+        def name(ip):
+            try:
+                return socket.gethostbyaddr(ip)[0]
+            except OSError:
+                return ""
+        names = await asyncio.gather(*(asyncio.wait_for(loop.run_in_executor(None, name, x["ip"]), 2)
+                                       for x in rows), return_exceptions=True)
+        for x, n in zip(rows, names):
+            x["name"] = n if isinstance(n, str) else ""
+        rows.sort(key=lambda x: (x["tuya"], [int(p) for p in x["ip"].split(".")]))
+        return web.json_response({"ok": True, "devices": rows})
+
+    @r.get("/api/presence/whoami")
+    async def presence_whoami(request):
+        """Telefon otwierajacy panel zdalnie: jego adres MAC z tablicy ARP (do "Dodaj ten telefon")."""
+        ip = remote.Remote.client_ip(request)
+        if not ip or ip.startswith("127.") or ip == hub.ip:
+            return web.json_response({"ok": False, "error": "To jest ekran DomHuba, a nie telefon."})
+        hub.presence.nb.poke([ip])
+        await asyncio.sleep(hub.presence.scan_wait / 2)
+        mac = next((r["mac"] for r in await hub.presence.nb.table() if r["ip"] == ip and r["mac"]), "")
+        if not mac:
+            return web.json_response({"ok": False, "ip": ip, "error": "Nie widzę adresu MAC tego urządzenia "
+                                      "(połączenie spoza sieci domowej, np. przez VPN?)."})
+        return web.json_response({"ok": True, "ip": ip, "mac": mac, "random": presence.is_random_mac(mac)})
 
     # --- nowe urzadzenia Tuya z chmury (sejf z haslem) ---------------------------
     def tuya_err(exc: Exception):

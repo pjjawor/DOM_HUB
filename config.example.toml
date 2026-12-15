@@ -13,6 +13,10 @@ brightness_day = 80         # jasnosc w dzien, procent
 brightness_night = 15       # jasnosc w nocy, procent
 night_start = "22:30"
 night_end = "06:30"
+saver_minutes = 10          # po tylu minutach wygaszacza ekran wylacza sie calkowicie (0 = wygaszacz do dotyku)
+off_method = "dpms"         # dpms = wylaczony wyswietlacz (najmniej pradu) | backlight = tylko podswietlenie 0
+away_off = true             # nikogo nie ma w domu ([presence]) -> ekran wylaczony, bez wygaszacza
+arrive = "saver"            # powrot do domu: saver (wygaszacz) | panel | dark (czeka na dotyk)
 
 saver = "news"              # wygaszacz: news (zegar + wiadomosci) | clock | mochi | off (czarny ekran)
 saver_brightness = 30       # jasnosc ekranu na wygaszaczu [%]
@@ -116,3 +120,19 @@ allow = ["192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "100.64.0.0/10", "fd00
 session_days = 365          # zapamietana przegladarka: tyle dni od OSTATNIEGO uzycia (przedluzane samo)
 max_failures = 5            # po tylu zlych haslach...
 lockout_minutes = 15        # ...blokada adresu na tyle minut
+
+# Obecnosc w domu (ustawiane z panelu: ⚙ -> Obecnosc w domu). Bez telefonu i harmonogramu - wylaczone.
+[presence]
+enabled = true
+phones = []                 # ["Moj telefon|aa:bb:cc:dd:ee:ff"] - telefon w Wi-Fi = ktos jest
+away_minutes = 15           # telefon niewidoczny tyle minut = poza domem
+touch_minutes = 30          # dotyk panelu / "Hej Mochi" = ktos jest przez tyle minut
+devices = []                # ["tuya:bf...|30"] - urzadzenie pobiera > 30 W = ktos jest
+lights = false              # zapalone swiatlo = ktos jest
+schedule = []               # ["1-5 07:30-16:00"] - zwykle nikogo nie ma (1 = poniedzialek)
+
+# Wiadomosci na wygaszaczu (zrodla wybiera sie w panelu: ⚙ -> Wiadomosci)
+# [news]
+# sources = ["epoznan", "radiopoznan", "spidersweb", "geekweek", "chip"]
+# hide_sad = true           # ukrywaj wypadki, przestepstwa, tragedie
+# sad_words = []            # wlasne slowa do ukrycia

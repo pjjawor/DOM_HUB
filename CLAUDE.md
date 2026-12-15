@@ -10,7 +10,7 @@
 - Dziennik projektu w repo: docs/ROADMAP.md (stan, zrobione wedlug dni, co czeka na Piotra, co nieprzetestowane, co dalej).
   Po kazdej wiekszej zmianie dopisz ja tam w tym samym commicie i zaktualizuj sekcje "Stan na ...". Bez danych osobowych.
 - Zasady: Chromebook mierzy (parametry fizyczne), arkusz Google interpretuje (zlotowki). Bez dodatkowego serwera.
-- Przed commitem: python -I tests/test_energy.py && python -I tests/test_hub.py && python -I tests/test_devices_sp6.py && python -I tests/test_panel.py && python -I tests/test_assistant.py && python -I tests/test_remote.py && python -I tests/test_tuya_cloud.py && python -I tests/test_tuya_app.py && python -I tests/test_voice.py && python -I tests/test_discovery.py && python -I tests/test_kiosk.py && python -I tests/test_extras.py && python -I tests/test_estimates.py && python -I tests/test_panel_ui.py && sudo python3 -I tests/test_update_runner.py ; bash -n na skryptach.
+- Przed commitem: python -I tests/test_energy.py && python -I tests/test_hub.py && python -I tests/test_devices_sp6.py && python -I tests/test_panel.py && python -I tests/test_assistant.py && python -I tests/test_remote.py && python -I tests/test_tuya_cloud.py && python -I tests/test_tuya_app.py && python -I tests/test_voice.py && python -I tests/test_discovery.py && python -I tests/test_kiosk.py && python -I tests/test_extras.py && python -I tests/test_estimates.py && python -I tests/test_presence.py && python -I tests/test_panel_ui.py && sudo python3 -I tests/test_update_runner.py ; bash -n na skryptach.
   Te same testy uruchamia GitHub Actions (.github/workflows/testy.yml) przy kazdym pushu.
   Aktualizacja z panelu uruchamia je NA CHROMEBOOKU (update-runner.sh), wiec test nie moze czytac prawdziwych sciezek
   (/var/lib/domhub, /etc/domhub, modele Vosk/Piper): kazda sciezka z DEFAULTS uzyta w tescie musi byc podmieniona
@@ -46,6 +46,16 @@
   do panelu; straznik 90 s. update-runner: testy i install.sh przez nice -n 19 + ionice -c 3.
 - Wygaszacz liczy od ostatniego dotyku (S.lastInput), nie od aktualizacji stanu. Noc: usluga (Hub.screen_loop, screen_dim)
   gasi ekran i przelacza jasnosc dzien/noc bez dotyku.
+- Ekran: dotyk -> panel; po idle_seconds wygaszacz (sleep, /api/screen dim); po saver_minutes goDark() (/api/screen sleep):
+  podswietlenie 0 + `xset dpms force off` (Hub.display_power, off_method "dpms"; "backlight" = samo podswietlenie).
+  Wlaczenie: `xset dpms force on` i `xset -dpms` (force off wlacza DPMS z domyslnymi 600 s). Kiosk startuje z `xset dpms 0 0 0`.
+  S.dark = wylaczony do dotyku: zmiana nocy/dnia go nie budzi. Testy: xset i podswietlenie na atrapie w panel_demo
+  (h.xset_calls), bo aktualizacja z panelu uruchamia testy na prawdziwym Chromebooku.
+- Obecnosc (app/presence.py, [presence], ⚙ -> Obecnosc w domu): telefon w ARP (pakiet UDP na port 9 -> jadro pyta ARP ->
+  `ip -j neigh` REACHABLE; bez roota), dotyk/glos (touch_minutes), urzadzenia ponad prog W, zapalone swiatlo, harmonogram.
+  "Nikogo" tylko z dowodem (telefon niewidoczny away_minutes albo harmonogram) i bez sygnalu obecnosci. Hub.presence_loop co
+  30 s -> presence_changed: away_off -> screen_sleep; powrot: arrive saver|panel|dark. Panel: presenceScreen() w onState.
+  Atrapa tablicy ARP: panel_demo.FakeNeighbors (testy nie szturchaja prawdziwej sieci).
 - panel2.js (laduje sie po panel.js, uzywa jego funkcji): nowe moduly (zegary w stylach i wskazowkowy, zegary swiata,
   kalendarz ze swietami PL, odliczanie, powietrze, prognoza godzinowa, slonce, ciekawostka, koszt pradu), przycisk
   lights_toggle (Zgas/Zapal w jednym miejscu; migratePanel zmienia stary domyslny przycisk), wybor modulow w kategoriach,
@@ -54,7 +64,9 @@
 - Koszty w zl: Hub.cost_loop co 30 min pyta arkusz akcja "koszt" (bez zmian w Apps Script) o dzis/miesiac/poprzedni;
   prognoza = miesiac / ulamek miesiaca. Stan: state.costs.
 - Wiadomosci: news.CATALOG (sprawdzone kanaly), w config.toml [news] sources = [id] i custom = ["Nazwa|URL"];
-  bez tych kluczy stara lista feeds. Na dysku nic nie zostaje (pamiec), cache Chromium ograniczony do 100 MB.
+  domyslnie Poznan + technologie (news.DEFAULT_SOURCES). news.merged_config przenosi stara liste feeds i raz dopisuje
+  TECH_DEFAULT do zapisanych sources (tech_added = true; zapis z panelu tez je ustawia). Grupy na zmiane (interleave),
+  filtr przykrych (hide_sad, SAD_WORDS + sad_words; poczatki wyrazow, kilka tylko jako caly wyraz). Na dysku nic nie zostaje (pamiec), cache Chromium ograniczony do 100 MB.
 - Logowanie zdalne: sesja "Zapamietaj" 365 dni od OSTATNIEGO uzycia (Sessions.check przedluza, middleware odnawia
   ciasteczko), SameSite=Lax, /login sam przechodzi do panelu, gdy zalogowany.
 - Domyslne swiatlo: prefs[id].default (jasnosc/barwa/kolor) stosowane, gdy zarowka zapala sie samym "on" ze stanu off

@@ -92,7 +92,8 @@ async def main():
         async with s.get(api + "/api/news/sources") as r:
             src = await r.json()
         on = [x["id"] for x in src["catalog"] if x["on"]]
-        ok(set(on) <= {"epoznan", "radiopoznan"} and len(src["catalog"]) == len(news.CATALOG), ("domyslnie tylko obecne zrodla", on))
+        ok(set(on) == set(news.DEFAULT_SOURCES) and len(src["catalog"]) == len(news.CATALOG), ("domyslnie Poznan + technologie", on))
+        ok(src["hide_sad"] is True and src["sad_words"] == [], "domyslnie bez przykrych wiadomosci")
         async with s.put(api + "/api/news/sources", json={"sources": [], "custom": []}) as r:
             ok(r.status == 400, "co najmniej jedno zrodlo")
         async with s.put(api + "/api/news/sources", json={"sources": ["epoznan", "tvn24", "falszywe"],
@@ -104,6 +105,13 @@ async def main():
         ok(conf["news"]["sources"] == ["epoznan", "tvn24"] and conf["news"]["custom"] == ["Mój|https://moj.pl/rss"], conf.get("news"))
         ok([f["url"] for f in news.resolve_feeds(h.cfg["news"])] == ["https://epoznan.pl/rss", "https://tvn24.pl/najnowsze.xml", "https://moj.pl/rss"],
            "usluga bierze nowe zrodla od razu")
+        ok(conf["news"]["tech_added"] is True, "zapis z panelu = swiadomy wybor (bez ponownego dopisywania technologii)")
+        async with s.put(api + "/api/news/sources", json={"sources": ["epoznan"], "custom": [], "hide_sad": False,
+                                                          "sad_words": ["remont", ' zly"cudzyslow ', ""]}) as r:
+            res = await r.json()
+        conf = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
+        ok(res["hide_sad"] is False and conf["news"]["hide_sad"] is False and conf["news"]["sad_words"] == ["remont", "zlycudzyslow"],
+           ("filtr przykrych: zapis", conf["news"]))
 
         async def fake_get(url, limit=3_000_000):
             if "dobry" in url:

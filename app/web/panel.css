@@ -388,6 +388,7 @@ body[data-theme="terminal"] .mod-body { font-size: 1.12em; }
   font-family: var(--font); }
 .saver.show { display: flex; }
 .saver.dark { background: #000; }
+.saver.blank > * { visibility: hidden; }   /* ekran wylaczony: nic do rysowania */
 .saver .sv-left { width: 38%; display: flex; flex-direction: column; justify-content: center; }
 .saver .sv-clock { font-size: 128px; font-weight: 200; letter-spacing: -.04em; line-height: .9; color: #d7dde7; }
 .saver .sv-date { font-size: 24px; margin-top: 10px; }
@@ -843,3 +844,14 @@ body.mobile .sheet-foot { flex-wrap: wrap; row-gap: 8px; }
 .est-item.on .mb-name { color: var(--accent, #6ea8ff); }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px; }
 #modal [hidden] { display: none !important; }      /* .form ma display: grid - bez tego "hidden" nie chowa pol */
+
+/* okno "Obecnosc w domu" */
+.pr-devs { display: flex; flex-direction: column; gap: 6px; }
+.pr-devs .inp-row input[type=checkbox] { width: 24px; height: 24px; vertical-align: middle; margin-right: 6px; }
+.pr-devs .pr-w { width: 96px; height: 42px; font: inherit; font-size: 18px; text-align: center; background: var(--card); color: var(--text);
+  border: 1px solid var(--line); border-radius: 10px; }
+.pr-rule { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px; margin-bottom: 8px;
+  display: flex; flex-direction: column; gap: 10px; }
+.pr-rule .checks { align-items: center; }
+.pr-rule .checks .btn { margin-left: auto; }
+.pr-times { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }

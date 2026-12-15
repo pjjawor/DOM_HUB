@@ -1,0 +1,320 @@
+"""Obecnosc w domu: czy ktos jest, zeby ekran nie swiecil (i nie przewijal wiadomosci) do pustego mieszkania.
+
+Bez dodatkowego sprzetu i bez uprawnien roota. Sygnaly:
+- telefon w Wi-Fi: adres MAC telefonu w tablicy sasiadow jadra (ARP). Co `probe_seconds` wysylamy do telefonu
+  pusty pakiet UDP (port 9, discard); jadro samo pyta telefon przez ARP, a wynik widac w `ip neigh`
+  (REACHABLE = odpowiedzial). Telefon niewidoczny przez `away_minutes` = poza domem (telefony usypiaja Wi-Fi,
+  dlatego margines, jak consider_home w Home Assistant). Nieznany adres IP telefonu: przeszukanie podsieci /24
+  pakietami UDP najwyzej co 5 min.
+- dotyk panelu albo glos: ktos jest przez `touch_minutes`,
+- urzadzenia z pomiarem: wybrane urzadzenie pobiera wiecej niz prog W (np. komputer wlaczony),
+- zapalone swiatlo (opcja),
+- harmonogram "zwykle mnie nie ma", np. pn-pt 7:30-15:30.
+
+Zasada: "poza domem" wymaga dowodu nieobecnosci (telefon zniknal z sieci albo trwa harmonogram) i braku
+jakiegokolwiek sygnalu obecnosci. Bez skonfigurowanego telefonu ani harmonogramu wykrywanie jest wylaczone
+i ekran zachowuje sie jak dotad.
+"""
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import json
+import logging
+import re
+import shutil
+import socket
+import time
+from datetime import datetime
+from pathlib import Path
+
+log = logging.getLogger("domhub.presence")
+
+PRESENCE_DEFAULTS = {
+    "enabled": True,
+    "phones": [],            # ["Pixel Piotra|aa:bb:cc:dd:ee:ff"]
+    "away_minutes": 15,      # telefon niewidoczny tyle minut = poza domem
+    "touch_minutes": 30,     # dotyk panelu / glos = ktos jest przez tyle minut
+    "devices": [],           # ["tuya:bf...|30"] urzadzenie pobiera > 30 W = ktos jest
+    "lights": False,         # zapalone swiatlo = ktos jest
+    "schedule": [],          # ["1-5 07:30-15:30"] dni 1=pon ... 7=niedz; zwykle nikogo nie ma
+    "probe_seconds": 30,
+}
+MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
+SCHED_RE = re.compile(r"^\s*([1-7](?:\s*[-,]\s*[1-7])*)\s+([01]\d|2[0-3]):([0-5]\d)\s*-\s*([01]\d|2[0-3]):([0-5]\d)\s*$")
+DAY_NAMES = ["pn", "wt", "śr", "cz", "pt", "sb", "nd"]
+
+
+def norm_mac(mac: str) -> str:
+    m = re.sub(r"[^0-9a-fA-F]", "", str(mac or "")).lower()
+    return ":".join(m[i:i + 2] for i in range(0, 12, 2)) if len(m) == 12 else ""
+
+
+def is_random_mac(mac: str) -> bool:
+    """Adres lokalnie administrowany (bit 0x02 pierwszego bajtu) - prywatny/losowy adres telefonu."""
+    try:
+        return bool(int(mac[:2], 16) & 0x02)
+    except ValueError:
+        return False
+
+
+def parse_phones(lines) -> list[dict]:
+    out, seen = [], set()
+    for raw in lines or []:
+        name, _, mac = str(raw).rpartition("|")
+        mac = norm_mac(mac)
+        if mac and mac not in seen:
+            seen.add(mac)
+            out.append({"name": (name.strip() or "Telefon")[:30], "mac": mac})
+    return out[:5]
+
+
+def parse_devices(lines) -> list[dict]:
+    out = []
+    for raw in lines or []:
+        uid, _, w = str(raw).rpartition("|")
+        if not uid:
+            uid, w = w, "20"
+        try:
+            watts = max(1.0, min(5000.0, float(w)))
+        except ValueError:
+            watts = 20.0
+        if uid.strip():
+            out.append({"id": uid.strip(), "watts": watts})
+    return out[:10]
+
+
+def parse_days(spec: str) -> set[int]:
+    days: set[int] = set()
+    for part in spec.replace(" ", "").split(","):
+        if "-" in part:
+            a, b = (int(x) for x in part.split("-", 1))
+            if a <= b:
+                days.update(range(a, b + 1))
+            else:                                   # 6-2 = sb, nd, pn, wt
+                days.update(list(range(a, 8)) + list(range(1, b + 1)))
+        elif part:
+            days.add(int(part))
+    return days
+
+
+def parse_schedule(lines) -> list[dict]:
+    """["1-5 07:30-15:30"] -> [{days: [1..5], start: "07:30", end: "15:30"}]; zle wpisy pomijane."""
+    out = []
+    for raw in lines or []:
+        m = SCHED_RE.match(str(raw))
+        if not m:
+            continue
+        days = sorted(d for d in parse_days(m.group(1)) if 1 <= d <= 7)
+        start, end = f"{m.group(2)}:{m.group(3)}", f"{m.group(4)}:{m.group(5)}"
+        if days and start != end:
+            out.append({"days": days, "start": start, "end": end})
+    return out[:6]
+
+
+def schedule_text(rule: dict) -> str:
+    d = rule["days"]
+    if d == list(range(d[0], d[-1] + 1)) and len(d) > 2:
+        days = f"{d[0]}-{d[-1]}"
+    else:
+        days = ",".join(str(x) for x in d)
+    return f"{days} {rule['start']}-{rule['end']}"
+
+
+def in_schedule(now: datetime, rules: list[dict]) -> dict | None:
+    cur = now.hour * 60 + now.minute
+    wd = now.isoweekday()
+    for r in rules:
+        s = int(r["start"][:2]) * 60 + int(r["start"][3:])
+        e = int(r["end"][:2]) * 60 + int(r["end"][3:])
+        if s < e:
+            if wd in r["days"] and s <= cur < e:
+                return r
+        else:                                       # przez polnoc: 22:00-06:00, dzien = dzien poczatku
+            prev = 7 if wd == 1 else wd - 1
+            if (wd in r["days"] and cur >= s) or (prev in r["days"] and cur < e):
+                return r
+    return None
+
+
+def parse_neigh_json(text: str) -> list[dict]:
+    """`ip -j neigh` -> [{ip, mac, state}] (tylko IPv4)."""
+    try:
+        rows = json.loads(text or "[]")
+    except ValueError:
+        return []
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        ip, mac = r.get("dst", ""), norm_mac(r.get("lladdr", ""))
+        if ":" in ip or not ip:
+            continue
+        st = r.get("state") or []
+        out.append({"ip": ip, "mac": mac, "state": (st[0] if isinstance(st, list) and st else str(st or "")).upper()})
+    return out
+
+
+def parse_proc_arp(text: str) -> list[dict]:
+    """/proc/net/arp (zapas, gdy brak programu ip): flaga 0x2 = wpis kompletny, stan nieznany."""
+    out = []
+    for ln in (text or "").splitlines()[1:]:
+        p = ln.split()
+        if len(p) >= 4:
+            mac = norm_mac(p[3])
+            ok = int(p[2], 16) & 0x2 if p[2].startswith("0x") else 0
+            out.append({"ip": p[0], "mac": mac if mac != "00:00:00:00:00:00" else "",
+                        "state": "STALE" if ok and mac else "FAILED"})
+    return out
+
+
+class Neighbors:
+    """Dostep do tablicy ARP i wysylanie pakietow. W testach podmieniany atrapa."""
+
+    async def table(self) -> list[dict]:
+        if shutil.which("ip"):
+            proc = await asyncio.create_subprocess_exec("ip", "-4", "-j", "neigh", "show",
+                                                        stdout=asyncio.subprocess.PIPE,
+                                                        stderr=asyncio.subprocess.DEVNULL)
+            try:
+                out, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
+            except asyncio.TimeoutError:
+                proc.kill()
+                return []
+            return parse_neigh_json(out.decode("utf-8", "replace"))
+        try:
+            return parse_proc_arp(Path("/proc/net/arp").read_text())
+        except OSError:
+            return []
+
+    def poke(self, ips) -> int:
+        """Pusty pakiet UDP na port 9 (discard): jadro musi znac MAC odbiorcy, wiec pyta go przez ARP."""
+        n = 0
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.setblocking(False)
+            for ip in ips:
+                try:
+                    s.sendto(b"", (ip, 9))
+                    n += 1
+                except OSError:
+                    pass
+        return n
+
+
+def subnet_hosts(ip: str, prefix: int = 24) -> list[str]:
+    try:
+        net = ipaddress.ip_network(f"{ip}/{prefix}", strict=False)
+    except ValueError:
+        return []
+    if not net.is_private or net.num_addresses > 1024:
+        return []
+    return [str(h) for h in net.hosts() if str(h) != ip]
+
+
+class Presence:
+    def __init__(self, cfg: dict, local_ip=lambda: "", neighbors: Neighbors | None = None,
+                 power_of=lambda uid: None, lights_on=lambda: [], names=lambda uid: uid):
+        self.cfg = cfg
+        self.local_ip = local_ip
+        self.nb = neighbors or Neighbors()
+        self.power_of = power_of          # uid -> W albo None
+        self.lights_on = lights_on        # -> [nazwy zapalonych swiatel]
+        self.names = names
+        self.started = time.time()
+        self.last_touch = 0.0
+        self.seen: dict[str, dict] = {}   # mac -> {ts, ip}
+        self.last_sweep = 0.0
+        self.state: dict = {"configured": False, "home": True, "since": int(self.started), "reasons": []}
+        self.changed_at = self.started
+        self.probe_wait = 9.0             # DELAY 5 s + 3 proby ARP po 1 s (jadro Linux)
+        self.scan_wait = 4.0              # lista urzadzen w sieci: czas na odpowiedzi ARP
+
+    # --- konfiguracja ------------------------------------------------------------------------
+    def phones(self) -> list[dict]:
+        return parse_phones(self.cfg.get("phones"))
+
+    def schedule(self) -> list[dict]:
+        return parse_schedule(self.cfg.get("schedule"))
+
+    def configured(self) -> bool:
+        return bool(self.cfg.get("enabled", True)) and bool(self.phones() or self.schedule())
+
+    def touch(self, ts: float | None = None):
+        self.last_touch = ts or time.time()
+
+    # --- telefony ----------------------------------------------------------------------------
+    async def probe(self, wait: float | None = None) -> dict:
+        """Jedna runda: szturchniecie znanych adresow, odczekanie na ARP, odczyt tablicy."""
+        phones = {p["mac"]: p for p in self.phones()}
+        if not phones:
+            return {}
+        table = await self.nb.table()
+        by_mac = {r["mac"]: r for r in table if r["mac"]}
+        targets = [by_mac[m]["ip"] for m in phones if m in by_mac]
+        missing = [m for m in phones if m not in by_mac or by_mac[m]["state"] in ("FAILED", "INCOMPLETE")]
+        now = time.time()
+        sweep = bool(missing) and now - self.last_sweep > 300
+        if sweep:
+            self.last_sweep = now
+            targets = sorted(set(targets) | set(subnet_hosts(self.local_ip())))
+        if targets:
+            self.nb.poke(targets)
+            await asyncio.sleep(self.probe_wait if wait is None else wait)
+            table = await self.nb.table()
+        for r in table:
+            if r["mac"] in phones and r["state"] in ("REACHABLE", "PERMANENT", "NOARP"):
+                self.seen[r["mac"]] = {"ts": time.time(), "ip": r["ip"]}
+        return {m: self.seen.get(m) for m in phones}
+
+    def phone_status(self) -> list[dict]:
+        away = max(1, int(self.cfg.get("away_minutes", 15))) * 60
+        out = []
+        for p in self.phones():
+            s = self.seen.get(p["mac"])
+            last = s["ts"] if s else 0
+            out.append(dict(p, ip=s["ip"] if s else "", last=int(last), random=is_random_mac(p["mac"]),
+                            here=bool(s) and time.time() - last < away))
+        return out
+
+    # --- ocena -------------------------------------------------------------------------------
+    def evaluate(self, now: float | None = None) -> dict:
+        now = now or time.time()
+        if not self.configured():
+            st = {"configured": False, "home": True, "reasons": [], "away_reasons": []}
+        else:
+            home, away = [], []
+            touch_s = max(1, int(self.cfg.get("touch_minutes", 30))) * 60
+            if now - self.last_touch < touch_s:
+                home.append("dotyk panelu lub głos " + _ago(now - self.last_touch))
+            away_s = max(1, int(self.cfg.get("away_minutes", 15))) * 60
+            phones = self.phones()
+            gone = []
+            for p in phones:
+                s = self.seen.get(p["mac"])
+                last = s["ts"] if s else self.started       # po starcie zakladamy, ze telefon jest
+                if now - last < away_s:
+                    home.append(f"telefon {p['name']} w sieci" + (" " + _ago(now - s["ts"]) if s else " (sprawdzam)"))
+                else:
+                    gone.append(p["name"])
+            if phones and len(gone) == len(phones):
+                away.append(("telefon " if len(gone) == 1 else "telefony ") + ", ".join(gone) + " poza siecią")
+            for d in parse_devices(self.cfg.get("devices")):
+                w = self.power_of(d["id"])
+                if w is not None and w > d["watts"]:
+                    home.append(f"{self.names(d['id'])} pobiera {round(w)} W")
+            if self.cfg.get("lights"):
+                lit = self.lights_on()
+                if lit:
+                    home.append("zapalone: " + ", ".join(lit[:3]))
+            rule = in_schedule(datetime.fromtimestamp(now), self.schedule())
+            if rule:
+                away.append("harmonogram " + schedule_text(rule))
+            st = {"configured": True, "home": bool(home) or not away, "reasons": home, "away_reasons": away}
+        if st["home"] != self.state.get("home"):
+            self.changed_at = now
+        st["since"] = int(self.changed_at)
+        self.state = st
+        return st
+
+
+def _ago(sec: float) -> str:
+    sec = max(0, int(sec))
+    return "przed chwilą" if sec < 90 else f"{sec // 60} min temu"

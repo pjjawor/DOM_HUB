@@ -5,7 +5,8 @@ KIOSK_ENV="${KIOSK_ENV:-/etc/domhub/kiosk.env}"
 # shellcheck disable=SC1090
 [ -f "$KIOSK_ENV" ] && . "$KIOSK_ENV"
 
-xset s off; xset s noblank; xset -dpms     # wygaszaniem steruje panel (podswietlenie)
+# wygaszaniem steruje panel/usluga (podswietlenie + xset dpms force off); X sam nie wygasza nigdy
+xset s off; xset s noblank; xset dpms 0 0 0; xset -dpms
 
 OUT="$(xrandr | awk '/ connected/{print $1; exit}')"
 if [ -n "$OUT" ]; then

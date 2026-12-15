@@ -15,6 +15,19 @@ try: print(json.dumps(json.loads(raw), ensure_ascii=False))
 except Exception: print(raw or "Usluga nie odpowiada")'
 }
 json_text() { "$PY" -c 'import json,sys; print(json.dumps({"text": sys.argv[1], "speak": sys.argv[2]=="1"}))' "$1" "$2"; }
+# stan polaczenia z chmura i aplikacja Tuya (diag, tuya-status)
+tuya_status() {
+  curl -s -m 10 "$API/api/tuya/cloud" | "$PY" -c '
+import json,sys
+try: r=json.load(sys.stdin)
+except Exception: print("Usluga nie odpowiada"); sys.exit(0)
+print("Sejf:", ("zalozony, region %s, %s" % (r["region"], r["saved_at"])) if r.get("configured") else "nie zalozony")
+a=r.get("app") or {}
+print("Aplikacja Tuya (kod QR):", ("POLACZONA, konto %s, od %s, automatyczne dodawanie %s" % (a.get("user") or "?", a.get("since") or "?", "wlaczone" if a.get("auto") else "wylaczone")) if a.get("logged") else ("czeka na zeskanowanie kodu" if a.get("pending") else "niepolaczona"))
+ls=r.get("last_sync") or {}
+print("Ostatnie szukanie:", ls.get("at") or "jeszcze nie", "| dodano:", ", ".join(ls.get("added") or []) or "-")
+if r.get("key_errors"): print("ZLY KLUCZ (Err 914):", ", ".join(r["key_errors"]))'
+}
 sec() { echo; echo "===== $* ====="; }
 # wynik operacji na sejfie / szukania urzadzen Tuya - czytelnie, bez kluczy
 tuya_out() {
@@ -74,6 +87,7 @@ hubctl - DomHub
     hubctl logs [-f]         logi uslugi (-f = na zywo)
     hubctl diag              pelna diagnostyka do wklejenia (klucze sa ukryte)
     hubctl restart           restart uslugi
+    hubctl screen-on         wlacz ekran, gdy zostal ciemny (panel reaguje, obraz nie)
     hubctl kiosk-restart     restart ekranu (X + Chromium)
 
   Aktualizacja
@@ -98,6 +112,7 @@ hubctl - DomHub
     hubctl keys-restore      przywroc devices.json z najnowszej kopii w KLUCZE (np. po reinstalacji)
     hubctl keys-status       stan kopii kluczy
     hubctl tuya-cloud-setup  sejf z danymi chmury Tuya (Access ID/Secret) zaszyfrowany Twoim haslem (lub w panelu)
+    hubctl tuya-status       czy DomHub jest polaczony z aplikacja Tuya (kod QR) i co ostatnio dodal
     hubctl tuya-sync         szukaj nowych urzadzen w chmurze Tuya i w sieci (pyta o haslo sejfu; lub w panelu)
     hubctl devices           lista urzadzen widzianych przez panel
     hubctl reload            ponowne wczytanie devices.json
@@ -157,6 +172,11 @@ print("IP:", s["ip"])' ;;
   restart) systemctl --user restart domhub.service && echo "Usluga zrestartowana" ;;
   stop)    systemctl --user stop domhub.service ;;
   start)   systemctl --user start domhub.service ;;
+  screen-on)
+    # ratunek, gdy ekran zostal ciemny: wlacz wyswietlacz (DPMS), podswietlenie wraca przez usluge
+    DISPLAY="${DISPLAY:-:0}" xset dpms force on 2>/dev/null; DISPLAY="${DISPLAY:-:0}" xset -dpms 2>/dev/null
+    post /api/screen '{"action":"wake"}' >/dev/null
+    echo "Ekran wlaczony. Jesli dalej czarny: hubctl kiosk-restart" ;;
   kiosk-restart)
     pkill -u "$(id -u)" -x Xorg && echo "Ekran uruchomi sie ponownie za kilka sekund" \
       || echo "X nie dziala. Sprawdz: cat ~/.local/share/domhub-x.log" ;;
@@ -326,6 +346,7 @@ PYEOF2
     cat /var/lib/domhub/update.status 2>/dev/null; echo ;;
   version) cat /opt/domhub/VERSION 2>/dev/null || echo "nieznana (instalacja spoza GitHuba)" ;;
   tuya-scan) cd /etc/domhub && "$PY" -m tinytuya scan ;;
+  tuya-status) tuya_status ;;
   devices)
     curl -s -m 5 "$API/api/state" | "$PY" -c '
 import json,sys
@@ -427,14 +448,7 @@ except Exception as e: print("brak odpowiedzi uslugi:", e)'
       sec "Grupy"; id
       sec "kiosk.env"; cat /etc/domhub/kiosk.env 2>&1
       sec "Kopia kluczy"; "$PY" /opt/domhub/app/keysync.py status 2>&1 | sed -E 's/(urzadzenia: ).*/\1(ukryte)/'
-      sec "Sejf chmury Tuya"; curl -s -m 10 "$API/api/tuya/cloud" | "$PY" -c '
-import json,sys
-try: r=json.load(sys.stdin)
-except Exception: print("Usluga nie odpowiada"); sys.exit(0)
-print("Sejf:", ("zalozony, region %s, %s" % (r["region"], r["saved_at"])) if r.get("configured") else "nie zalozony")
-ls=r.get("last_sync") or {}
-print("Ostatnie szukanie:", ls.get("at") or "jeszcze nie", "| dodano:", ", ".join(ls.get("added") or []) or "-")
-if r.get("key_errors"): print("ZLY KLUCZ (Err 914):", ", ".join(r["key_errors"]))'
+      sec "Sejf chmury Tuya"; tuya_status
       sec "config.toml (klucze ukryte)"; sed -E -e 's/^(\s*[a-z_]*(api_key|password_hash)\s*=\s*").+(")/\1***\3/' -e 's/^(\s*secret\s*=\s*").+(")/\1***\2/' -e 's#^(\s*url\s*=\s*").+(")#\1***\2#' \
         -e 's/^(\s*sheet_secret\s*=\s*").+(")/\1***\2/' -e 's#^(\s*sheet_url\s*=\s*").+(")#\1***\2#' "$CFG" 2>&1
       sec "devices.json (klucze ukryte)"; "$PY" -c '

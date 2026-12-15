@@ -270,6 +270,7 @@ async def main():
 
         # wygaszacz przez saver_minutes, potem ekran calkowicie wylaczony (DPMS na atrapie), dotyk budzi
         sc["saver_minutes"] = 0.03                     # ok. 1,8 s
+        sc["off_method"] = "display_off"
         await h.broadcast(); await pg.wait_for_timeout(300)
         h.xset_calls.clear()
         await pg.evaluate("sleep()")

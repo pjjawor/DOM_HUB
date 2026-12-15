@@ -27,7 +27,7 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 
 ### Zrobione, ale nieprzetestowane na prawdziwym sprzęcie
 
-- Wyłączanie wyświetlacza przez `xset dpms force off` na Yoga 11e (czy dotyk budzi ekran, czy podświetlenie wraca) i pobór prądu w obu trybach.
+- Wyłączanie wyświetlacza przez `xset dpms force off` na Yoga 11e: **obraz nie wrócił po dotyku** (2026-12-15), domyślnie wyłączone; pobór prądu w obu trybach.
 - Wykrywanie telefonu w Wi-Fi na prawdziwej sieci (Android/iPhone w uśpieniu, adres prywatny), lista urządzeń w sieci i „To jest mój telefon” z telefonu.
 - Nowe kanały wiadomości na Chromebooku i filtr przykrych wiadomości na prawdziwych nagłówkach.
 
@@ -144,6 +144,7 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
   - wyłączony ekran nie przewija slajdów i nie rysuje zegara.
 - **Obecność w domu** (`app/presence.py`, ⚙ → Obecność w domu): telefon w domowym Wi-Fi (tablica ARP, bez roota i bez aplikacji na telefonie), dotyk panelu i głos, wybrane urządzenia z poborem ponad próg (np. komputer), opcjonalnie zapalone światło, harmonogram „zwykle mnie nie ma”. Gdy nikogo nie ma: ekran wyłączony od razu, bez wygaszacza. Powrót: wygaszacz, panel albo dalej ciemno. Telefon wybiera się z listy urządzeń w sieci albo przyciskiem „To jest mój telefon” na telefonie.
 - **Wiadomości nie tylko przykre:** domyślnie także nowinki technologiczne (Spider's Web, GeekWeek, CHIP; w katalogu też AntyWeb, Telepolis, benchmark.pl, Sekurak, Nauka w Polsce, Urania). Zapisane wcześniej źródła dostają je raz, potem decyduje wybór w panelu. Grupy idą na zmianę (Poznań, technologie). Filtr przykrych wiadomości (wypadki, przestępstwa, tragedie, wojny) domyślnie włączony, z własnymi słowami.
+- **Poprawka tego samego dnia:** na Chromebooku po wyłączeniu wyświetlacza przez DPMS obraz nie wrócił po dotyku (panel reagował, ekran czarny). Domyślnie znowu tylko podświetlenie na 0; wyłączony wyświetlacz to opcja „eksperymentalnie”, po włączeniu jasność ustawiana ponownie. Ratunek: `hubctl screen-on`. Przyczyna do ustalenia (`xset q`, jasność w `/sys/class/backlight`).
 - Testy: `tests/test_presence.py` (82 sprawdzenia), przeglądarka +15. Testy nie gaszą prawdziwego ekranu ani nie szturchają sieci (atrapy w `panel_demo`).
 
 ## Następne (propozycja kolejności)

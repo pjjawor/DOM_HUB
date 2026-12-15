@@ -47,7 +47,9 @@
 - Wygaszacz liczy od ostatniego dotyku (S.lastInput), nie od aktualizacji stanu. Noc: usluga (Hub.screen_loop, screen_dim)
   gasi ekran i przelacza jasnosc dzien/noc bez dotyku.
 - Ekran: dotyk -> panel; po idle_seconds wygaszacz (sleep, /api/screen dim); po saver_minutes goDark() (/api/screen sleep):
-  podswietlenie 0 + `xset dpms force off` (Hub.display_power, off_method "dpms"; "backlight" = samo podswietlenie).
+  podswietlenie 0; off_method "display_off" (eksperymentalnie) dodatkowo `xset dpms force off` (Hub.display_power).
+  Domyslnie "backlight": na Yoga 11e po DPMS obraz nie wrocil po dotyku (2026-12-15). Stare "dpms" = backlight.
+  Ratunek przez SSH: hubctl screen-on.
   Wlaczenie: `xset dpms force on` i `xset -dpms` (force off wlacza DPMS z domyslnymi 600 s). Kiosk startuje z `xset dpms 0 0 0`.
   S.dark = wylaczony do dotyku: zmiana nocy/dnia go nie budzi. Testy: xset i podswietlenie na atrapie w panel_demo
   (h.xset_calls), bo aktualizacja z panelu uruchamia testy na prawdziwym Chromebooku.

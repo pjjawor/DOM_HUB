@@ -14,7 +14,7 @@ brightness_night = 15       # jasnosc w nocy, procent
 night_start = "22:30"
 night_end = "06:30"
 saver_minutes = 10          # po tylu minutach wygaszacza ekran wylacza sie calkowicie (0 = wygaszacz do dotyku)
-off_method = "dpms"         # dpms = wylaczony wyswietlacz (najmniej pradu) | backlight = tylko podswietlenie 0
+off_method = "backlight"    # backlight = podswietlenie 0 | display_off = wylaczony wyswietlacz (eksperymentalnie)
 away_off = true             # nikogo nie ma w domu ([presence]) -> ekran wylaczony, bez wygaszacza
 arrive = "saver"            # powrot do domu: saver (wygaszacz) | panel | dark (czeka na dotyk)
 

@@ -56,7 +56,9 @@ DEFAULTS = {
                "saver_mochi_every": 5, "saver_mochi_topics": ["pogoda", "godzina", "ciekawostka", "prad"],
                # po ilu minutach wygaszacza ekran gasnie calkowicie (0 = wygaszacz do dotkniecia)
                "saver_minutes": 10,
-               "off_method": "dpms",       # dpms = wyswietlacz wylaczony (xset) | backlight = tylko podswietlenie 0
+               # backlight = podswietlenie 0 (sprawdzone) | display_off = wylaczony wyswietlacz (xset dpms, eksperymentalnie:
+               # na Yoga 11e 2026-12-15 obraz nie wrocil po dotyku). Stara wartosc "dpms" = backlight.
+               "off_method": "backlight",
                "away_off": True,           # nikogo nie ma w domu (presence) -> ekran wylaczony
                "arrive": "saver"},         # powrot do domu: saver | panel | dark
     "sound": {"volume": 60, "timer": True, "notify": False, "voice": True,
@@ -623,8 +625,11 @@ class Backlight:
                 self.dir = None
         self.asleep = False
         self.mode = "on"          # on | dim (wygaszacz) | off
+        self.last_pct = 0
 
     def set_percent(self, pct: int):
+        if pct > 0:
+            self.last_pct = pct
         if not self.dir or not self.max:
             return
         value = 0 if pct <= 0 else max(1, round(self.max * pct / 100))
@@ -763,7 +768,7 @@ SETTINGS_SCREEN = {"idle_seconds": (0, 3600), "brightness_day": (5, 100), "brigh
                    "saver_brightness": (0, 100), "saver_seconds": (5, 120), "saver_weather_every": (0, 30),
                    "saver_energy_every": (0, 30), "saver_clock_size": (60, 320), "saver_mochi_every": (0, 30),
                    "saver_minutes": (0, 240)}
-OFF_METHODS = ("dpms", "backlight")
+OFF_METHODS = ("backlight", "display_off")
 ARRIVE = ("saver", "panel", "dark")
 SAVERS = ("news", "clock", "mochi", "off")
 CLOCK_STYLES = ("bold", "pixel", "thin", "digital", "analog")
@@ -1304,6 +1309,7 @@ class Hub:
             elif k == "saver_mochi_topics":
                 new[k] = [x for x in MOCHI_TOPICS if x in (v or [])]
             elif k == "off_method":
+                v = "backlight" if v == "dpms" else v
                 if v not in OFF_METHODS:
                     raise ValueError("off_method: " + " | ".join(OFF_METHODS))
                 new[k] = v
@@ -1365,7 +1371,7 @@ class Hub:
             # "force on" i znow "-dpms": force off wlacza DPMS, a z nim domyslne 10-minutowe wygaszanie X
             args = [["dpms", "force", "on"], ["-dpms"]]
         else:
-            if self._dpms_off or self.cfg["screen"].get("off_method", "dpms") != "dpms":
+            if self._dpms_off or self.cfg["screen"].get("off_method", "backlight") != "display_off":
                 return
             self._dpms_off = True
             args = [["dpms", "force", "off"]]
@@ -1387,6 +1393,13 @@ class Hub:
                     log.warning("xset %s: %s", " ".join(args), err.decode("utf-8", "replace").strip()[:200])
             except Exception as exc:  # noqa: BLE001
                 log.warning("xset %s: %s", " ".join(args), exc)
+        if calls and calls[0][-1] == "on" and self.backlight.mode != "off":
+            # jasnosc ustawiona przy wylaczonym panelu sterownik moze zgubic: ustaw jeszcze raz po wlaczeniu
+            for _ in range(2):
+                await asyncio.sleep(0.5)
+                if self.backlight.mode == "off":
+                    break
+                self.backlight.set_percent(self.backlight.last_pct or 50)
 
     def screen_dim(self):
         """Wygaszacz z zegarem/wiadomosciami: przyciemnij zamiast wylaczac (w nocy wylacz, jesli tak ustawiono)."""
@@ -2521,7 +2534,10 @@ def make_app(hub: Hub) -> web.Application:
         if res and res.get("state") in ("ok", "expired"):
             hub.kiosk_qr = None
         if res and res.get("state") == "ok":
-            await hub.broadcast()           # tuya_auto w stanie panelu, kod QR znika z ekranu
+            a = hub.tuya.app.status()
+            # wyrazne potwierdzenie na ekranie DomHuba i na telefonie (wczesniej znikal tylko kod QR)
+            await hub.notify("✅ Połączono z aplikacją Tuya" + (f" ({a['user']})" if a.get("user") else "") +
+                             (". Nowe urządzenia z aplikacji dodadzą się same." if a.get("auto") else "."))
         elif res and res.get("state") == "expired":
             await hub.broadcast()
         return err or web.json_response(res)

@@ -862,6 +862,12 @@ async def main():
         await ph.wait_for_function("window.__said.length >= 2", timeout=10000)
         ok(json.loads(sent[-1][1])["text"] == "która godzina?" and "Jest" in await ph.inner_text("#mb-reply"), "wolanie uciete z wpisanego pytania")
 
+        ok(await ph.evaluate("mbPrefs().stt") == "gemini" and await ph.evaluate("$('mb-stt').value") == "gemini",
+           "telefon: domyslnie DomHub + Gemini")
+        hlp = await ph.evaluate("document.querySelector('#mb-stt-h').textContent")
+        ok("jednym tchem" in hlp or "klucza Gemini" in hlp, ("opis trybu Gemini", hlp))
+        await ph.evaluate("(() => { const el = $('mb-stt'); el.value = 'google'; el.dispatchEvent(new Event('change', {bubbles: true})); })()")
+        ok(await ph.evaluate("mbPrefs().stt") == "google", "przelaczenie na Google")     # ponizej testy trybu Google
         # mikrofon: najpierw samo "emoji" (= Hej Mochi), przerwa, potem pytanie - telefon czeka na pytanie
         await ph.wait_for_function("document.querySelector('#mb-ask').dataset.v === 'idle'")
         await ph.evaluate("window.__srScript = [{r: [['emoji', true]]}, {r: [], e: 'no-speech'}, {r: [['ile prądu', false], ['zużyłem dzisiaj', true]]}]")

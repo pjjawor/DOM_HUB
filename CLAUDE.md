@@ -10,7 +10,7 @@
 - Dziennik projektu w repo: docs/ROADMAP.md (stan, zrobione wedlug dni, co czeka na Piotra, co nieprzetestowane, co dalej).
   Po kazdej wiekszej zmianie dopisz ja tam w tym samym commicie i zaktualizuj sekcje "Stan na ...". Bez danych osobowych.
 - Zasady: Chromebook mierzy (parametry fizyczne), arkusz Google interpretuje (zlotowki). Bez dodatkowego serwera.
-- Przed commitem: python -I tests/test_energy.py && python -I tests/test_hub.py && python -I tests/test_devices_sp6.py && python -I tests/test_panel.py && python -I tests/test_assistant.py && python -I tests/test_remote.py && python -I tests/test_tuya_cloud.py && python -I tests/test_tuya_app.py && python -I tests/test_voice.py && python -I tests/test_discovery.py && python -I tests/test_kiosk.py && python -I tests/test_extras.py && python -I tests/test_estimates.py && python -I tests/test_presence.py && python -I tests/test_commands.py && python -I tests/test_panel_ui.py && sudo python3 -I tests/test_update_runner.py ; bash -n na skryptach.
+- Przed commitem: python -I tests/test_energy.py && python -I tests/test_hub.py && python -I tests/test_devices_sp6.py && python -I tests/test_panel.py && python -I tests/test_assistant.py && python -I tests/test_remote.py && python -I tests/test_tuya_cloud.py && python -I tests/test_tuya_app.py && python -I tests/test_voice.py && python -I tests/test_discovery.py && python -I tests/test_kiosk.py && python -I tests/test_extras.py && python -I tests/test_estimates.py && python -I tests/test_presence.py && python -I tests/test_commands.py && python -I tests/test_stt.py && python -I tests/test_panel_ui.py && sudo python3 -I tests/test_update_runner.py ; bash -n na skryptach.
   Te same testy uruchamia GitHub Actions (.github/workflows/testy.yml) przy kazdym pushu.
   Aktualizacja z panelu uruchamia je NA CHROMEBOOKU (update-runner.sh), wiec test nie moze czytac prawdziwych sciezek
   (/var/lib/domhub, /etc/domhub, modele Vosk/Piper): kazda sciezka z DEFAULTS uzyta w tescie musi byc podmieniona
@@ -104,6 +104,16 @@
 - Szybkie komendy (⚙ -> Komendy, telefon: karta "Komendy"): stala lista QUICK_COMMANDS w hub.py (polecenia jako lista
   argumentow, bez powloki), /api/commands i /api/commands/run; zdalnie tylko po zalogowaniu. Jedna naraz, limit 120 s,
   bez ANSI. Restart uslugi: najpierw odpowiedz, potem systemctl --user restart (w tescie atrapa "true").
-- Glos: po slowie budzacym pytanie rozpoznawane od ~2 s PRZED wykryciem (PRE_SECONDS; dom: bufor blokow, telefon:
-  StreamWake.recent), slowo budzace odcinane z tekstu (speech.cut_wake). Dawniej sleep 0,25 s + oproznienie kolejki
-  ucinaly poczatek pytania ("Hej Mochi, jakie jest zuzycie" -> "zuzycie").
+- Glos, pytanie po slowie budzacym (dom i telefon w trybie DomHub/Gemini): speech.Utterance zbiera tekst Vosk i nagranie.
+  Poczatek: dzwiek sprzed wykrycia (PRE_SECONDS 2 s; PRE_FINAL_SECONDS 6 s, gdy slowo budzace potwierdzil wynik koncowy,
+  czyli po calym zdaniu). Koniec: wynik Vosk + GRACE 0,7 s ciszy (pauza w zdaniu laczy czesci), termin przesuwa sie,
+  dopoki ktos mowi (najwyzej 20 s). Tekst: wake.cut_through ucina wszystko do ostatniego jednoznacznego wolania
+  (rozmowa/telewizor przed "Hej Mochi"). Dawniej sleep 0,25 s + oproznienie kolejki ucinaly poczatek pytania.
+- Gemini do mowy (app/transcribe.py, [voice] stt auto|gemini|vosk): nagranie WAV 16 kHz -> generateContent (inline_data,
+  thinkingLevel minimal; gdy model go nie zna - ponowienie bez i zapamietanie). Zawsze zapas Vosk: brak klucza, internetu,
+  limit (przerwa 2 min), zly klucz (10 min), za dlugo (stt_timeout, przerwa 30 s), za dlugi tekst. Pusto z Gemini przy
+  1-2 slowach z Vosk = szum (pusty wynik). Telefon: /ws/wake?stt=gemini (domyslne w telefonie, raz przeniesione z
+  "google", bo Google w przegladarce gubi poczatek pytania), {"ev":"text","via":"gemini"|"vosk"}. Dom: Hub.voice_event
+  bierze listener.last_pcm. Status: /api/voice -> stt, hubctl diag "Rozpoznawanie mowy". Test: tests/test_stt.py.
+- Asystent [assistant] route: local_first (parser lokalny, reszta model) | llm_only (wszystko model: Hub.llm_first;
+  LLM.last_failed -> polecenie lokalnie, gdy model nie odpowiada). UI: ⚙ -> Asystent -> "Kto odpowiada".

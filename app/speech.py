@@ -166,12 +166,79 @@ class WakeGate:
         self.streak = 0
 
 
-PRE_SECONDS = 2.0   # tyle dzwieku sprzed wykrycia slowa budzacego trafia do rozpoznawania pytania
+MAX_CMD_BYTES = 20 * RATE * 2     # najwyzej 20 s nagrania pytania (dla Gemini)
+PRE_SECONDS = 2.0
+# Przy nizszej czulosci slowo budzace potwierdza dopiero wynik koncowy Vosk, czyli PO calej wypowiedzi
+# ("Hej Mochi, jakie jest teraz zuzycie" + cisza). Wtedy bierzemy dluzszy kawalek sprzed wykrycia.
+PRE_FINAL_SECONDS = 6.0   # tyle dzwieku sprzed wykrycia slowa budzacego trafia do rozpoznawania pytania
 
 
 def cut_wake(text: str, built: dict) -> str:
-    """Tekst pytania bez slowa budzacego na poczatku ("hej moczy jakie jest zuzycie" -> "jakie jest zuzycie")."""
-    return wakewords.strip_wake(text, list((built or {}).get("map", {}).keys()))
+    """Tekst pytania bez slowa budzacego ("hej moczy jakie jest zuzycie" -> "jakie jest zuzycie") i bez tego, co
+    padlo przed nim (nagranie zaczyna sie ~2 s przed wykryciem, moze objac koniec innej rozmowy)."""
+    return wakewords.cut_through(text, list((built or {}).get("map", {}).keys()))
+
+
+class Utterance:
+    """Jedno pytanie po slowie budzacym (dom i telefon): tekst z Vosk, nagranie dla Gemini i koniec wypowiedzi.
+
+    Zabezpieczenia na naturalna mowe:
+    - poczatek: najpierw dzwiek sprzed wykrycia slowa budzacego (pre), "Hej Mochi, jakie..." jednym tchem;
+    - samo "Hej Mochi" i pauza: czeka na pytanie (do `seconds`);
+    - pauza w srodku zdania ("jakie jest... teraz zuzycie"): Vosk konczy zdanie po krotkiej ciszy, wiec po jego
+      wyniku czekamy jeszcze GRACE s - jesli mowa wraca, laczymy obie czesci;
+    - dlugie pytanie: termin przesuwa sie, dopoki ktos mowi (najwyzej MAX_SECONDS od poczatku).
+    """
+    GRACE = 0.7
+    MAX_SECONDS = 20.0
+    TAIL = 2.5           # po ostatnim slyszanym slowie jeszcze tyle czekamy na reszte
+
+    def __init__(self, rec, built: dict, seconds: float, pre=(), clock=time.monotonic):
+        self.rec, self.built, self.clock = rec, built, clock
+        self.t0 = clock()
+        self.deadline = self.t0 + seconds
+        self.text = ""
+        self.end_at = None
+        self.pcm = bytearray()
+        for chunk in pre:
+            self._accept(chunk)
+        if cut_wake(self.text, built):           # cale pytanie bylo juz w dzwieku sprzed wykrycia
+            self.end_at = clock() + self.GRACE
+
+    def _accept(self, pcm: bytes) -> tuple[bool, str]:
+        if len(self.pcm) < MAX_CMD_BYTES:
+            self.pcm.extend(pcm)
+        if self.rec.AcceptWaveform(pcm):
+            t = json.loads(self.rec.Result()).get("text", "")
+            if t:
+                self.text = (self.text + " " + t).strip()
+            return True, ""
+        return False, json.loads(self.rec.PartialResult()).get("partial", "")
+
+    def feed(self, pcm: bytes) -> tuple[bool, str]:
+        """(koniec?, podglad). Po koncu: result() daje tekst, audio() nagranie."""
+        now = self.clock()
+        final, partial = self._accept(pcm)
+        if final:
+            if cut_wake(self.text, self.built):
+                self.end_at = now + self.GRACE
+        elif partial and now <= self.deadline:  # po terminie juz nie przedluzamy (np. telewizor w tle)
+            self.end_at = None                   # mowa trwa (takze po pauzie w zdaniu)
+            self.deadline = min(self.t0 + self.MAX_SECONDS, max(self.deadline, now + self.TAIL))
+        if self.end_at is not None and now >= self.end_at:
+            return True, ""
+        if now > self.deadline:
+            t = json.loads(self.rec.FinalResult()).get("text", "")
+            if t:
+                self.text = (self.text + " " + t).strip()
+            return True, ""
+        return False, cut_wake((self.text + " " + partial).strip(), self.built)
+
+    def result(self) -> str:
+        return cut_wake(self.text, self.built)
+
+    def audio(self) -> bytes:
+        return bytes(self.pcm)
 
 
 class StreamWake:
@@ -187,15 +254,15 @@ class StreamWake:
         self.gate = WakeGate(level)
         self.built = built
         self.rec = vosk.KaldiRecognizer(model, RATE, json.dumps(built["grammar"], ensure_ascii=False))
-        self.cmd = None
-        self.deadline = 0.0
+        self.cmd: Utterance | None = None
+        self.last_audio = b""
         self.recent: deque[bytes] = deque()
         self.recent_bytes = 0
 
     def _remember(self, pcm: bytes):
         self.recent.append(pcm)
         self.recent_bytes += len(pcm)
-        while self.recent and self.recent_bytes - len(self.recent[0]) >= int(PRE_SECONDS * RATE * 2):
+        while self.recent and self.recent_bytes - len(self.recent[0]) >= int(PRE_FINAL_SECONDS * RATE * 2):
             self.recent_bytes -= len(self.recent.popleft())
 
     def feed(self, pcm: bytes) -> str | None:
@@ -206,6 +273,7 @@ class StreamWake:
         hit = wakewords.match(heard, self.map) if heard else None
         if self.gate.check(bool(hit), final):
             self.rec.Reset()
+            self.wake_final = bool(final)
             return hit
         return None
 
@@ -214,38 +282,41 @@ class StreamWake:
         self.gate.reset()
         self.cmd = None
 
+    def take_audio(self) -> bytes:
+        """Nagranie ostatniego pytania (od ~2 s przed slowem budzacym do konca wypowiedzi)."""
+        out, self.last_audio = self.last_audio, b""
+        return out
+
     def listen(self, seconds: float = 7.0, pre: bool = False):
-        """Od teraz rozpoznawaj pytanie (dowolne slowa), najwyzej przez `seconds` bez wyniku.
-        pre=True (zaraz po slowie budzacym): najpierw ostatnie ~2 s dzwieku, zeby "Hej Mochi, jakie jest zuzycie"
-        powiedziane jednym tchem nie tracilo poczatku pytania (slowo budzace jest potem odcinane z tekstu)."""
-        self.cmd = self._vosk.KaldiRecognizer(self.model, RATE)
-        self.deadline = time.monotonic() + seconds
-        self.pending = ""
+        """Od teraz rozpoznawaj pytanie (dowolne slowa). pre=True (zaraz po slowie budzacym): najpierw ostatnie
+        ~2 s dzwieku, zeby pytanie jednym tchem po "Hej Mochi" nie tracilo poczatku."""
+        chunks = []
         if pre:
-            for chunk in list(self.recent):
-                if self.cmd.AcceptWaveform(chunk):
-                    self.pending = (self.pending + " " + json.loads(self.cmd.Result()).get("text", "")).strip()
+            need = int((PRE_FINAL_SECONDS if getattr(self, "wake_final", False) else PRE_SECONDS) * RATE * 2)
+            for c in reversed(self.recent):
+                if need <= 0:
+                    break
+                chunks.insert(0, c)
+                need -= len(c)
         self.recent.clear()
         self.recent_bytes = 0
+        self.cmd = Utterance(self._vosk.KaldiRecognizer(self.model, RATE), self.built, seconds, chunks)
+        self.last_audio = b""
+
+    @property
+    def pending(self) -> str:
+        return self.cmd.text if isinstance(self.cmd, Utterance) else ""
 
     def feed_command(self, pcm: bytes) -> tuple[str | None, str]:
-        """(tekst pytania albo None, gdy jeszcze trwa; tekst czesciowy do podgladu). Jak nasluch w domu:
-        cisza bez slow nie konczy sluchania przed czasem."""
+        """(tekst pytania albo None, gdy jeszcze trwa; tekst czesciowy do podgladu)."""
         if self.cmd is None:
             return "", ""
-        pending = getattr(self, "pending", "")
-        if self.cmd.AcceptWaveform(pcm):
-            text = cut_wake((pending + " " + json.loads(self.cmd.Result()).get("text", "")).strip(), self.built)
-            if text or time.monotonic() > self.deadline:      # samo "hej mochi" + pauza: sluchaj dalej
-                self.cmd, self.pending = None, ""
-                return text, ""
-            self.pending = ""
-            return None, ""
-        if time.monotonic() > self.deadline:
-            text = cut_wake((pending + " " + json.loads(self.cmd.FinalResult()).get("text", "")).strip(), self.built)
-            self.cmd, self.pending = None, ""
-            return text, ""
-        return None, cut_wake((pending + " " + json.loads(self.cmd.PartialResult()).get("partial", "")).strip(), self.built)
+        done, preview = self.cmd.feed(pcm)
+        if not done:
+            return None, preview
+        text, self.last_audio = self.cmd.result(), self.cmd.audio()
+        self.cmd = None
+        return text, ""
 
 
 class VoiceListener(threading.Thread):
@@ -260,6 +331,7 @@ class VoiceListener(threading.Thread):
         self.problem = ""
         self.report: dict = {"active": {}, "missing": [], "device": ""}
         self.allow_wake = lambda: True   # Hub.claim_wake: czy inne urzadzenie (telefon) juz nie odpowiada
+        self.last_pcm = b""        # nagranie ostatniego pytania (Hub wysyla je do Gemini, Vosk to zapas)
         self.model = None          # zaladowany model Vosk - korzysta z niego tez nasluch z telefonu (StreamWake)
         self.built: dict = {}
         self._halt = threading.Event()
@@ -324,8 +396,8 @@ class VoiceListener(threading.Thread):
             log.info("Nasluch aktywny (%s), slowa budzace: %s", self.report["device"],
                      ", ".join(f"{k} = {'/'.join(v)}" for k, v in built["active"].items()) or "brak (tylko przycisk)")
             self.callback("ready")
-            cmd, deadline, pending = None, 0.0, ""
-            recent: deque[bytes] = deque(maxlen=max(1, int(PRE_SECONDS * RATE / 4000)))   # bloki po 0,25 s
+            utt: Utterance | None = None
+            recent: deque[bytes] = deque(maxlen=max(1, int(PRE_FINAL_SECONDS * RATE / 4000)))   # bloki po 0,25 s
             while not self._halt.is_set():
                 try:
                     data = audio.get(timeout=1)
@@ -333,7 +405,7 @@ class VoiceListener(threading.Thread):
                     continue
                 if self.muted:
                     continue
-                if cmd is None:
+                if utt is None:
                     recent.append(data)
                     final = wake.AcceptWaveform(data)
                     if final:
@@ -352,26 +424,14 @@ class VoiceListener(threading.Thread):
                         self.callback("wake")
                         # Dawniej: 0,25 s przerwy i wyrzucenie dzwieku z kolejki (zeby nie nagrac sygnalu). Przy
                         # "Hej Mochi, jakie jest zuzycie" jednym tchem ginal wtedy poczatek pytania i zostawalo samo
-                        # "zuzycie". Teraz pytanie rozpoznaje sie od ~2 s przed wykryciem slowa budzacego (z kolejki
-                        # nic nie ginie), a slowo budzace jest odcinane z tekstu (cut_wake).
-                        cmd = vosk.KaldiRecognizer(model, RATE)
-                        pending = ""
-                        if not ptt:
-                            for chunk in list(recent):
-                                if cmd.AcceptWaveform(chunk):
-                                    pending = (pending + " " + json.loads(cmd.Result()).get("text", "")).strip()
+                        # "zuzycie". Teraz pytanie zaczyna sie ~2 s przed wykryciem slowa budzacego (Utterance).
+                        keep = int((PRE_FINAL_SECONDS if final else PRE_SECONDS) * RATE / 4000)
+                        utt = Utterance(vosk.KaldiRecognizer(model, RATE), built,
+                                        float(self.cfg.get("listen_seconds", 7)), [] if ptt else list(recent)[-keep:])
                         recent.clear()
-                        deadline = time.time() + float(self.cfg.get("listen_seconds", 7))
                 else:
-                    text = None
-                    if cmd.AcceptWaveform(data):
-                        text = cut_wake((pending + " " + json.loads(cmd.Result()).get("text", "")).strip(), built)
-                        pending = ""
-                        if not text and time.time() < deadline:
-                            text = None
-                            continue  # cisza albo samo "hej mochi" - sluchaj dalej
-                    elif time.time() > deadline:
-                        text = cut_wake((pending + " " + json.loads(cmd.FinalResult()).get("text", "")).strip(), built)
-                    if text is not None:
-                        cmd, pending = None, ""
+                    done, _ = utt.feed(data)
+                    if done:
+                        text, self.last_pcm = utt.result(), utt.audio()
+                        utt = None
                         self.callback("command", text)

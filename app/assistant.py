@@ -21,6 +21,7 @@ log = logging.getLogger("domhub.assistant")
 
 ASSISTANT_DEFAULTS = {
     "provider": "auto",            # auto | local | claude | gemini
+    "route": "local_first",        # local_first = proste polecenia lokalnie, reszta model | llm_only = wszystko model
     "claude_api_key": "",
     "claude_model": "claude-haiku-5-5",
     "claude_url": "https://api.anthropic.com/v1/messages",
@@ -240,6 +241,7 @@ class LLM:
         self.tools = tools_impl
         self.interim = interim       # async fn(text) - powiedz "chwileczke" przed wolnym narzedziem
         self.history: list = []
+        self.last_failed = False     # model nie odpowiedzial (internet, limit, klucz) - Hub uzywa wtedy polecen lokalnych
 
     def provider(self) -> str:
         p = self.cfg.get("provider", "auto")
@@ -250,11 +252,19 @@ class LLM:
         return p
 
     async def ask(self, text: str, context: str) -> str:
+        """Odpowiedz modelu. last_failed = True, gdy model nie odpowiedzial (internet, limit, klucz, blad)."""
+        self.last_failed = False
         prov = self.provider()
-        if prov == "claude" and self.cfg.get("claude_api_key"):
-            return await self._claude(text, context)
-        if prov == "gemini" and self.gemini.get("api_key"):
-            return await self._gemini(text, context)
+        try:
+            if prov == "claude" and self.cfg.get("claude_api_key"):
+                return await self._claude(text, context)
+            if prov == "gemini" and self.gemini.get("api_key"):
+                return await self._gemini(text, context)
+        except Exception as exc:  # noqa: BLE001  (brak internetu, zla odpowiedz)
+            log.error("Model %s: %s", prov, exc)
+            self.last_failed = True
+            return "Nie udało się połączyć z asystentem. Sprawdź internet."
+        self.last_failed = True
         return ""
 
     async def _tool(self, name: str, args: dict) -> dict:
@@ -285,15 +295,19 @@ class LLM:
                     status = r.status
             except Exception as exc:  # noqa: BLE001
                 log.error("Gemini: %s", exc)
+                self.last_failed = True
                 return "Nie udało się połączyć z Gemini. Sprawdź internet."
             if status == 429:
                 log.warning("Gemini 429: %s", raw[:300])
+                self.last_failed = True
                 return "Skończył się dzisiejszy darmowy limit Gemini. Proste polecenia dalej działają bez internetu."
             if status in (401, 403):
                 log.error("Gemini HTTP %s: %s", status, raw[:300])
+                self.last_failed = True
                 return "Gemini odrzuca klucz. Sprawdź go poleceniem hubctl gemini-key."
             if status != 200:
                 log.error("Gemini HTTP %s: %s", status, raw[:600])
+                self.last_failed = True
                 return "Gemini zwróciło błąd. Szczegóły są w logach."
             data = json.loads(raw)
             cand = (data.get("candidates") or [{}])[0]
@@ -335,6 +349,7 @@ class LLM:
                 raw = await r.text()
                 if r.status != 200:
                     log.error("Claude HTTP %s: %s", r.status, raw[:400])
+                    self.last_failed = True
                     return "Claude zwrócił błąd. Szczegóły są w logach."
             data = json.loads(raw)
             content = data.get("content", [])

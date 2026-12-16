@@ -169,6 +169,7 @@ sys.modules["vosk"], sys.modules["sounddevice"] = vosk_mod, sd_mod
 del sys.modules["speech"]                      # prawdziwy modul mowy zamiast atrapy z panel_demo
 import importlib  # noqa: E402
 speech = importlib.import_module("speech")
+speech.Utterance.GRACE = 0          # testy ponizej: wynik od razu po koncu zdania; zapas na pauze - osobny test
 events = []
 tmp = Path(panel_demo.tempfile.mkdtemp())
 lis = speech.VoiceListener({"model_dir": str(tmp), "wake_words": ["Hej Mocchi", "hej domu", "hej zzzq"],
@@ -250,6 +251,20 @@ lis3.stop()
 lis3.join(3)
 cmds3 = [t for e, t in events3 if e == "command"]
 ok(cmds3 and cmds3[0] == "jakie jest teraz zużycie", ("dom: poczatek pytania nie ginie", events3))
+
+print("dlugosc nagrania sprzed slowa budzacego zalezy od tego, kiedy je potwierdzono")
+SCRIPT.update(wake=[("p", "")] * 79 + [("p", "hej moczy")], cmd=[""] * 200)
+sw = speech.StreamWake(lis.model, lis.built, "high")
+res = [sw.feed(b"\0" * 3200) for _ in range(80)]          # 80 x 0,1 s
+ok(res[-1] == "hej mochi" and not sw.wake_final, "wykryte z wyniku czesciowego")
+sw.listen(5, pre=True)
+ok(len(sw.cmd.audio()) == 2 * 16000 * 2, ("czesciowy: 2 s sprzed", len(sw.cmd.audio())))
+SCRIPT.update(wake=[("p", "")] * 79 + ["hej moczy"], cmd=[""] * 200)
+sw = speech.StreamWake(lis.model, lis.built, "low")
+res = [sw.feed(b"\0" * 3200) for _ in range(80)]
+ok(res[-1] == "hej mochi" and sw.wake_final, "wykryte dopiero z wyniku koncowego (niska czulosc)")
+sw.listen(5, pre=True)
+ok(len(sw.cmd.audio()) == 6 * 16000 * 2, ("koncowy: 6 s sprzed, bo wynik przychodzi po calym zdaniu", len(sw.cmd.audio())))
 
 print("glosnik w domu milczy, gdy odpowiada telefon")
 events2 = []
@@ -366,7 +381,7 @@ async def api_test():
             await ws.send_bytes(b"\0" * 3200)
             ok(await ws.receive_json(timeout=5) == {"ev": "partial", "text": "ile prądu"}, "podglad pytania")
             await ws.send_bytes(b"\0" * 3200)
-            ok(await ws.receive_json(timeout=5) == {"ev": "text", "text": "ile prądu zużyłem"}, "cale pytanie")
+            ok(await ws.receive_json(timeout=5) == {"ev": "text", "text": "ile prądu zużyłem", "via": "vosk"}, "cale pytanie")
             SCRIPT.update(wake=["hej moczy"])
             await ws.send_bytes(b"\0" * 3200)
             await asyncio.sleep(0.3)
@@ -375,7 +390,7 @@ async def api_test():
             SCRIPT.update(cmd=["a jutro"])
             await ws.send_str(json.dumps({"op": "listen", "seconds": 8}))
             await ws.send_bytes(b"\0" * 3200)
-            ok(await ws.receive_json(timeout=5) == {"ev": "text", "text": "a jutro"}, "dalsza rozmowa bez 'Hej Mochi'")
+            ok(await ws.receive_json(timeout=5) == {"ev": "text", "text": "a jutro", "via": "vosk"}, "dalsza rozmowa bez 'Hej Mochi'")
         h._wake_claim = ("", 0.0)
         socks = [await cs.ws_connect(base + "/ws/wake") for _ in range(4)]
         msgs = [await w.receive_json(timeout=5) for w in socks]

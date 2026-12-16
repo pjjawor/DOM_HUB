@@ -1425,9 +1425,13 @@ async function openAssistant() {
     return '<button data-prov="' + k + '" class="' + (k === a.provider ? 'sel' : '') + '"><span class="e">' + e + '</span><span><b>' + esc(t) + '</b><span>' + esc(d) +
       (miss ? ' <i class="bad-t">Brak klucza.</i>' : '') + '</span></span></button>';
   }).join('') + '</div>';
+  h += '<h4 class="sub">Kto odpowiada</h4><div class="checks route-ch">' +
+    [['local_first', 'Najpierw lokalnie, reszta model', 'światła, zużycie, minutnik od razu i bez internetu; pozostałe pytania model'],
+      ['llm_only', 'Wszystko model (np. tylko Gemini)', 'najlepiej rozumie swobodne pytania; odpowiedź po 2–4 s; bez internetu działają polecenia lokalne']]
+      .map(([k, t, d]) => '<label class="route-opt"><input type="radio" name="as-route" value="' + k + '"' + ((a.route || 'local_first') === k ? ' checked' : '') + '><span><b>' + t + '</b><small>' + d + '</small></span></label>').join('') + '</div>';
   h += '<div class="info-box">Teraz działa: <b>' + esc({claude: 'Claude (' + (a.model || '') + ')', gemini: 'Gemini (' + (a.gemini_model || '') + ')', local: 'tylko lokalne polecenia'}[a.active] || a.active) + '</b>. ' +
     'Klucze wpisujesz raz przez SSH: <b>hubctl gemini-key</b> (aistudio.google.com) albo <b>hubctl assistant-key</b> (Claude). ' +
-    'Proste polecenia zawsze rozpoznaje Chromebook — do modelu trafia tylko to, czego nie zrozumiał.' +
+    ((a.route || 'local_first') === 'llm_only' ? 'Wszystko obsługuje model; gdy nie odpowiada (internet, limit), polecenia wykonuje Chromebook.' : 'Proste polecenia rozpoznaje Chromebook — do modelu trafia tylko to, czego nie zrozumiał.') +
     (a.active === 'gemini' ? '<br>Gemini za darmo: Google może wykorzystać treść rozmów do ulepszania modeli. Nie podawaj asystentowi haseł ani danych prywatnych.' : '') + '</div>';
   h += '<h4 class="sub">Działa bez internetu</h4><ul class="examples">' +
     ['zgaś światło w pokoju', 'ustaw ciepłe światło na 40 procent', 'włącz tryb film', 'wyłącz komputer', 'ile prądu zużyłem dzisiaj',
@@ -1444,7 +1448,8 @@ async function openAssistant() {
   }));
   $('as-voice').onclick = () => openVoice();
   $('as-save').onclick = async () => {
-    const r = await api('/api/settings', {assistant: {provider: prov}}, 'PUT');
+    const rt = document.querySelector('#modal [name=as-route]:checked');
+    const r = await api('/api/settings', {assistant: {provider: prov, route: rt ? rt.value : 'local_first'}}, 'PUT');
     toast(r.ok ? 'Zapisano' : 'Błąd: ' + (r.error || ''), r.ok ? '' : 'err');
     if (r.ok) { closeModal(); refresh(); }
   };
@@ -1548,7 +1553,16 @@ async function openVoice(msg) {
     '<label for="vo-sens">Czułość słowa budzącego</label><select id="vo-sens">' +
     [['high', 'Wysoka — reaguje najszybciej'], ['normal', 'Średnia — mniej fałszywych pobudek'], ['low', 'Niska — po słowie budzącym zrób krótką pauzę']]
       .map(([k, t]) => '<option value="' + k + '"' + ((v.wake_sensitivity || 'high') === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></div>';
-  h += '<div id="vo-test"></div><div class="info-box">Jak mówić: powiedz <b>„' + esc(prettyWake(words[0] || 'hej mochi')) + '”</b>, poczekaj na krótki sygnał i dopiero wtedy wydaj polecenie, np. „zgaś światło w pokoju”. ' +
+  const st = v.stt || {};
+  h += '<h4 class="sub">Rozpoznawanie pytania</h4><div class="form"><label for="vo-stt">Pytanie przepisuje</label><select id="vo-stt">' +
+    [['auto', 'Gemini, gdy jest klucz (polecane)'], ['gemini', 'Gemini'], ['vosk', 'tylko DomHub (Vosk), bez internetu']]
+      .map(([k, t]) => '<option value="' + k + '"' + ((st.mode || 'auto') === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>' +
+    '<div class="help">' + (st.key ? 'Gemini: ' + (st.gemini || 0) + ' pytań, Vosk zapasowo: ' + (st.vosk || 0) +
+      (st.last_ms ? ', ostatnio ' + (st.last_ms / 1000).toFixed(1) + ' s' : '') + (st.last_error ? ' · ostatni problem: ' + esc(st.last_error) : '') + '.'
+      : '⚠️ Brak klucza Gemini — wpisz go przez SSH: hubctl gemini-key. Do tego czasu rozpoznaje Vosk.') +
+    ' Bez internetu, przy limicie albo błędzie pytanie zawsze rozpoznaje Vosk.</div></div>';
+  h += '<div id="vo-test"></div><div class="info-box">Jak mówić: naturalnie, także jednym tchem — <b>„' + esc(prettyWake(words[0] || 'hej mochi')) + ', jakie jest teraz zużycie”</b>. ' +
+    'Pytanie słychać od chwili przed słowem budzącym, krótka pauza w zdaniu go nie ucina. ' +
     'Bez słowa budzącego: dotknij Mochi albo przycisku mikrofonu. Mikrofon i głośnik USB działają od razu po podłączeniu, gdy wybrane jest „Automatycznie”.</div>';
   showModal('Głos i mikrofon', h, '<button class="btn" id="vo-mtest">🎙 Test mikrofonu</button><button class="btn" id="vo-stest">🔊 Test głośnika</button>' +
     '<span style="flex:1"></span><button class="btn" data-close>Zamknij</button><button class="btn primary" id="vo-save">Zapisz</button>');
@@ -1567,7 +1581,8 @@ async function openVoice(msg) {
     if (!sel.length) { $('vo-test').innerHTML = tuyaError({error: 'Zaznacz przynajmniej jedno słowo budzące.'}); return; }
     const b = $('vo-save'); b.disabled = true; b.textContent = 'Zapisuję…';
     const r = await api('/api/voice', {enabled: $('vo-en').checked, wake_words: sel, input_device: $('vo-mic').value,
-      output_device: $('vo-out').value, listen_seconds: Number($('vo-sec').value), wake_sensitivity: $('vo-sens').value}, 'PUT');
+      output_device: $('vo-out').value, listen_seconds: Number($('vo-sec').value), wake_sensitivity: $('vo-sens').value,
+      stt: $('vo-stt').value}, 'PUT');
     if (!r.ok) { b.disabled = false; b.textContent = 'Zapisz'; $('vo-test').innerHTML = tuyaError(r); return; }
     refresh();
     openVoice('<div class="ok-box">✅ Zapisano.' + (r.running ? ' Nasłuch uruchomiony ponownie.' : '') + '</div>');

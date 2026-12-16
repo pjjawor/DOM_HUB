@@ -715,7 +715,8 @@ function mobileInit() {
     '<select id="mb-follow"><option value="question">Słuchaj dalej, gdy Mochi o coś pyta</option><option value="always">Zawsze słuchaj jeszcze 8 sekund</option>' +
     '<option value="never">Nie słuchaj dalej</option></select></label>' +
     '<label class="mb-opt sel col"><span><b>Rozpoznawanie pytania</b><small id="mb-stt-h"></small></span><select id="mb-stt">' +
-    '<option value="google">Google — najdokładniej</option><option value="local" hidden>Na telefonie — bez wysyłania nagrań</option>' +
+    '<option value="gemini">DomHub + Gemini — najdokładniej, całe zdanie (polecane)</option>' +
+    '<option value="google">Google w telefonie — po „Hej Mochi” poczekaj na sygnał</option><option value="local" hidden>Na telefonie — bez wysyłania nagrań</option>' +
     '<option value="hub">DomHub — prywatnie, bez internetu</option></select></label>' +
     '<label class="mb-opt sel col"><span><b>Czułość „Hej Mochi”</b><small>Gdy Mochi budzi się sam (np. od telewizora), wybierz niższą.</small></span><select id="mb-level">' +
     '<option value="high">Wysoka — reaguje najszybciej</option><option value="normal">Średnia</option><option value="low">Niska — po „Hej Mochi” zrób krótką pauzę</option></select></label>' +
@@ -747,7 +748,7 @@ function mobileInit() {
    - pytanie: Google (Web Speech), na telefonie (processLocally) albo DomHub (dalej ten sam strumien, ?stt=hub)
    - odpowiedz: glos telefonu albo glos Mochi z /api/tts; potem "dalsza rozmowa" (8 s jak w Google) albo powrot do nasluchu
    - sygnaly: start/koniec sluchania, blad, minutnik (jak dzwieki Voice PE). */
-const MB_DEF = {tts: true, voice: 'auto', home: false, wake: false, follow: 'question', stt: 'google', level: 'normal', sounds: true, timers: true};
+const MB_DEF = {tts: true, voice: 'auto', home: false, wake: false, follow: 'question', stt: 'gemini', level: 'normal', sounds: true, timers: true};
 function mbPrefs() {
   try { return Object.assign({}, MB_DEF, JSON.parse(localStorage.getItem('domhub.mb') || '{}')); } catch (e) { return Object.assign({}, MB_DEF); }
 }
@@ -851,10 +852,12 @@ function mvInit() {
   bind('mb-vsel', 'voice', 'value', () => mvSay('Tak będę teraz mówić.'));
   bind('mb-follow', 'follow', 'value');
   bind('mb-level', 'level', 'value', () => mvReconnect());
+  // 2026-12-16: Google gubil poczatek pytania mowionego jednym tchem - raz przenosimy na "DomHub + Gemini"
+  if (!p.sttv2) { if (p.stt === 'google') mbSet('stt', 'gemini'); mbSet('sttv2', 1); }
   if (SR && SR.available) $('mb-stt').querySelector('[value=local]').hidden = false;
   if (!SR) $('mb-stt').querySelector('[value=google]').disabled = true;
   if (p.stt === 'local' && !(SR && SR.available)) mbSet('stt', SR ? 'google' : 'hub');
-  if (!SR && p.stt !== 'hub') mbSet('stt', 'hub');
+  if (!SR && !['hub', 'gemini'].includes(mbPrefs().stt)) mbSet('stt', 'gemini');
   bind('mb-stt', 'stt', 'value', (v) => { mvSttHelp(); mvReconnect(); if (v === 'local') mvLocalCheck(true); });
   $('mb-stt').value = mbPrefs().stt;
   mvSttHelp();
@@ -883,7 +886,10 @@ function mvInit() {
 }
 function mvSttHelp() {
   const v = mbPrefs().stt;
-  $('mb-stt-h').textContent = {google: 'Nagranie pytania rozpoznaje Google (potrzebny internet). Najlepiej rozumie swobodną mowę.',
+  const noKey = v === 'gemini' && MV.gemini === false;
+  $('mb-stt-h').textContent = noKey ? '⚠️ Na DomHubie nie ma klucza Gemini — teraz pytanie rozpoznaje DomHub (Vosk). Klucz: hubctl gemini-key.' : {
+    gemini: 'Mów naturalnie, także jednym tchem: „Hej Mochi, jakie jest teraz zużycie”. Nagranie pytania przepisuje Gemini; bez internetu odpowiada DomHub sam.',
+    google: 'Rozpoznaje Google w telefonie. Po „Hej Mochi” poczekaj na sygnał — Android potrzebuje chwili na przełączenie mikrofonu.',
     local: 'Rozpoznaje sam telefon (Chrome); za pierwszym razem pobierze polski pakiet mowy.',
     hub: 'Rozpoznaje DomHub, nic nie wychodzi poza dom. Rozumie gorzej niż Google, ale możesz mówić jednym tchem: „Hej Mochi, zgaś światło”.'}[v] || '';
 }
@@ -981,7 +987,7 @@ function mvCapture(why) {           // why: tap | wake | again | follow
   if (why !== 'again') MV.tries = 0;
   MV.why = why === 'again' ? (MV.why || 'tap') : why;
   mvStopSpeaking();
-  if (mbPrefs().stt === 'hub') return mvHubListen(why);
+  if (['hub', 'gemini'].includes(mbPrefs().stt)) return mvHubListen(why);
   return mvListen(why);
 }
 function mvStopListening() {        // drugie dotkniecie mikrofonu: koniec mowienia teraz
@@ -1184,7 +1190,7 @@ function mvReconnect() {            // nowa czulosc / sposob rozpoznawania -> no
 function mvConnect() {
   const p = mbPrefs();
   const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/wake?level=' +
-    encodeURIComponent(p.level) + '&stt=' + (p.stt === 'hub' ? 'hub' : 'browser'));
+    encodeURIComponent(p.level) + '&stt=' + (p.stt === 'hub' || p.stt === 'gemini' ? p.stt : 'browser'));
   ws.binaryType = 'arraybuffer';
   MV.ws = ws; MV.ready = false;
   ws.onmessage = (ev) => {
@@ -1193,6 +1199,7 @@ function mvConnect() {
     try { m = JSON.parse(ev.data); } catch (e) { return; }
     if (m.ev === 'ready') {
       MV.retry = 0; MV.ready = true; MV.words = m.words || [];
+      if (typeof m.gemini === 'boolean' && MV.gemini !== m.gemini) { MV.gemini = m.gemini; mvSttHelp(); }
       if (MV.mode !== 'cmd') ws.send(JSON.stringify({op: 'pause'}));
       if (MV.state === 'idle' && MV.wanted && !document.hidden) mvWakeResume();
     } else if (m.ev === 'wake') {

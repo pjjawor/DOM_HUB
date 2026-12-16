@@ -2,7 +2,7 @@
 
 Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Piotra i co dalej. Aktualizowany przy każdej większej zmianie (zasada w `CLAUDE.md`). Szczegóły techniczne („jak to jest zbudowane”) są w `CLAUDE.md`, a pełna historia zmian w historii commitów na GitHubie.
 
-## Stan na 2026-12-15
+## Stan na 2026-12-16
 
 **Etap:** DomHub działa na co dzień na Chromebooku (panel kiosk, światła i gniazdka Tuya, pomiar prądu, Mochi głosem, dostęp z telefonu). Ostatnie dni to dopracowanie: koszty w złotówkach i nowy arkusz, dodawanie urządzeń bez konta dewelopera Tuya, Mochi na telefonie. Kilka rzeczy jest gotowych w kodzie, ale czeka na wgranie albo sprawdzenie na prawdziwym sprzęcie (lista niżej).
 
@@ -26,6 +26,9 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 5. **Mochi:** pliki prawdziwej maskotki (stany: spokój, radość, sen, słuchanie, mówienie).
 
 ### Zrobione, ale nieprzetestowane na prawdziwym sprzęcie
+
+- Gemini do przepisywania mowy na prawdziwym kluczu i modelu `gemini-3.1-flash-lite` (format zapytania z dokumentacji; sprawdzone na atrapie serwera), czas odpowiedzi, jakość dla polskiego.
+- Nowe kończenie pytania (zapas 0,7 s, przedłużanie) na prawdziwym mikrofonie i telefonie.
 
 - Wyłączanie wyświetlacza przez `xset dpms force off` na Yoga 11e: **obraz nie wrócił po dotyku** (2026-12-15), domyślnie wyłączone; pobór prądu w obu trybach.
 - Wykrywanie telefonu w Wi-Fi na prawdziwej sieci (Android/iPhone w uśpieniu, adres prywatny), lista urządzeń w sieci i „To jest mój telefon” z telefonu.
@@ -150,6 +153,8 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 ## Zrobione 2026-12-16
 
 - **Szybkie komendy** w ⚙ → Komendy i na telefonie (karta „Komendy”): stan, logi, diagnostyka, prąd, Tuya, wersja, log aktualizacji, włącz ekran, restart ekranu i usługi, wysyłka do arkusza, czas pracy, dysk, pamięć, temperatura i Wi-Fi, adresy. Tylko stała lista (bez dowolnej powłoki), zdalnie po zalogowaniu. Do SSH z telefonu: Termius albo ConnectBot z kluczem.
+- **Rozpoznawanie mowy „DomHub + Gemini” (wybór Piotra: ma działać niezawodnie):** nagranie pytania przepisuje Gemini, zawsze z zapasem Vosk (brak internetu, limit, błąd, za długo). Telefon domyślnie w tym trybie (tryb Google w przeglądarce gubił początek pytania: przełączenie mikrofonu na Androidzie trwa ok. 1 s). Zabezpieczenia na naturalną mowę: początek z dźwięku sprzed wykrycia (2 s, 6 s przy niskiej czułości), pauza w zdaniu nie ucina pytania (0,7 s zapasu), długie pytanie do 20 s, rozmowa/telewizor przed „Hej Mochi” ucinane, szum nie staje się pytaniem.
+- **Tryb „wszystko model”** (⚙ → Asystent → Kto odpowiada): Gemini odpowiada na wszystko, także światła i zużycie; bez internetu polecenia wykonuje Chromebook.
 - **Głos: pytanie jednym tchem po „Hej Mochi” traciło początek** (zostawało np. samo „zużycie”). Po wykryciu słowa budzącego usługa robiła przerwę i wyrzucała nagrany dźwięk. Teraz pytanie rozpoznaje się od ok. 2 s przed wykryciem, a słowo budzące jest odcinane z tekstu (dom i telefon w trybie „DomHub”). Ograniczenie zostaje: mały polski model Vosk myli ok. 17–18% słów.
 - Ekran: domyślnie znowu tylko podświetlenie (DPMS na Yoga 11e nie wracał), `hubctl screen-on`, potwierdzenie połączenia z aplikacją Tuya, `hubctl tuya-status`.
 

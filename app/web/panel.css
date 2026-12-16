@@ -873,3 +873,8 @@ body.mobile .sheet-foot { flex-wrap: wrap; row-gap: 8px; }
 .mb-cmd-card summary h3 { margin: 0; }
 .mb-cmd-card summary small { color: var(--muted); }
 #mb-cmds h4 { margin: 12px 0 6px; }
+
+.route-ch { flex-direction: column; }
+.route-opt { align-items: flex-start !important; }
+.route-opt span { display: flex; flex-direction: column; gap: 2px; }
+.route-opt small { color: var(--muted); }

@@ -437,6 +437,15 @@ try:
     print(json.dumps(s, ensure_ascii=False, indent=1))
 except Exception as e: print("brak odpowiedzi uslugi:", e)'
       sec "Prad (kolektor)"; energy_status 2>&1
+      sec "Rozpoznawanie mowy"; curl -s -m 5 "$API/api/voice" | "$PY" -c '
+import json,sys
+try: v=json.load(sys.stdin)
+except Exception: print("Usluga nie odpowiada"); sys.exit(0)
+s=v.get("stt") or {}
+print("Nasluch:", "dziala" if v.get("running") else "nie dziala: %s" % (v.get("problem") or "-"), "| mikrofon:", v.get("mic_in_use") or "-")
+print("Pytanie: tryb %s, Gemini %s, klucz %s | Gemini %s razy, Vosk %s razy, ostatnio %s ms, problem: %s" % (
+  s.get("mode"), "wlaczone" if s.get("enabled") else "wylaczone", "jest" if s.get("key") else "BRAK", s.get("gemini", 0), s.get("vosk", 0),
+  s.get("last_ms", 0), s.get("last_error") or "-"))' 2>&1
       sec "Logi uslugi (ostatnie 60)"; journalctl --user -u domhub.service --no-pager -n 60 2>&1
       sec "Log X (ostatnie 25)"; tail -n 25 "$HOME/.local/share/domhub-x.log" 2>&1
       sec "Dzwiek"; aplay -l 2>&1 | head -8; arecord -l 2>&1 | head -8

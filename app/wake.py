@@ -118,3 +118,29 @@ def strip_wake(text: str, phrases=()) -> str:
             t = rx.sub("", t)
         t = t.strip()
     return t
+
+
+# Slowo budzace W SRODKU tekstu: nagranie pytania zaczyna sie ok. 2 s przed wykryciem "Hej Mochi", wiec moze objac
+# koniec innej rozmowy albo telewizor ("...no i wtedy, hej Mochi, jakie jest zuzycie"). Ucinamy wszystko do
+# OSTATNIEGO jednoznacznego wolania. Jednoznaczne: "hej/hey/ej + mochi i warianty", samo "mochi/moczi/mochy"
+# (nie sa polskimi slowami) i wlasne frazy z co najmniej dwoch slow (np. "hej domu"). Samo "mocy"/"moczy" albo
+# "komputer" w srodku zdania to zwykle slowa ("ile mocy pobiera komputer") - tych nie ruszamy.
+_CALL = (r"(?:(?:hej|hey|hejka|ej|hi|hello|halo)[\s,.!?]+(?:mochi|mocchi|moczi|moczy|mocy|moci|moji|mochy|moshi|mohi|motchi)"
+         r"|\bmochi\b|\bmocchi\b|\bmoczi\b|\bmochy\b|\bmoshi\b)")
+
+
+def cut_through(text: str, phrases=()) -> str:
+    t = str(text or "").strip()
+    pats = [_CALL]
+    for p in phrases or ():
+        words = normalize(str(p)).split()
+        if len(words) >= 2:
+            pats.append(r"\b" + r"[\s,.!?]+".join(re.escape(w) for w in words) + r"\b")
+    rx = re.compile("(?:" + "|".join(pats) + r")[\s,.!?:;]*", re.I)
+    last = None
+    for m in rx.finditer(t):
+        last = m
+    if last is not None:
+        rest = t[last.end():].strip()
+        t = rest if rest else t[:last.start()].strip(" ,.!?")
+    return strip_wake(t, phrases)

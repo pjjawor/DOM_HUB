@@ -29,6 +29,8 @@ saver_energy_every = 6      # slajd ze zuzyciem pradu co tyle slajdow (0 = nigdy
 enabled = true
 wake_words = ["hej mochi", "hej domu"]  # 1-4 frazy; "mochi" rozpoznawane przez polskie warianty (moczi/moczy/mocy)
 listen_seconds = 7          # ile sekund czekac na polecenie po sygnale
+stt = "auto"                # pytanie przepisuje: auto = Gemini, gdy jest klucz | gemini | vosk (tylko lokalnie)
+stt_timeout = 6.0           # tyle sekund czekamy na Gemini, potem tekst z Vosk (pytanie nigdy nie przepada)
 input_device = "auto"       # auto = mikrofon USB, gdy podlaczony; "" = domyslny; albo nazwa z: hubctl mics
 output_device = "auto"      # auto = glosnik USB, gdy podlaczony; "" = nie zmieniaj; albo nazwa wezla PipeWire
 tts = "piper"               # piper (ladny glos) | espeak (szybki, robotyczny) | off
@@ -37,6 +39,7 @@ piper_voice = "/var/lib/domhub/piper/pl_PL-gosia-medium.onnx"
 [assistant]
 # auto = Claude, gdy jest klucz; inaczej Gemini, gdy jest klucz; inaczej tylko lokalne polecenia
 provider = "auto"
+route = "local_first"       # local_first = proste polecenia lokalnie | llm_only = wszystko model (np. tylko Gemini)
 claude_api_key = ""         # hubctl assistant-key (klucz z console.anthropic.com, platne za uzycie, osobno od abonamentu)
 claude_model = "claude-haiku-5-5"
 interim_seconds = 1.8       # po tylu sekundach bez odpowiedzi asystent mowi "Chwileczke, sprawdzam."

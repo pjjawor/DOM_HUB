@@ -47,6 +47,8 @@ jobs:
         run: python -I tests/test_estimates.py
       - name: Obecnosc w domu (telefon w ARP, harmonogram), wylaczanie ekranu (DPMS), wiadomosci technologiczne i filtr
         run: python -I tests/test_presence.py
+      - name: Szybkie komendy (lista stala, limit czasu, restart po odpowiedzi)
+        run: python -I tests/test_commands.py
       - name: Nowe urzadzenia Tuya (sejf scrypt+AES-GCM, plik z Dysku, scalanie devices.json, blokada hasel)
         run: python -I tests/test_tuya_cloud.py
       - name: Logowanie kodem QR z aplikacji Tuya (udawana chmura)

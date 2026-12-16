@@ -147,6 +147,12 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 - **Poprawka tego samego dnia:** na Chromebooku po wyłączeniu wyświetlacza przez DPMS obraz nie wrócił po dotyku (panel reagował, ekran czarny). Domyślnie znowu tylko podświetlenie na 0; wyłączony wyświetlacz to opcja „eksperymentalnie”, po włączeniu jasność ustawiana ponownie. Ratunek: `hubctl screen-on`. Przyczyna do ustalenia (`xset q`, jasność w `/sys/class/backlight`).
 - Testy: `tests/test_presence.py` (82 sprawdzenia), przeglądarka +15. Testy nie gaszą prawdziwego ekranu ani nie szturchają sieci (atrapy w `panel_demo`).
 
+## Zrobione 2026-12-16
+
+- **Szybkie komendy** w ⚙ → Komendy i na telefonie (karta „Komendy”): stan, logi, diagnostyka, prąd, Tuya, wersja, log aktualizacji, włącz ekran, restart ekranu i usługi, wysyłka do arkusza, czas pracy, dysk, pamięć, temperatura i Wi-Fi, adresy. Tylko stała lista (bez dowolnej powłoki), zdalnie po zalogowaniu. Do SSH z telefonu: Termius albo ConnectBot z kluczem.
+- **Głos: pytanie jednym tchem po „Hej Mochi” traciło początek** (zostawało np. samo „zużycie”). Po wykryciu słowa budzącego usługa robiła przerwę i wyrzucała nagrany dźwięk. Teraz pytanie rozpoznaje się od ok. 2 s przed wykryciem, a słowo budzące jest odcinane z tekstu (dom i telefon w trybie „DomHub”). Ograniczenie zostaje: mały polski model Vosk myli ok. 17–18% słów.
+- Ekran: domyślnie znowu tylko podświetlenie (DPMS na Yoga 11e nie wracał), `hubctl screen-on`, potwierdzenie połączenia z aplikacją Tuya, `hubctl tuya-status`.
+
 ## Następne (propozycja kolejności)
 
 1. **Mochi**: podmiana zastępczej postaci na prawdziwą maskotkę (pliki od Piotra, stany: spokój, radość, sen, słuchanie, mówienie).

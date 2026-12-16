@@ -338,6 +338,15 @@ async def main():
         await pg.wait_for_timeout(500)
         ok(h.cfg["news"]["sad_words"] == ["remont", "utrudnienia"] and h.cfg["news"]["hide_sad"] is True, h.cfg["news"].get("sad_words"))
 
+        # szybkie komendy w ⚙
+        await pg.click("#btn-settings")
+        await pg.click("[data-m=cmds]")
+        await pg.wait_for_selector("[data-cmd=disk]")
+        await pg.click("[data-cmd=disk]")
+        await pg.wait_for_selector("#cmd-out")
+        ok("Filesystem" in await pg.inner_text("#cmd-out") or "System plików" in await pg.inner_text("#cmd-out"), "komenda z panelu: df")
+        await pg.click("#modal-foot [data-close]")
+
         # klawiatura i touchpad
         await pg.click("#btn-settings")
         await pg.click("[data-m=input]")
@@ -767,7 +776,7 @@ async def main():
                 self.cmd = None
                 wake_log["resets"] += 1
 
-            def listen(self, seconds=7):
+            def listen(self, seconds=7, pre=False):
                 self.cmd, self.cn = wake_log.get("hub_q", "ile prądu zużyłem"), 0
 
             def feed_command(self, pcm):
@@ -794,6 +803,21 @@ async def main():
         await ph.wait_for_timeout(1200)
         ok(any(e["on"] for e in h.devices.entities() if e["kind"] == "bulb") != was, "telefon: zgaś/zapal wszystkie")
         ok("zł" in await ph.inner_text("#mb-dyn"), "telefon: koszty")
+        # szybkie komendy na telefonie (zwiniete, rozwijane dotknieciem)
+        await ph.locator("#mb-cmd-det summary").tap()
+        await ph.wait_for_selector("#mb-cmds [data-cmd=uptime]")
+        await ph.locator("#mb-cmds [data-cmd=uptime]").tap()
+        await ph.wait_for_selector("#cmd-out")
+        ok("load average" in await ph.inner_text("#cmd-out"), "telefon: wynik komendy")
+        ok(await ph.evaluate("document.documentElement.scrollWidth") <= 392, "telefon: wynik bez przewijania w bok")
+        await ph.locator("#cmd-back").tap()
+        await ph.wait_for_selector("#modal [data-cmd=restart]")
+        await ph.locator("#modal [data-cmd=restart]").tap()
+        await ph.wait_for_selector("#cf-yes")
+        ok("Restart usługi" in await ph.inner_text("#modal-body"), "restart z potwierdzeniem")
+        await ph.locator("#modal-foot [data-close]").first.tap()
+        await ph.wait_for_timeout(200)
+        ok(await ph.locator("#modal:not([hidden])").count() == 0, "anulowano restart")
         # dodawanie z telefonu: kod uzytkownika wklejony na telefonie, kod QR na ekranie DomHuba, telefon czeka na skan
         fake2 = FakeTuyaCloud()
         h.tuya.app.http = fake2
@@ -927,7 +951,7 @@ async def main():
         await ph.select_option("#mb-vsel", "phone")
         await ph.uncheck("#mb-home")
         idle = "document.querySelector('#mb-ask').dataset.v === 'idle'"
-        cmds = lambda: [json.loads(x[1])["text"] for x in sent if "/api/command" in x[0]]  # noqa: E731
+        cmds = lambda: [json.loads(x[1])["text"] for x in sent if "/api/command" in x[0] and "/api/commands" not in x[0]]  # noqa: E731
 
         # historia rozmowy w dymkach
         ok(await ph.locator("#mb-reply .mb-b.q").count() >= 4 and await ph.locator("#mb-reply .mb-b.a").count() >= 4, "rozmowa w dymkach")

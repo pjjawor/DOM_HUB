@@ -221,6 +221,36 @@ time.sleep(0.1)
 SCRIPT.update(cmd=[("p", "yyy")])
 ok(sw.feed_command(b"\0" * 3200) == ("", "") and sw.cmd is None, "po czasie: koniec (pusty wynik)")
 
+print("pytanie jednym tchem po slowie budzacym (bez utraty poczatku)")
+SCRIPT.update(wake=[("p", "hej moczy")], cmd=["hej moczy jakie jest teraz", ("p", "zużycie"), "zużycie"])
+sw = speech.StreamWake(lis.model, lis.built, "high")
+ok(sw.feed(b"\1" * 3200) == "hej mochi", "obudzony")
+sw.listen(5, pre=True)
+ok(sw.pending == "hej moczy jakie jest teraz" and not sw.recent, ("dzwiek sprzed wykrycia trafia do pytania", sw.pending))
+ok([sw.feed_command(b"\0" * 3200) for _ in range(2)] == [(None, "jakie jest teraz zużycie"), ("jakie jest teraz zużycie", "")],
+   "telefon: cale pytanie, bez 'hej mochi'")
+SCRIPT.update(wake=[("p", "hej moczy")], cmd=["hej moczy", "", "zgaś światło"])
+sw = speech.StreamWake(lis.model, lis.built, "high")
+sw.feed(b"\1" * 3200)
+sw.listen(5, pre=True)
+ok([sw.feed_command(b"\0" * 3200) for _ in range(2)] == [(None, ""), ("zgaś światło", "")], "samo 'hej mochi' i pauza: slucha dalej")
+sw.listen(5)
+ok(sw.pending == "", "bez slowa budzacego (dalsza rozmowa): bez starego dzwieku")
+ok(speech.cut_wake("hej moczy ile prądu", lis.built) == "ile prądu" and speech.cut_wake("hej domu zgaś", lis.built) == "zgaś",
+   "odcinanie slowa budzacego")
+events3 = []
+SCRIPT.update(wake=["", "", "hej moczy"], cmd=["hej moczy jakie jest teraz", "zużycie", ""])
+lis3 = speech.VoiceListener({"model_dir": str(tmp), "wake_words": ["hej mochi"], "input_device": "auto", "listen_seconds": 2},
+                            lambda e, t="": events3.append((e, t)))
+lis3.start()
+deadline = time.time() + 5
+while time.time() < deadline and not any(e == "command" for e, _ in events3):
+    time.sleep(0.05)
+lis3.stop()
+lis3.join(3)
+cmds3 = [t for e, t in events3 if e == "command"]
+ok(cmds3 and cmds3[0] == "jakie jest teraz zużycie", ("dom: poczatek pytania nie ginie", events3))
+
 print("glosnik w domu milczy, gdy odpowiada telefon")
 events2 = []
 SCRIPT.update(wake=["hej moczy"] * 5, cmd=[])
@@ -329,7 +359,8 @@ async def api_test():
         async with cs.ws_connect(base + "/ws/wake?stt=hub") as ws:
             m = await ws.receive_json(timeout=5)
             ok(m["stt"] == "hub" and m["level"] == "normal", m)
-            SCRIPT.update(wake=["hej moczy"], cmd=[("p", "ile prądu"), "ile prądu zużyłem"])
+            # pierwsza pozycja "cmd" = dzwiek sprzed wykrycia (pre-roll ~2 s), tu cisza
+            SCRIPT.update(wake=["hej moczy"], cmd=["", ("p", "ile prądu"), "ile prądu zużyłem"])
             await ws.send_bytes(b"\0" * 3200)
             ok(await ws.receive_json(timeout=5) == {"ev": "wake", "phrase": "hej mochi", "listen": True}, "obudzony, slucha pytania")
             await ws.send_bytes(b"\0" * 3200)

@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import wave
+from collections import deque
 from pathlib import Path
 
 import audio as audiodev
@@ -165,6 +166,14 @@ class WakeGate:
         self.streak = 0
 
 
+PRE_SECONDS = 2.0   # tyle dzwieku sprzed wykrycia slowa budzacego trafia do rozpoznawania pytania
+
+
+def cut_wake(text: str, built: dict) -> str:
+    """Tekst pytania bez slowa budzacego na poczatku ("hej moczy jakie jest zuzycie" -> "jakie jest zuzycie")."""
+    return wakewords.strip_wake(text, list((built or {}).get("map", {}).keys()))
+
+
 class StreamWake:
     """Slowo budzace w dzwieku przyslanym z przegladarki (telefon): PCM 16 kHz, int16, mono.
     Ten sam model i ta sama gramatyka co nasluch w domu; kazdy telefon ma wlasny rozpoznawacz.
@@ -176,12 +185,22 @@ class StreamWake:
         self.model = model
         self.map = built["map"]
         self.gate = WakeGate(level)
+        self.built = built
         self.rec = vosk.KaldiRecognizer(model, RATE, json.dumps(built["grammar"], ensure_ascii=False))
         self.cmd = None
         self.deadline = 0.0
+        self.recent: deque[bytes] = deque()
+        self.recent_bytes = 0
+
+    def _remember(self, pcm: bytes):
+        self.recent.append(pcm)
+        self.recent_bytes += len(pcm)
+        while self.recent and self.recent_bytes - len(self.recent[0]) >= int(PRE_SECONDS * RATE * 2):
+            self.recent_bytes -= len(self.recent.popleft())
 
     def feed(self, pcm: bytes) -> str | None:
         """Zwraca fraze kanoniczna, gdy padlo slowo budzace (z uwzglednieniem czulosci)."""
+        self._remember(pcm)
         final = self.rec.AcceptWaveform(pcm)
         heard = json.loads(self.rec.Result()).get("text", "") if final else json.loads(self.rec.PartialResult()).get("partial", "")
         hit = wakewords.match(heard, self.map) if heard else None
@@ -195,27 +214,38 @@ class StreamWake:
         self.gate.reset()
         self.cmd = None
 
-    def listen(self, seconds: float = 7.0):
-        """Od teraz rozpoznawaj pytanie (dowolne slowa), najwyzej przez `seconds` bez wyniku."""
+    def listen(self, seconds: float = 7.0, pre: bool = False):
+        """Od teraz rozpoznawaj pytanie (dowolne slowa), najwyzej przez `seconds` bez wyniku.
+        pre=True (zaraz po slowie budzacym): najpierw ostatnie ~2 s dzwieku, zeby "Hej Mochi, jakie jest zuzycie"
+        powiedziane jednym tchem nie tracilo poczatku pytania (slowo budzace jest potem odcinane z tekstu)."""
         self.cmd = self._vosk.KaldiRecognizer(self.model, RATE)
         self.deadline = time.monotonic() + seconds
+        self.pending = ""
+        if pre:
+            for chunk in list(self.recent):
+                if self.cmd.AcceptWaveform(chunk):
+                    self.pending = (self.pending + " " + json.loads(self.cmd.Result()).get("text", "")).strip()
+        self.recent.clear()
+        self.recent_bytes = 0
 
     def feed_command(self, pcm: bytes) -> tuple[str | None, str]:
         """(tekst pytania albo None, gdy jeszcze trwa; tekst czesciowy do podgladu). Jak nasluch w domu:
         cisza bez slow nie konczy sluchania przed czasem."""
         if self.cmd is None:
             return "", ""
+        pending = getattr(self, "pending", "")
         if self.cmd.AcceptWaveform(pcm):
-            text = json.loads(self.cmd.Result()).get("text", "")
-            if text or time.monotonic() > self.deadline:
-                self.cmd = None
+            text = cut_wake((pending + " " + json.loads(self.cmd.Result()).get("text", "")).strip(), self.built)
+            if text or time.monotonic() > self.deadline:      # samo "hej mochi" + pauza: sluchaj dalej
+                self.cmd, self.pending = None, ""
                 return text, ""
+            self.pending = ""
             return None, ""
         if time.monotonic() > self.deadline:
-            text = json.loads(self.cmd.FinalResult()).get("text", "")
-            self.cmd = None
+            text = cut_wake((pending + " " + json.loads(self.cmd.FinalResult()).get("text", "")).strip(), self.built)
+            self.cmd, self.pending = None, ""
             return text, ""
-        return None, json.loads(self.cmd.PartialResult()).get("partial", "")
+        return None, cut_wake((pending + " " + json.loads(self.cmd.PartialResult()).get("partial", "")).strip(), self.built)
 
 
 class VoiceListener(threading.Thread):
@@ -294,7 +324,8 @@ class VoiceListener(threading.Thread):
             log.info("Nasluch aktywny (%s), slowa budzace: %s", self.report["device"],
                      ", ".join(f"{k} = {'/'.join(v)}" for k, v in built["active"].items()) or "brak (tylko przycisk)")
             self.callback("ready")
-            cmd, deadline = None, 0.0
+            cmd, deadline, pending = None, 0.0, ""
+            recent: deque[bytes] = deque(maxlen=max(1, int(PRE_SECONDS * RATE / 4000)))   # bloki po 0,25 s
             while not self._halt.is_set():
                 try:
                     data = audio.get(timeout=1)
@@ -303,6 +334,7 @@ class VoiceListener(threading.Thread):
                 if self.muted:
                     continue
                 if cmd is None:
+                    recent.append(data)
                     final = wake.AcceptWaveform(data)
                     if final:
                         heard = json.loads(wake.Result()).get("text", "")
@@ -318,19 +350,28 @@ class VoiceListener(threading.Thread):
                             log.info("Slowo budzace uslyszal tez telefon - odpowiada telefon")
                             continue
                         self.callback("wake")
-                        time.sleep(0.25)  # nie nagrywaj wlasnego sygnalu
-                        while not audio.empty():
-                            audio.get_nowait()
+                        # Dawniej: 0,25 s przerwy i wyrzucenie dzwieku z kolejki (zeby nie nagrac sygnalu). Przy
+                        # "Hej Mochi, jakie jest zuzycie" jednym tchem ginal wtedy poczatek pytania i zostawalo samo
+                        # "zuzycie". Teraz pytanie rozpoznaje sie od ~2 s przed wykryciem slowa budzacego (z kolejki
+                        # nic nie ginie), a slowo budzace jest odcinane z tekstu (cut_wake).
                         cmd = vosk.KaldiRecognizer(model, RATE)
+                        pending = ""
+                        if not ptt:
+                            for chunk in list(recent):
+                                if cmd.AcceptWaveform(chunk):
+                                    pending = (pending + " " + json.loads(cmd.Result()).get("text", "")).strip()
+                        recent.clear()
                         deadline = time.time() + float(self.cfg.get("listen_seconds", 7))
                 else:
                     text = None
                     if cmd.AcceptWaveform(data):
-                        text = json.loads(cmd.Result()).get("text", "")
+                        text = cut_wake((pending + " " + json.loads(cmd.Result()).get("text", "")).strip(), built)
+                        pending = ""
                         if not text and time.time() < deadline:
-                            continue  # sama cisza - sluchaj dalej
+                            text = None
+                            continue  # cisza albo samo "hej mochi" - sluchaj dalej
                     elif time.time() > deadline:
-                        text = json.loads(cmd.FinalResult()).get("text", "")
+                        text = cut_wake((pending + " " + json.loads(cmd.FinalResult()).get("text", "")).strip(), built)
                     if text is not None:
-                        cmd = None
+                        cmd, pending = None, ""
                         self.callback("command", text)

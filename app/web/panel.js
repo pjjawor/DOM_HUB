@@ -1250,6 +1250,7 @@ $('btn-settings').addEventListener('click', () => {
     '<button data-m="voice"><span class="e">🎤</span><b>Głos i mikrofon</b><span>' + esc((S.state && S.state.wake_words || []).length ? '„' + S.state.wake_words[0] + '”' : 'słowo budzące, mikrofon USB') + '</span></button>' +
     '<button data-m="assistant"><span class="e">🎙️</span><b>Asystent</b><span>' + esc({claude: 'Claude', gemini: 'Gemini', local: 'tylko lokalne polecenia'}[S.state && S.state.assistant] || '') + '</span></button>' +
     '<button data-m="devices"><span class="e">🔒</span><b>Urządzenia i ochrona</b><span>co pyta, co zablokowane</span></button>' +
+    '<button data-m="cmds"><span class="e">🛠️</span><b>Komendy</b><span>stan, logi, diagnostyka, restart — jak hubctl, bez SSH</span></button>' +
     '<button data-m="update"><span class="e">⬆️</span><b>Aktualizacje</b><span>' + (u.available ? 'dostępna nowa wersja' : 'wersja ' + esc(S.state && S.state.version || '?')) + '</span></button>' +
     '<button data-m="remote"><span class="e">🌐</span><b>Dostęp zdalny</b><span>' + (S.who && !S.who.local ? 'jesteś połączony zdalnie' : 'komputer, telefon, VPN') + '</span></button>' +
     (S.who && !S.who.local ? '<button data-m="logout"><span class="e">🚪</span><b>Wyloguj</b><span>to urządzenie</span></button>' : '') +
@@ -1261,6 +1262,7 @@ $('btn-settings').addEventListener('click', () => {
     const m = b.dataset.m;
     if (m === 'screen') return openScreen();
     if (m === 'presence') return openPresence();
+    if (m === 'cmds') return openCommands();
     if (m === 'news') return openNewsSources();
     if (m === 'modes') return openLightModes();
     if (m === 'look') return openLook();

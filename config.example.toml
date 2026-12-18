@@ -29,8 +29,18 @@ saver_energy_every = 6      # slajd ze zuzyciem pradu co tyle slajdow (0 = nigdy
 enabled = true
 wake_words = ["hej mochi", "hej domu"]  # 1-4 frazy; "mochi" rozpoznawane przez polskie warianty (moczi/moczy/mocy)
 listen_seconds = 7          # ile sekund czekac na polecenie po sygnale
-stt = "auto"                # pytanie przepisuje: auto = Gemini, gdy jest klucz | gemini | vosk (tylko lokalnie)
+# Jak Mochi slucha i rozumie (opis, zalety i wady: panel -> Ustawienia -> Asystent i mowa):
+#   transcribe = Gemini Transcribe przepisuje nagranie, potem asystent (polecane)
+#   audio      = nagranie prosto do asystenta w jednym zapytaniu (tylko Gemini)
+#   live       = rozmowa na zywo z Gemini Live (tylko telefon, eksperymentalne)
+#   local      = tylko Chromebook (Vosk), bez internetu
+# Bez internetu / po limicie / przy bledzie silnik sam schodzi nizej i wraca, gdy znowu sie da.
+engine = "transcribe"
+stt = "auto"                # przepisywanie: auto = Gemini, gdy jest klucz | gemini | vosk (stary zapis "tylko lokalnie")
+stt_model = "gemini-transcribe-1"   # model tylko do mowy (pl-PL + slownik urzadzen); ogolny model = z poleceniem "przepisz"
 stt_timeout = 6.0           # tyle sekund czekamy na Gemini, potem tekst z Vosk (pytanie nigdy nie przepada)
+live_model = "gemini-live-1"   # rozmowa na zywo (darmowo 20 rozmow dziennie); zapasowo gemini-4-live
+live_voice = "Kore"         # glos Gemini Live: Kore, Aoede, Leda, Zephyr, Puck, Charon, Fenrir, Orus
 input_device = "auto"       # auto = mikrofon USB, gdy podlaczony; "" = domyslny; albo nazwa z: hubctl mics
 output_device = "auto"      # auto = glosnik USB, gdy podlaczony; "" = nie zmieniaj; albo nazwa wezla PipeWire
 tts = "piper"               # piper (ladny glos) | espeak (szybki, robotyczny) | off
@@ -46,7 +56,7 @@ interim_seconds = 1.8       # po tylu sekundach bez odpowiedzi asystent mowi "Ch
 
 [gemini]
 api_key = ""                # klucz z https://aistudio.google.com/apikey ; puste = bez rozmowy
-model = "gemini-3.1-flash-lite"
+model = "gemini-3.1-flash-lite"   # asystent: gemini-3.1-flash-lite (najszybszy) | gemini-3.5-flash-lite | gemini-3.8-flash (najmadrzejszy)
 
 [sound]
 volume = 60                 # glosnosc 0-100

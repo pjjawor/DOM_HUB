@@ -100,7 +100,14 @@ async def main():
         st, res = await call("PUT", "/api/panel", {"pages": "zle"})
         ok(st == 400, "zly uklad -> 400")
         st, res = await call("POST", "/api/panel/reset", {})
-        ok(res["panel"]["pages"][0]["title"] == "Dom" and not (d / "panel.json").exists(), "reset")
+        ok(res["panel"]["pages"][0]["title"] == "Dom" and not res["panel"].get("presets"), "reset")
+        # wlasne tryby (takze tryb jednej zarowki) zostaja po przywroceniu domyslnego ukladu
+        pnl["presets"] = [{"id": "u_x1", "n": "Wieczór", "e": "🌙", "v": {"brightness": 30, "temp": 5}, "dev": "bf_test_room_led"},
+                          {"id": "u_x2", "n": "Zły", "e": "⭐", "v": {"brightness": 30}, "dev": "zle id!"}]
+        st, res = await call("PUT", "/api/panel", pnl)
+        ok(res["ok"] and res["panel"]["presets"][0]["dev"] == "bf_test_room_led" and "dev" not in res["panel"]["presets"][1], res["panel"]["presets"])
+        st, res = await call("POST", "/api/panel/reset", {})
+        ok(res["panel"]["pages"][0]["title"] == "Dom" and [p["id"] for p in res["panel"]["presets"]] == ["u_x1", "u_x2"], ("tryby zostaja", res["panel"].get("presets")))
 
         bid = "bf_test_room_led"
         st, res = await call("POST", f"/api/device/{bid}", {"color": "#0000ff"})

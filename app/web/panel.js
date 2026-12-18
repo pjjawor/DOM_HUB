@@ -156,6 +156,20 @@ const PRESETS = [
 const SWATCHES = ['#ff3b30', '#ff8a00', '#ffcc00', '#9be15d', '#2fd16b', '#00c7be', '#0a84ff', '#3a4dff', '#7a5cff',
   '#bf5af2', '#ff2d92', '#ffffff'];
 const presetById = (id) => PRESETS.find((p) => p.id === id);
+/* Tryby przy konkretnej zarowce: najpierw jej domyslne (⭐) i jej wlasne tryby, potem lista z modulu (bez trybow innych zarowek) */
+function lightChips(e, ids) {
+  const own = PRESETS.filter((p) => p.dev === e.id);
+  const rest = ids.map(presetById).filter((p) => p && (!p.dev || p.dev === e.id) && !own.includes(p));
+  const out = [];
+  if (e.default) out.push({id: '__def', n: 'Domyślne', e: '⭐', c: e.default.color || (Number(e.default.temp) < 50 ? '#ffb547' : '#cfe3ff')});
+  return out.concat(own, rest);
+}
+function defaultLight(e) {
+  const d = Object.assign({}, e.default || {});
+  delete d.name;
+  Object.keys(d).forEach((k) => { if (d[k] === null || d[k] === undefined) delete d[k]; });
+  return Object.assign(d, {on: true});
+}
 
 /* --- zrodla wartosci ------------------------------------------------------- */
 const sumDev = (uid) => (S.summary && S.summary.devices || []).find((d) => d.id === uid);
@@ -542,16 +556,17 @@ function lightHtml(m, c) {
   const caps = e.caps || ['brightness'];
   let h = '<div class="dev-head' + (e.online ? '' : ' offline') + '"><div class="dev-ico' + (e.on ? ' on' : '') + '">' + I.bulb +
     '</div><div class="dev-text"><div class="dev-name">' + esc(m.config.name || e.name) + '</div><div class="dev-st">' + esc(devStatus(e)) +
-    '</div></div><button class="switch' + (e.on ? ' on' : '') + '" data-a="toggle" data-id="' + esc(e.id) + '" aria-label="Przełącz"></button></div>';
+    '</div></div>' + (m.id === 'popup' ? '' : '<button class="icon-btn dev-gear" data-a="dev-open" data-id="' + esc(e.id) + '" aria-label="Ustawienia żarówki" title="Ustawienia i tryby tej żarówki">⚙</button>') +
+    '<button class="switch' + (e.on ? ' on' : '') + '" data-a="toggle" data-id="' + esc(e.id) + '" aria-label="Przełącz"></button></div>';
   let room = c.ph - 62;
   const parts = [];
   if (room >= 46) { parts.push(sliderHtml('bri', 'Jasność', e.brightness || 50, m, e.id)); room -= 46; }
   if (m.config.temp !== false && caps.includes('temp') && room >= 46) { parts.push(sliderHtml('tmp', 'Barwa', e.temp ?? 50, m, e.id)); room -= 46; }
-  const list = (m.config.list || []).map(presetById).filter(Boolean);
+  const list = lightChips(e, m.config.list || []);
   if (m.config.presets !== false && list.length && room >= 50) {
     const rows = room >= 104 ? 2 : 1, per = Math.max(2, Math.floor(c.pw / 112));
     parts.push('<div class="presets">' + list.slice(0, rows * per).map((p) => '<button class="chip" data-a="preset" data-p="' + p.id + '" data-t="' + esc(e.id) +
-      '"><span class="sw" style="background:' + p.c + '"></span>' + esc(p.n) + '</button>').join('') + '</div>');
+      '">' + (p.id === '__def' ? '⭐ ' : '<span class="sw" style="background:' + p.c + '"></span>') + esc(p.n) + '</button>').join('') + '</div>');
     room -= rows * 50;
   }
   if (m.config.colors !== false && caps.includes('color') && room >= 52) {
@@ -849,10 +864,14 @@ async function onAction(ev) {
   if (!t || t.tagName === 'INPUT') return;
   const a = t.dataset.a;
   if (a === 'toggle') return toggle(t.dataset.id);
-  if (a === 'add-dev') return openTuya();
-  if (a === 'est-open') return openEstimates();
+  if (a === 'add-dev') return navRoot(openTuya);
+  if (a === 'est-open') return navRoot(openEstimates);
   if (a === 'est-run') return estRun(t.dataset.id, t.dataset.op);
-  if (a === 'preset') { const p = presetById(t.dataset.p); if (p) { t.classList.add('on'); await setLights(t.dataset.t, p.v); } return; }
+  if (a === 'preset') {
+    if (t.dataset.p === '__def') { const e = resolve(t.dataset.t); if (e && e.default) { t.classList.add('on'); await setDevice(e.id, defaultLight(e)); } return; }
+    const p = presetById(t.dataset.p); if (p) { t.classList.add('on'); await setLights(t.dataset.t, p.v); } return;
+  }
+  if (a === 'dev-open') return navRoot(openDevice, t.dataset.id);
   if (a === 'color') {
     const target = t.dataset.id || (findMod(t.dataset.mid) || {config: {}}).config.target || 'bulbs';
     if (target === 'bulbs') return setLights('bulbs', {color: t.dataset.c, on: true});
@@ -921,7 +940,7 @@ grid.addEventListener('pointerdown', (ev) => {
   if (!idEl) return;
   lpPos = [ev.clientX, ev.clientY];
   clearTimeout(lpTimer);
-  lpTimer = setTimeout(() => { S.longPress = true; openDevice(idEl.dataset.id); }, 550);
+  lpTimer = setTimeout(() => { S.longPress = true; navRoot(openDevice, idEl.dataset.id); }, 550);
 });
 grid.addEventListener('pointermove', (ev) => {
   if (lpTimer && lpPos && Math.hypot(ev.clientX - lpPos[0], ev.clientY - lpPos[1]) > 12) { clearTimeout(lpTimer); lpTimer = null; }
@@ -932,13 +951,10 @@ grid.addEventListener('pointermove', (ev) => {
 }));
 grid.addEventListener('contextmenu', (ev) => ev.preventDefault());
 
-function deviceHtml(id) {
-  const e = resolve(id);
-  if (!e) return '<div class="empty">Urządzenie zniknęło</div>';
+function deviceLiveHtml(e) {
   let h = '';
   if (e.kind === 'bulb') {
     h += lightHtml({id: 'popup', config: {id: e.id, temp: true, presets: true, colors: true, list: PRESETS.map((p) => p.id)}}, {pw: 760, ph: 330});
-    if (typeof defaultRowHtml === 'function') h += defaultRowHtml(e);
   } else {
     const d = (S.summary && S.summary.devices || []).find((x) => x.id === 'tuya:' + e.device);
     h += '<div class="dev-head"><div class="dev-ico plug' + (e.on ? ' on' : '') + '">' + I.plug + '</div><div class="dev-text"><div class="dev-name">' +
@@ -948,15 +964,19 @@ function deviceHtml(id) {
       '<div><div class="n">' + fmt(d && d.today_kwh, 2) + '<span class="u">kWh</span></div><div class="l">dziś</div></div>' +
       '<div><div class="n">' + fmt(d && d.baseline_w, 1) + '<span class="u">W</span></div><div class="l">stałe zużycie</div></div></div>';
   }
-  h += '<div class="form" style="margin-top:18px"><label>Ochrona</label><select data-a="protect" data-id="' + esc(e.id) + '">' +
-    PROTECT.map(([k, l]) => '<option value="' + k + '"' + (k === e.protect ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select></div>';
   return h;
+}
+function deviceHtml(id) {
+  const e = resolve(id);
+  if (!e) return '<div class="empty">Urządzenie zniknęło</div>';
+  return '<div id="dev-live">' + deviceLiveHtml(e) + '</div>' + (typeof deviceProfileHtml === 'function' ? deviceProfileHtml(e) : '');
 }
 function openDevice(id) {
   const e = resolve(id);
   if (!e) return;
   S.popup = e.id;
-  showModal(e.name + (e.room ? ' · ' + e.room : ''), deviceHtml(e.id), '');
+  showModal(e.name + (e.room ? ' · ' + e.room : ''), deviceHtml(e.id), typeof deviceProfileFoot === 'function' ? deviceProfileFoot(e) : '');
+  if (typeof deviceProfileBind === 'function') deviceProfileBind(e);
 }
 
 /* --- strony i przesuwanie palcem ------------------------------------------- */
@@ -1109,14 +1129,44 @@ grid.addEventListener('pointerup', endDrag);
 grid.addEventListener('pointercancel', endDrag);
 
 /* --- okna dialogowe -------------------------------------------------------- */
+/* Nawigacja "← Wstecz" miedzy oknami ustawien: S.nav to stos ekranow otwartych przez nav() (ustawienia -> asystent
+   -> mikrofon...). Okno pokazane bez nav() (potwierdzenie, formularz, log) jest "chwilowe": Wstecz wraca do ekranu
+   pod nim. Ten sam tytul = odswiezenie tego samego ekranu (np. po zapisie), stos sie nie zmienia. */
+S.nav = []; S.navShown = null; S.navPending = false;
+function nav(fn, ...args) {
+  S.nav.push({fn, args, title: null});
+  S.navPending = true;
+  return fn(...args);
+}
+function navRoot(fn, ...args) { S.nav = []; return nav(fn, ...args); }
+function navBack() {
+  if (!S.nav.length) return closeModal();
+  if (S.navShown !== 'top') S.navShown = null;        // chwilowe okno -> ekran pod nim
+  else S.nav.pop();
+  const top = S.nav[S.nav.length - 1];
+  if (!top) return closeModal();
+  S.popup = null;
+  S.navPending = true;
+  top.fn(...top.args);
+}
+function navUpdate(title) {
+  const top = S.nav[S.nav.length - 1];
+  if (S.navPending && top) { S.navPending = false; top.title = title; S.navShown = 'top'; }
+  else if (top && top.title === title) S.navShown = 'top';
+  else S.navShown = top ? 'transient' : null;
+  $('modal-back').hidden = !(S.nav.length > 1 || (S.nav.length && S.navShown === 'transient'));
+}
 function showModal(title, body, foot) {
+  navUpdate(title);
   $('modal-title').textContent = title;
   $('modal-body').innerHTML = body;
   $('modal-foot').innerHTML = foot || '';
   $('modal-body').onclick = null;
   $('modal').hidden = false;
+  $('modal-body').scrollTop = 0;
 }
-function closeModal() { $('modal').hidden = true; $('modal-body').onclick = null; S.popup = null; }
+function closeModal() { $('modal').hidden = true; $('modal-body').onclick = null; S.popup = null; S.nav = []; S.navShown = null; S.navPending = false; }
+$('modal-back').addEventListener('click', () => navBack());
 $('modal').addEventListener('click', (ev) => { if (ev.target.id === 'modal' || ev.target.closest('[data-close]')) closeModal(); });
 function confirmBox(text, yes, yesLabel) {
   S.popup = null;
@@ -1229,60 +1279,57 @@ function openForm(title, fields, values, onOk, extraFoot) {
         out[f.k] = prev.filter((k) => sel.includes(k)).concat(sel.filter((k) => !prev.includes(k)));
       } else out[f.k] = el.value;
     }
+    if (S.nav.length > 1 && S.navShown === 'top') { onOk(out); return navBack(); }   // ekran ustawien -> z powrotem do listy
     closeModal();
     onOk(out);
   };
 }
 
 /* --- ustawienia ------------------------------------------------------------ */
-$('btn-settings').addEventListener('click', () => {
-  const u = (S.state && S.state.update) || {};
-  showModal('Ustawienia', '<div class="menu">' +
-    '<button data-m="tuya"><span class="e">➕</span><b>Dodaj urządzenia</b><span>' + ((S.state && S.state.key_errors || []).length ? '⚠️ ' + esc(S.state.key_errors.join(', ')) + ': zły klucz' : (S.state && S.state.tuya_auto ? 'automatycznie po sparowaniu ✓' : 'nowe z aplikacji Tuya Smart')) + '</span></button>' +
-    '<button data-m="est"><span class="e">≈</span><b>Szacowanie zużycia</b><span>żarówki i urządzenia bez czujnika (pralka, router…)</span></button>' +
-    '<button data-m="look"><span class="e">🎨</span><b>Wygląd</b><span>motyw, pixel art, czcionka, kolory, rozmiar</span></button>' +
-    '<button data-m="screen"><span class="e">🖥️</span><b>Ekran i wygaszacz</b><span>jasność, noc, jak długo wygaszacz, potem wyłączenie</span></button>' +
-    '<button data-m="presence"><span class="e">🏠</span><b>Obecność w domu</b><span>' + esc(presenceLine()) + '</span></button>' +
-    '<button data-m="modes"><span class="e">💡</span><b>Tryby i domyślne światła</b><span>własne tryby, światło po zapaleniu</span></button>' +
-    '<button data-m="news"><span class="e">📰</span><b>Wiadomości</b><span>źródła: Poznań, technologie, nauka, własne RSS; bez przykrych</span></button>' +
-    '<button data-m="sound"><span class="e">🔊</span><b>Dźwięk i powiadomienia</b><span>głośność, cisza, dźwięki</span></button>' +
-    '<button data-m="input"><span class="e">⌨️</span><b>Klawiatura i touchpad</b><span>wyłącz, żeby obsługiwać tylko dotykiem</span></button>' +
-    '<button data-m="voice"><span class="e">🎤</span><b>Głos i mikrofon</b><span>' + esc((S.state && S.state.wake_words || []).length ? '„' + S.state.wake_words[0] + '”' : 'słowo budzące, mikrofon USB') + '</span></button>' +
-    '<button data-m="assistant"><span class="e">🎙️</span><b>Asystent</b><span>' + esc({claude: 'Claude', gemini: 'Gemini', local: 'tylko lokalne polecenia'}[S.state && S.state.assistant] || '') + '</span></button>' +
-    '<button data-m="devices"><span class="e">🔒</span><b>Urządzenia i ochrona</b><span>co pyta, co zablokowane</span></button>' +
-    '<button data-m="cmds"><span class="e">🛠️</span><b>Komendy</b><span>stan, logi, diagnostyka, restart — jak hubctl, bez SSH</span></button>' +
-    '<button data-m="update"><span class="e">⬆️</span><b>Aktualizacje</b><span>' + (u.available ? 'dostępna nowa wersja' : 'wersja ' + esc(S.state && S.state.version || '?')) + '</span></button>' +
-    '<button data-m="remote"><span class="e">🌐</span><b>Dostęp zdalny</b><span>' + (S.who && !S.who.local ? 'jesteś połączony zdalnie' : 'komputer, telefon, VPN') + '</span></button>' +
-    (S.who && !S.who.local ? '<button data-m="logout"><span class="e">🚪</span><b>Wyloguj</b><span>to urządzenie</span></button>' : '') +
-    '<button data-m="reload"><span class="e">🔄</span><b>Odśwież urządzenia</b><span>ponownie wczytaj devices.json</span></button>' +
-    '<button data-m="reset"><span class="e">↩️</span><b>Domyślny panel</b><span>usuwa Twój układ</span></button></div>', '');
+const ENGINE_NAMES = {transcribe: 'przepisanie + asystent', audio: 'jedno zapytanie', live: 'rozmowa na żywo', local: 'tylko lokalnie'};
+function openSettingsMenu() {
+  const st = S.state || {}, u = st.update || {}, eng = (st.voice || {}).engine || {};
+  const item = (m, e, t, d) => '<button data-m="' + m + '"><span class="e">' + e + '</span><b>' + esc(t) + '</b><span>' + esc(d) + '</span></button>';
+  const grp = (t, items) => '<h4 class="sub menu-h">' + esc(t) + '</h4><div class="menu">' + items.join('') + '</div>';
+  const engLine = (ENGINE_NAMES[eng.engine] || 'przepisanie + asystent') + (eng.engine && eng.now_phone && eng.now_phone !== eng.engine ? ' · teraz: ' + ENGINE_NAMES[eng.now_phone] : '');
+  showModal('Ustawienia',
+    grp('Urządzenia', [
+      item('tuya', '➕', 'Dodaj urządzenia', (st.key_errors || []).length ? '⚠️ ' + st.key_errors.join(', ') + ': zły klucz' : (st.tuya_auto ? 'automatycznie po sparowaniu ✓' : 'nowe z aplikacji Tuya / Smart Life')),
+      item('devices', '🔌', 'Nazwy, pokoje i ochrona', 'nazwy dla głosu, co pyta przed przełączeniem, co zablokowane'),
+      item('modes', '💡', 'Tryby i domyślne światła', 'tryby dla wszystkich; jedną żarówkę ustawisz też ⚙ na jej module'),
+      item('est', '≈', 'Szacowanie zużycia', 'żarówki i urządzenia bez czujnika (pralka, router…)')]) +
+    grp('Mochi — głos i asystent', [
+      item('assistant', '🎙️', 'Asystent i mowa', 'jak Mochi rozumie: ' + engLine),
+      item('voice', '🎤', 'Słowa budzące i mikrofon', (st.wake_words || []).length ? '„' + st.wake_words.join('”, „') + '”, mikrofon, głośnik' : 'słowo budzące, mikrofon USB'),
+      item('sound', '🔊', 'Dźwięk i cisza nocna', 'głośność, dźwięki, godziny ciszy')]) +
+    grp('Ekran', [
+      item('screen', '🖥️', 'Ekran i wygaszacz', 'jasność, noc, wygaszacz, potem wyłączenie'),
+      item('look', '🎨', 'Wygląd', 'motyw, czcionka, kolory, rozmiar'),
+      item('news', '📰', 'Wiadomości', 'źródła na wygaszaczu: Poznań, technologie, nauka, własne RSS'),
+      item('presence', '🏠', 'Obecność w domu', presenceLine()),
+      item('input', '⌨️', 'Klawiatura i touchpad', 'wyłącz, żeby obsługiwać tylko dotykiem')]) +
+    grp('System', [
+      item('update', '⬆️', 'Aktualizacje', u.available ? 'dostępna nowa wersja' : 'wersja ' + (st.version || '?')),
+      item('cmds', '🛠️', 'Komendy', 'stan, logi, diagnostyka, restart — bez SSH'),
+      item('remote', '🌐', 'Dostęp zdalny', S.who && !S.who.local ? 'jesteś połączony zdalnie' : 'komputer i telefon w sieci domowej, VPN'),
+      item('reset', '↩️', 'Przywróć domyślny układ panelu', 'usuwa Twój układ modułów (ustawienia zostają)')].concat(
+      S.who && !S.who.local ? [item('logout', '🚪', 'Wyloguj', 'to urządzenie')] : [])), '');
   $('modal-body').onclick = async (ev) => {
     const b = ev.target.closest('[data-m]');
     if (!b) return;
     const m = b.dataset.m;
-    if (m === 'screen') return openScreen();
-    if (m === 'presence') return openPresence();
-    if (m === 'cmds') return openCommands();
-    if (m === 'news') return openNewsSources();
-    if (m === 'modes') return openLightModes();
-    if (m === 'look') return openLook();
-    if (m === 'remote') return openRemote();
+    const go = {screen: openScreen, presence: openPresence, cmds: openCommands, news: openNewsSources, modes: openLightModes, look: openLook,
+      remote: openRemote, sound: openSound, input: openInputs, assistant: openAssistant, voice: openVoice, devices: openProtect, tuya: openTuya,
+      est: openEstimates, update: openUpdates}[m];
+    if (go) return nav(go);
     if (m === 'logout') { await api('/api/logout', {}); location.href = '/login'; return; }
-    if (m === 'sound') return openSound();
-    if (m === 'input') return openInputs();
-    if (m === 'assistant') return openAssistant();
-    if (m === 'voice') return openVoice();
-    if (m === 'devices') return openProtect();
-    if (m === 'tuya') return openTuya();
-    if (m === 'est') return openEstimates();
-    if (m === 'update') return openUpdates();
-    if (m === 'reload') { closeModal(); await api('/api/reload', {}); return toast('Wczytano urządzenia ponownie'); }
-    if (m === 'reset') return confirmBox('Przywrócić domyślny panel? Twój układ zostanie usunięty.', async () => {
+    if (m === 'reset') return confirmBox('Przywrócić domyślny układ panelu? Twoje moduły i strony zostaną zastąpione domyślnymi (ustawienia, tryby i urządzenia zostają).', async () => {
       const res = await api('/api/panel/reset', {});
       if (res.ok) { S.panel = res.panel; S.page = 0; applyTheme(); if (S.edit) exitEdit(false); else renderPage(); toast('Przywrócono domyślny panel'); }
     }, 'Przywróć');
   };
-});
+}
+$('btn-settings').addEventListener('click', () => navRoot(openSettingsMenu));
 async function openProtect() {
   const res = await api('/api/devices/prefs');
   if (!res.ok) return toast('Nie można wczytać urządzeń', 'err');
@@ -1291,9 +1338,10 @@ async function openProtect() {
       '<input data-pn="' + esc(d.id) + '" value="' + esc(d.name) + '">' + '<input data-pr="' + esc(d.id) + '" value="' + esc(d.room || '') + '" placeholder="np. Pokój">' +
       '<select data-pp="' + esc(d.id) + '">' + PROTECT.map(([k, l]) => '<option value="' + k + '"' + (k === d.protect ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select>').join('') +
     '</div><div class="info-box">Pokój pozwala mówić „zgaś światło w pokoju”. Pytaj = okno potwierdzenia, zablokowane = nie da się przełączyć z panelu ani głosem.</div>';
-  showModal('Urządzenia i ochrona', h, '<button class="btn" id="dp-add">➕ Dodaj urządzenia</button><span style="flex:1"></span>' +
+  showModal('Nazwy, pokoje i ochrona', h, '<button class="btn" id="dp-add">➕ Dodaj urządzenia</button><button class="btn" id="dp-reload" title="Ponownie wczytaj /etc/domhub/devices.json">🔄 Wczytaj ponownie</button><span style="flex:1"></span>' +
     '<button class="btn" data-close>Anuluj</button><button class="btn primary" id="dp-save">Zapisz</button>');
-  $('dp-add').onclick = () => openTuya();
+  $('dp-add').onclick = () => nav(openTuya);
+  $('dp-reload').onclick = async () => { await api('/api/reload', {}); toast('Wczytano urządzenia ponownie'); nav(openProtect); };
   $('dp-save').onclick = async () => {
     const body = {};
     res.devices.forEach((d) => {
@@ -1412,46 +1460,85 @@ async function openInputs() {
 }
 const PROVIDERS = [
   ['auto', '✨', 'Automatycznie', 'Claude, gdy jest klucz; inaczej Gemini, gdy jest klucz; inaczej tylko lokalnie.'],
-  ['local', '🏠', 'Tylko lokalnie', 'Za darmo, bez internetu: światła, minutnik, prąd, koszty. Bez rozmów ogólnych.'],
-  ['gemini', '🔷', 'Gemini (Google)', 'Darmowy limit dzienny. Rozmowy, obiad, porady i te same narzędzia co Claude.'],
-  ['claude', '🟠', 'Claude (Anthropic)', 'Płatne osobno za użycie (ok. 1–3 zł/mies.). Najlepszy polski.'],
+  ['gemini', '🔷', 'Gemini (Google)', 'Darmowy limit dzienny. Rozmowy, porady i te same narzędzia (światła, prąd, minutnik).'],
+  ['claude', '🟠', 'Claude (Anthropic)', 'Płatne osobno za użycie (ok. 1–3 zł/mies.). Bardzo dobry polski. Nie przyjmuje nagrań — mowę przepisuje wtedy Gemini.'],
+  ['local', '🏠', 'Bez asystenta', 'Tylko polecenia lokalne: światła, minutnik, prąd, koszty. Bez rozmów.'],
 ];
-async function openAssistant() {
+function engineCard(e, cur, st) {
+  const list = (a) => '<ul>' + a.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul>';
+  return '<div class="eng' + (e.id === cur ? ' sel' : '') + '" data-eng="' + e.id + '"><button type="button" class="eng-h" data-eng-pick="' + e.id + '">' +
+    '<span class="e">' + e.icon + '</span><span class="eng-t"><b>' + esc(e.name) + (e.badge ? ' <i class="badge">' + esc(e.badge) + '</i>' : '') + '</b>' +
+    '<small>' + esc(e.speed) + ' · ' + esc(e.where) + '</small></span><span class="radio" aria-hidden="true"></span></button>' +
+    '<details class="eng-d"' + (e.id === cur ? ' open' : '') + '><summary>Jak to działa, zalety i wady</summary><p>' + esc(e.how) + '</p>' +
+    '<div class="eng-pc"><div><b class="ok-t">Zalety</b>' + list(e.pros) + '</div><div><b class="warn-t">Wady</b>' + list(e.cons) + '</div></div>' +
+    '<p class="eng-meta"><b>Szybkość:</b> ' + esc(e.speed) + '<br><b>Koszt:</b> ' + esc(e.cost) + '<br><b>Gdzie:</b> ' + esc(e.where) + '</p></details></div>';
+}
+async function openAssistant(msg) {
   const st = await api('/api/settings');
-  const a = st.assistant || {};
-  const keyOf = {gemini: a.gemini_key, claude: a.claude_key};
-  let h = '<div class="types prov">' + PROVIDERS.map(([k, e, t, d]) => {
-    const miss = (k === 'gemini' || k === 'claude') && !keyOf[k];
-    return '<button data-prov="' + k + '" class="' + (k === a.provider ? 'sel' : '') + '"><span class="e">' + e + '</span><span><b>' + esc(t) + '</b><span>' + esc(d) +
+  if (!st.voice) return toast('Nie można wczytać ustawień', 'err');
+  const a = st.assistant || {}, v = st.voice, vs = v.status || {}, stt = v.stt || {};
+  let eng = v.engine, prov = a.provider, route = a.route || 'local_first';
+  const opt = (list, cur) => list.map((x) => '<option value="' + esc(x.id) + '"' + (x.id === cur ? ' selected' : '') + '>' + esc(x.name + ' — ' + x.note) + '</option>').join('') +
+    (list.some((x) => x.id === cur) ? '' : '<option value="' + esc(cur) + '" selected>' + esc(cur) + '</option>');
+  const warn = [];
+  if (!a.gemini_key && eng !== 'local') warn.push('Brak klucza Gemini — dopóki go nie wpiszesz (przez SSH: <b>hubctl gemini-key</b>, klucz z aistudio.google.com), Mochi działa tylko lokalnie.');
+  if (vs.now_phone && vs.now_phone !== eng && a.gemini_key) warn.push('Teraz działa: <b>' + esc(ENGINE_NAMES[vs.now_phone]) + '</b>' +
+    (vs.live_error ? ' — Gemini Live: ' + esc(vs.live_error) : stt.paused_s ? ' — Gemini chwilowo niedostępne (' + esc(stt.last_error || 'brak internetu albo limit') + '), wraca samo' : '') + '.');
+  let h = (msg || '') + (warn.length ? '<div class="err-box">' + warn.join('<br>') + '</div>' : '') +
+    '<h4 class="sub">Jak Mochi słucha i rozumie</h4><div class="engs">' + v.engines.map((e) => engineCard(e, eng, st)).join('') + '</div>' +
+    '<div class="info-box">Bez internetu, po wyczerpaniu limitu albo przy błędzie Mochi sam przechodzi niżej (na żywo → jedno zapytanie → przepisanie → lokalnie) i wraca, gdy znowu się da. ' +
+    'Nagranie bez mowy (sam szum) nie jest nigdzie wysyłane. Urządzenia z ochroną „Pytaj” Mochi przełącza dopiero po Twoim „tak”.</div>';
+  h += '<h4 class="sub">Kto odpowiada na pytania</h4><div class="checks route-ch" id="as-routes">' + v.routes.map((r) =>
+    '<label class="route-opt"><input type="radio" name="as-route" value="' + r.id + '"' + (route === r.id ? ' checked' : '') + '><span><b>' + esc(r.name) + '</b><small>' + esc(r.note) + '</small></span></label>').join('') +
+    '</div><div class="help" id="as-route-h"></div>';
+  h += '<h4 class="sub">Asystent (model)</h4><div class="types prov">' + PROVIDERS.map(([k, e, t, d]) => {
+    const miss = (k === 'gemini' && !a.gemini_key) || (k === 'claude' && !a.claude_key);
+    return '<button data-prov="' + k + '" class="' + (k === prov ? 'sel' : '') + '"><span class="e">' + e + '</span><span><b>' + esc(t) + '</b><span>' + esc(d) +
       (miss ? ' <i class="bad-t">Brak klucza.</i>' : '') + '</span></span></button>';
   }).join('') + '</div>';
-  h += '<h4 class="sub">Kto odpowiada</h4><div class="checks route-ch">' +
-    [['local_first', 'Najpierw lokalnie, reszta model', 'światła, zużycie, minutnik od razu i bez internetu; pozostałe pytania model'],
-      ['llm_only', 'Wszystko model (np. tylko Gemini)', 'najlepiej rozumie swobodne pytania; odpowiedź po 2–4 s; bez internetu działają polecenia lokalne']]
-      .map(([k, t, d]) => '<label class="route-opt"><input type="radio" name="as-route" value="' + k + '"' + ((a.route || 'local_first') === k ? ' checked' : '') + '><span><b>' + t + '</b><small>' + d + '</small></span></label>').join('') + '</div>';
-  h += '<div class="info-box">Teraz działa: <b>' + esc({claude: 'Claude (' + (a.model || '') + ')', gemini: 'Gemini (' + (a.gemini_model || '') + ')', local: 'tylko lokalne polecenia'}[a.active] || a.active) + '</b>. ' +
-    'Klucze wpisujesz raz przez SSH: <b>hubctl gemini-key</b> (aistudio.google.com) albo <b>hubctl assistant-key</b> (Claude). ' +
-    ((a.route || 'local_first') === 'llm_only' ? 'Wszystko obsługuje model; gdy nie odpowiada (internet, limit), polecenia wykonuje Chromebook.' : 'Proste polecenia rozpoznaje Chromebook — do modelu trafia tylko to, czego nie zrozumiał.') +
-    (a.active === 'gemini' ? '<br>Gemini za darmo: Google może wykorzystać treść rozmów do ulepszania modeli. Nie podawaj asystentowi haseł ani danych prywatnych.' : '') + '</div>';
-  h += '<h4 class="sub">Działa bez internetu</h4><ul class="examples">' +
+  h += '<div class="form" style="margin-top:12px"><label for="as-gm">Model Gemini</label><select id="as-gm">' + opt(v.assistant_models, a.gemini_model) + '</select></div>';
+  h += '<details class="adv"><summary>Zaawansowane: modele mowy i głos rozmowy na żywo</summary><div class="form">' +
+    '<label for="as-stt">Przepisywanie mowy</label><select id="as-stt">' + opt(v.stt_models, v.stt_model) + '</select>' +
+    '<label for="as-lm">Rozmowa na żywo</label><select id="as-lm">' + opt(v.live_models, v.live_model) + '</select>' +
+    '<label for="as-lv">Głos na żywo</label><select id="as-lv">' + v.voices.map((x) => '<option' + (x === v.live_voice ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select>' +
+    '<span></span><div class="help">Statystyka przepisywania: ' + (stt.gemini || 0) + ' przez Gemini, ' + (stt.vosk || 0) + ' zapasowo Vosk, ' + (stt.silence || 0) + ' bez mowy (nie wysłane)' +
+    (stt.last_ms ? '; ostatnio ' + (stt.last_ms / 1000).toFixed(1) + ' s (' + esc(stt.last_model || '') + ')' : '') + (stt.last_error ? '; ostatni problem: ' + esc(stt.last_error) : '') + '.</div></div></details>';
+  h += '<details class="adv"><summary>Przykłady poleceń</summary><h4 class="sub">Działa też bez internetu</h4><ul class="examples">' +
     ['zgaś światło w pokoju', 'ustaw ciepłe światło na 40 procent', 'włącz tryb film', 'wyłącz komputer', 'ile prądu zużyłem dzisiaj',
       'ile teraz pobiera lodówka', 'ile w tym miesiącu kosztowała lodówka', 'ustaw minutnik na 10 minut', 'co jest włączone', 'jaka jest pogoda']
       .map((x) => '<li>„' + x + '”</li>').join('') + '</ul>' +
-    '<h4 class="sub">Z Gemini albo Claude dodatkowo</h4><ul class="examples">' +
+    '<h4 class="sub">Z asystentem dodatkowo</h4><ul class="examples">' +
     ['co mogę zrobić na obiad z ziemniaków i jajek', 'czy lodówka w tym miesiącu zużyła więcej niż w zeszłym', 'które urządzenie najwięcej mnie kosztuje',
-      'przygaś światło i nastaw minutnik na makaron', 'co ubrać przy tej pogodzie'].map((x) => '<li>„' + x + '”</li>').join('') + '</ul>';
-  showModal('Asystent', h, '<button class="btn" id="as-voice">🎤 Głos i mikrofon</button><span style="flex:1"></span><button class="btn" data-close>Zamknij</button><button class="btn primary" id="as-save">Zapisz</button>');
-  let prov = a.provider;
-  document.querySelectorAll('#modal [data-prov]').forEach((b) => b.addEventListener('click', () => {
-    prov = b.dataset.prov;
-    document.querySelectorAll('#modal [data-prov]').forEach((x) => x.classList.toggle('sel', x === b));
+      'przygaś światło i nastaw minutnik na makaron', 'co ubrać przy tej pogodzie'].map((x) => '<li>„' + x + '”</li>').join('') + '</ul></details>' +
+    '<div class="info-box">Gemini za darmo: Google może wykorzystać treść rozmów do ulepszania modeli — nie podawaj asystentowi haseł ani danych prywatnych. ' +
+    'Klucze wpisujesz raz przez SSH: <b>hubctl gemini-key</b> albo <b>hubctl assistant-key</b> (Claude).</div>';
+  showModal('Asystent i mowa', h, '<button class="btn" id="as-voice">🎤 Słowa budzące i mikrofon</button><span style="flex:1"></span>' +
+    '<button class="btn" data-close>Zamknij</button><button class="btn primary" id="as-save">Zapisz</button>');
+  const body = $('modal-body');
+  const routeHelp = () => {
+    $('as-route-h').textContent = eng === 'audio' || eng === 'live' ? 'Przy silniku „' + ENGINE_NAMES[eng] + '” zawsze odpowiada asystent; lokalnie tylko bez internetu.'
+      : eng === 'local' ? 'Przy „Tylko lokalnie” odpowiada zawsze Chromebook.' : '';
+    body.querySelectorAll('#as-routes input').forEach((x) => { x.disabled = eng !== 'transcribe'; });
+  };
+  routeHelp();
+  body.querySelectorAll('[data-eng-pick]').forEach((b) => b.addEventListener('click', () => {
+    eng = b.dataset.engPick;
+    body.querySelectorAll('.eng').forEach((x) => { x.classList.toggle('sel', x.dataset.eng === eng); x.querySelector('details').open = x.dataset.eng === eng; });
+    routeHelp();
   }));
-  $('as-voice').onclick = () => openVoice();
+  body.querySelectorAll('[data-prov]').forEach((b) => b.addEventListener('click', () => {
+    prov = b.dataset.prov;
+    body.querySelectorAll('[data-prov]').forEach((x) => x.classList.toggle('sel', x === b));
+  }));
+  $('as-voice').onclick = () => nav(openVoice);
   $('as-save').onclick = async () => {
-    const rt = document.querySelector('#modal [name=as-route]:checked');
-    const r = await api('/api/settings', {assistant: {provider: prov, route: rt ? rt.value : 'local_first'}}, 'PUT');
-    toast(r.ok ? 'Zapisano' : 'Błąd: ' + (r.error || ''), r.ok ? '' : 'err');
-    if (r.ok) { closeModal(); refresh(); }
+    const rt = body.querySelector('[name=as-route]:checked');
+    const r = await api('/api/settings', {assistant: {provider: prov, route: rt ? rt.value : route, gemini_model: $('as-gm').value},
+      voice: {engine: eng, stt_model: $('as-stt').value, live_model: $('as-lm').value, live_voice: $('as-lv').value}}, 'PUT');
+    if (!r.ok) return toast('Błąd: ' + (r.error || ''), 'err');
+    refresh();
+    openAssistant('<div class="ok-box">✅ Zapisano. ' + esc('Mochi rozumie teraz przez: „' + ENGINE_NAMES[r.voice.engine] + '”.') +
+      (r.voice.engine === 'live' ? ' Rozmowa na żywo działa w widoku telefonu (nasłuch „Hej Mochi” albo 🎤).' : '') + '</div>');
   };
 }
 async function openRemote() {
@@ -1516,7 +1603,7 @@ async function openScreen() {
     refresh();
   }, '<button class="btn" id="sv-preview">▶ Podgląd wygaszacza</button><button class="btn" id="sv-presence">🏠 Obecność w domu</button><span style="flex:1"></span>');
   $('sv-preview').onclick = () => { closeModal(); sleep(); };
-  $('sv-presence').onclick = () => openPresence();
+  $('sv-presence').onclick = () => nav(openPresence);
 }
 $('btn-update').addEventListener('click', () => openUpdates());
 
@@ -1540,32 +1627,31 @@ async function openVoice(msg) {
   const outOpts = opt('auto', 'Automatycznie — USB, gdy podłączony', v.output_device) +
     v.outputs.map((o) => opt(o.node, (o.usb ? '🔊 ' : '🔈 ') + o.name + (o.default ? ' (teraz gra)' : ''), v.output_device)).join('') +
     (v.output_device && v.output_device !== 'auto' && !v.outputs.some((o) => o.node === v.output_device) ? opt(v.output_device, v.output_device + ' (niepodłączony)', v.output_device) : '');
-  let h = (msg || '') + '<div class="stat small" style="margin-top:0"><div><span>Nasłuch</span><b class="' + (v.running ? 'ok-t">działa' + (v.mic_in_use ? ' · ' + esc(v.mic_in_use) : '') : 'warn-t">' + (v.enabled ? 'nie działa: ' + esc(v.problem || '?') : 'wyłączony')) + '</b></div></div>';
-  h += '<div class="form"><label for="vo-en">Słuchaj słowa budzącego</label><input type="checkbox" id="vo-en"' + (v.enabled ? ' checked' : '') + '>' +
-    '<div class="help">Wyłączone = mikrofon nie jest używany wcale.</div></div>';
+  let h = (msg || '') + '<div class="stat small" style="margin-top:0"><div><span>Mikrofon DomHuba</span><b class="' + (v.running ? 'ok-t">słucha' + (v.mic_in_use ? ' · ' + esc(v.mic_in_use) : '') : 'warn-t">' + (v.enabled ? 'nie działa: ' + esc(v.problem || '?') : 'wyłączony')) + '</b></div>' +
+    '<div><span>Telefony z nasłuchem</span><b>' + (v.phones || 0) + '</b></div></div>';
+  h += '<div class="form"><label for="vo-en">Mikrofon DomHuba słucha</label><input type="checkbox" id="vo-en"' + (v.enabled ? ' checked' : '') + '>' +
+    '<div class="help">Wyłącz, gdy mikrofon Chromebooka nie działa albo nie jest potrzebny — oszczędza procesor. „Hej Mochi” z telefonu działa dalej (dźwięk z telefonu rozpoznaje DomHub).</div></div>';
   h += '<h4 class="sub">Słowa budzące (zaznacz 1–4)</h4><div class="wake-list">' + v.presets.map(wakeRow).join('') + custom.map(wakeRow).join('') + '</div>' +
-    '<div class="form"><label for="vo-own">Własne</label><input type="text" id="vo-own" placeholder="np. hej panelu" data-osk></div>';
+    '<div class="form"><label for="vo-own">Własne</label><input type="text" id="vo-own" placeholder="np. hej panelu" data-osk></div>' + oskHtml();
   h += '<h4 class="sub">Sprzęt</h4><div class="form">' +
-    '<label for="vo-mic">Mikrofon</label><select id="vo-mic">' + micOpts + '</select>' +
-    '<label for="vo-out">Głośnik</label><select id="vo-out">' + outOpts + '</select>' +
+    '<label for="vo-mic">Mikrofon DomHuba</label><select id="vo-mic">' + micOpts + '</select>' +
+    '<label for="vo-out">Głośnik DomHuba</label><select id="vo-out">' + outOpts + '</select>' +
     '<label for="vo-sec">Czas na polecenie</label><div class="rng"><input type="range" id="vo-sec" min="3" max="15" value="' + esc(v.listen_seconds) +
     '" oninput="this.nextElementSibling.textContent=this.value+\' s\'"><output>' + esc(v.listen_seconds) + ' s</output></div>' +
     '<label for="vo-sens">Czułość słowa budzącego</label><select id="vo-sens">' +
     [['high', 'Wysoka — reaguje najszybciej'], ['normal', 'Średnia — mniej fałszywych pobudek'], ['low', 'Niska — po słowie budzącym zrób krótką pauzę']]
-      .map(([k, t]) => '<option value="' + k + '"' + ((v.wake_sensitivity || 'high') === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></div>';
-  const st = v.stt || {};
-  h += '<h4 class="sub">Rozpoznawanie pytania</h4><div class="form"><label for="vo-stt">Pytanie przepisuje</label><select id="vo-stt">' +
-    [['auto', 'Gemini, gdy jest klucz (polecane)'], ['gemini', 'Gemini'], ['vosk', 'tylko DomHub (Vosk), bez internetu']]
-      .map(([k, t]) => '<option value="' + k + '"' + ((st.mode || 'auto') === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>' +
-    '<div class="help">' + (st.key ? 'Gemini: ' + (st.gemini || 0) + ' pytań, Vosk zapasowo: ' + (st.vosk || 0) +
-      (st.last_ms ? ', ostatnio ' + (st.last_ms / 1000).toFixed(1) + ' s' : '') + (st.last_error ? ' · ostatni problem: ' + esc(st.last_error) : '') + '.'
-      : '⚠️ Brak klucza Gemini — wpisz go przez SSH: hubctl gemini-key. Do tego czasu rozpoznaje Vosk.') +
-    ' Bez internetu, przy limicie albo błędzie pytanie zawsze rozpoznaje Vosk.</div></div>';
+      .map(([k, t]) => '<option value="' + k + '"' + ((v.wake_sensitivity || 'high') === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>' +
+    '<span></span><div class="help">Czas na polecenie: ile sekund Mochi czeka na pytanie po „Hej Mochi”, gdy nic nie mówisz (dłuższe pytanie nie jest ucinane). ' +
+    'Czułość dotyczy mikrofonu DomHuba; czułość telefonu ustawiasz na telefonie (⚙️ Głos i rozmowa).</div></div>';
+  h += '<div class="info-box">Jak Mochi rozumie pytania (Gemini Transcribe, jedno zapytanie, rozmowa na żywo, lokalnie) wybierasz w ' +
+    '<button class="btn small" id="vo-asst">🎙️ Asystent i mowa</button></div>';
   h += '<div id="vo-test"></div><div class="info-box">Jak mówić: naturalnie, także jednym tchem — <b>„' + esc(prettyWake(words[0] || 'hej mochi')) + ', jakie jest teraz zużycie”</b>. ' +
     'Pytanie słychać od chwili przed słowem budzącym, krótka pauza w zdaniu go nie ucina. ' +
     'Bez słowa budzącego: dotknij Mochi albo przycisku mikrofonu. Mikrofon i głośnik USB działają od razu po podłączeniu, gdy wybrane jest „Automatycznie”.</div>';
-  showModal('Głos i mikrofon', h, '<button class="btn" id="vo-mtest">🎙 Test mikrofonu</button><button class="btn" id="vo-stest">🔊 Test głośnika</button>' +
+  showModal('Słowa budzące i mikrofon', h, '<button class="btn" id="vo-mtest">🎙 Test mikrofonu</button><button class="btn" id="vo-stest">🔊 Test głośnika</button>' +
     '<span style="flex:1"></span><button class="btn" data-close>Zamknij</button><button class="btn primary" id="vo-save">Zapisz</button>');
+  oskBind($('modal-body'), true);
+  $('vo-asst').onclick = () => nav(openAssistant);
   $('vo-stest').onclick = async () => { await api('/api/sound/test', {}); await api('/api/say', {text: 'Cześć, tu Mochi. Słyszysz mnie dobrze?'}); };
   $('vo-mtest').onclick = async () => {
     const b = $('vo-mtest'); b.disabled = true; b.textContent = '🎙 Mów teraz… (3 s)';
@@ -1581,8 +1667,7 @@ async function openVoice(msg) {
     if (!sel.length) { $('vo-test').innerHTML = tuyaError({error: 'Zaznacz przynajmniej jedno słowo budzące.'}); return; }
     const b = $('vo-save'); b.disabled = true; b.textContent = 'Zapisuję…';
     const r = await api('/api/voice', {enabled: $('vo-en').checked, wake_words: sel, input_device: $('vo-mic').value,
-      output_device: $('vo-out').value, listen_seconds: Number($('vo-sec').value), wake_sensitivity: $('vo-sens').value,
-      stt: $('vo-stt').value}, 'PUT');
+      output_device: $('vo-out').value, listen_seconds: Number($('vo-sec').value), wake_sensitivity: $('vo-sens').value}, 'PUT');
     if (!r.ok) { b.disabled = false; b.textContent = 'Zapisz'; $('vo-test').innerHTML = tuyaError(r); return; }
     refresh();
     openVoice('<div class="ok-box">✅ Zapisano.' + (r.running ? ' Nasłuch uruchomiony ponownie.' : '') + '</div>');
@@ -1596,13 +1681,14 @@ const OSK_LAYERS = {
 };
 function oskWanted() { return !S.who || S.who.local !== false; }
 function oskHtml() { return oskWanted() ? '<div class="osk" id="osk"></div>' : ''; }
-function oskBind(root) {
+function oskBind(root, lazy) {
+  // lazy: klawiatura schowana, dopoki nie dotkniesz pola tekstowego (okna, w ktorych pisanie jest opcjonalne)
   const inputs = [...root.querySelectorAll('[data-osk]')];
   const box = root.querySelector('#osk');
   if (!inputs.length) return;
-  const mark = (el) => { S.oskTarget = el; inputs.forEach((i) => i.classList.toggle('osk-on', i === el)); };
+  const mark = (el) => { S.oskTarget = el; inputs.forEach((i) => i.classList.toggle('osk-on', i === el)); if (box && lazy) box.hidden = false; };
   inputs.forEach((i) => { i.addEventListener('focus', () => mark(i)); i.addEventListener('pointerdown', () => mark(i)); });
-  mark(inputs[0]);
+  if (lazy && box) box.hidden = true; else mark(inputs[0]);
   if (!box) return;
   let shift = false, layer = 'abc';
   const key = (k, label, cls) => '<button type="button" class="' + (cls || '') + '" data-k="' + esc(k) + '">' + esc(label || k) + '</button>';
@@ -1628,7 +1714,9 @@ function oskBind(root) {
     else if (k === 'clear') t.value = '';
     else if (k === 'next') {
       const i = inputs.indexOf(t);
-      if (i < inputs.length - 1) mark(inputs[i + 1]); else document.querySelector('#modal .osk-enter')?.click();
+      if (i < inputs.length - 1) mark(inputs[i + 1]);
+      else if (lazy) { box.hidden = true; inputs.forEach((x) => x.classList.remove('osk-on')); S.oskTarget = null; }
+      else document.querySelector('#modal .osk-enter')?.click();
       return;
     } else { t.value += b.textContent === 'spacja' ? ' ' : b.textContent; if (shift) { shift = false; draw(); } }
     t.dispatchEvent(new Event('input'));
@@ -2099,7 +2187,10 @@ function onState(s) {
   const ke = (s.key_errors || []).join(', ');
   if (ke && ke !== S.keyErrors) toast('🔑 ' + ke + ': urządzenie nie przyjmuje klucza (sparowane ponownie?)', 'err', false, ['Napraw', () => openTuya()]);
   S.keyErrors = ke;
-  if (S.popup && !$('modal').hidden && Date.now() > S.holdUntil) $('modal-body').innerHTML = deviceHtml(S.popup);
+  if (S.popup && !$('modal').hidden && Date.now() > S.holdUntil) {     // tylko czesc zywa - pola profilu zostaja pod palcem
+    const live = $('dev-live'), e = resolve(S.popup);
+    if (live && e) live.innerHTML = deviceLiveHtml(e); else if (!live) $('modal-body').innerHTML = deviceHtml(S.popup);
+  }
   const v = s.voice && s.voice.state;
   if (S.asleep && (v === 'listening' || v === 'speaking')) wake(false);
   renderBodies();

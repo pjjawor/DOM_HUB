@@ -480,7 +480,7 @@ function migratePanel(p) {
 
 /* --- dodatkowe akcje dotyku (wywoluje onAction z panel.js) ----------------------------------- */
 async function onAction2(a, t) {
-  if (a === 'def-now' || a === 'def-clear' || a === 'def-more') return defaultAction(a, t);
+  if (a === 'def-more') return openLightModes();
   if (a === 'mb-lights') return setLights('bulbs', {on: !byKind('bulb').some((e) => e.on)});
   if (a === 'cost-refresh') { toast('Pytam arkusz o koszty…'); const r = await api('/api/costs/refresh', {}); if (r && r.ok === false && r.error) toast(r.error, 'err'); return; }
   if (a === 'fact-next') { S.factN = S.factN || {}; const id = t.dataset.mid; S.factN[id] = (S.factN[id] ?? Math.floor(Date.now() / 3600000)) + 1; return renderBodies(true); }
@@ -715,9 +715,12 @@ function mobileInit() {
     '<select id="mb-follow"><option value="question">Słuchaj dalej, gdy Mochi o coś pyta</option><option value="always">Zawsze słuchaj jeszcze 8 sekund</option>' +
     '<option value="never">Nie słuchaj dalej</option></select></label>' +
     '<label class="mb-opt sel col"><span><b>Rozpoznawanie pytania</b><small id="mb-stt-h"></small></span><select id="mb-stt">' +
-    '<option value="gemini">DomHub + Gemini — najdokładniej, całe zdanie (polecane)</option>' +
+    '<option value="gemini">DomHub — silnik z ustawień (polecane)</option>' +
     '<option value="google">Google w telefonie — po „Hej Mochi” poczekaj na sygnał</option><option value="local" hidden>Na telefonie — bez wysyłania nagrań</option>' +
-    '<option value="hub">DomHub — prywatnie, bez internetu</option></select></label>' +
+    '<option value="hub">DomHub bez internetu (tylko Vosk)</option></select></label>' +
+    '<label class="mb-opt sel col"><span><b>Jak Mochi rozumie</b><small>Wspólne dla telefonu i DomHuba. <a href="#" id="mb-eng-more">Opis, zalety i wady →</a></small></span><select id="mb-eng">' +
+    '<option value="transcribe">Przepisanie + asystent (polecane)</option><option value="audio">Jedno zapytanie (dźwięk prosto do asystenta)</option>' +
+    '<option value="live">Rozmowa na żywo (Gemini Live)</option><option value="local">Tylko lokalnie (bez internetu)</option></select></label>' +
     '<label class="mb-opt sel col"><span><b>Czułość „Hej Mochi”</b><small>Gdy Mochi budzi się sam (np. od telewizora), wybierz niższą.</small></span><select id="mb-level">' +
     '<option value="high">Wysoka — reaguje najszybciej</option><option value="normal">Średnia</option><option value="low">Niska — po „Hej Mochi” zrób krótką pauzę</option></select></label>' +
     '<h4>Dźwięki</h4>' +
@@ -809,7 +812,7 @@ function mvTone(kind) {
   const p = mbPrefs();
   if (kind === 'timer' ? !p.timers : !p.sounds) return;
   try {
-    const c = MV.ctx || MV.toneCtx || (MV.toneCtx = new AudioContext());
+    const c = mvOutCtx();
     if (c.state === 'suspended') c.resume().catch(() => {});
     const t0 = c.currentTime + 0.01;
     for (const [f, at, d] of MV_TONES[kind]) {
@@ -846,7 +849,7 @@ function mvInit() {
     el.onchange = () => { mbSet(key, el[prop]); if (after) after(el[prop]); };
   };
   bind('mb-tts', 'tts', 'checked');
-  bind('mb-home', 'home', 'checked');
+  bind('mb-home', 'home', 'checked', () => mvReconnect());
   bind('mb-snd', 'sounds', 'checked');
   bind('mb-tmr', 'timers', 'checked');
   bind('mb-vsel', 'voice', 'value', () => mvSay('Tak będę teraz mówić.'));
@@ -861,6 +864,14 @@ function mvInit() {
   bind('mb-stt', 'stt', 'value', (v) => { mvSttHelp(); mvReconnect(); if (v === 'local') mvLocalCheck(true); });
   $('mb-stt').value = mbPrefs().stt;
   mvSttHelp();
+  const eng = ((S.state || {}).voice || {}).engine || {};
+  if (eng.engine) $('mb-eng').value = eng.engine;
+  $('mb-eng').onchange = async () => {
+    const r = await api('/api/settings', {voice: {engine: $('mb-eng').value}}, 'PUT');
+    toast(r.ok ? 'Mochi rozumie teraz przez: ' + ENGINE_NAMES[r.voice.engine] : 'Błąd: ' + (r.error || ''), r.ok ? '' : 'err');
+    if (r.ok) { MV.engine = (r.voice.status || {}).now_phone || r.voice.engine; mvSttHelp(); mvReconnect(); }
+  };
+  $('mb-eng-more').onclick = (ev) => { ev.preventDefault(); navRoot(openAssistant); };
   $('mb-send').onclick = () => mvAsk($('mb-q').value);
   $('mb-q').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') mvAsk($('mb-q').value); });
   $('mb-live').onclick = () => { if (MV.state === 'speaking') mvStopSpeaking(true); };
@@ -884,14 +895,20 @@ function mvInit() {
     setTimeout(() => { if (MV.state === 'idle') mvCapture('tap'); }, 500);
   }
 }
+const ENGINE_TXT = {
+  transcribe: 'Teraz: „Przepisanie + asystent” — nagranie przepisuje Gemini Transcribe, odpowiada asystent.',
+  audio: 'Teraz: „Jedno zapytanie” — nagranie idzie od razu do asystenta.',
+  live: 'Teraz: „Rozmowa na żywo” — Gemini Live odpowiada własnym głosem, od razu.',
+  local: 'Teraz: tylko lokalnie — DomHub bez internetu (Vosk), proste polecenia.'};
 function mvSttHelp() {
   const v = mbPrefs().stt;
-  const noKey = v === 'gemini' && MV.gemini === false;
+  const noKey = v === 'gemini' && MV.gemini === false && MV.engine !== 'local';
   $('mb-stt-h').textContent = noKey ? '⚠️ Na DomHubie nie ma klucza Gemini — teraz pytanie rozpoznaje DomHub (Vosk). Klucz: hubctl gemini-key.' : {
-    gemini: 'Mów naturalnie, także jednym tchem: „Hej Mochi, jakie jest teraz zużycie”. Nagranie pytania przepisuje Gemini; bez internetu odpowiada DomHub sam.',
+    gemini: 'Mów naturalnie, także jednym tchem: „Hej Mochi, jakie jest teraz zużycie”. Jak Mochi rozumie, wybierasz na panelu: ⚙ → Asystent i mowa. ' +
+      (ENGINE_TXT[MV.engine] || '') + ' Bez internetu odpowiada DomHub sam.',
     google: 'Rozpoznaje Google w telefonie. Po „Hej Mochi” poczekaj na sygnał — Android potrzebuje chwili na przełączenie mikrofonu.',
     local: 'Rozpoznaje sam telefon (Chrome); za pierwszym razem pobierze polski pakiet mowy.',
-    hub: 'Rozpoznaje DomHub, nic nie wychodzi poza dom. Rozumie gorzej niż Google, ale możesz mówić jednym tchem: „Hej Mochi, zgaś światło”.'}[v] || '';
+    hub: 'Rozpoznaje DomHub, nic nie wychodzi poza dom. Rozumie gorzej niż Gemini, ale możesz mówić jednym tchem: „Hej Mochi, zgaś światło”.'}[v] || '';
 }
 async function mvLocalCheck(install) {
   const SR = SRClass();
@@ -922,6 +939,7 @@ function mvOnState(s) {             // minutnik skonczony -> dzwonek, wibracja i
 function plVoice() { return (window.speechSynthesis ? speechSynthesis.getVoices() : []).find((v) => /^pl(-|_|$)/i.test(v.lang)); }
 function mvStopSpeaking(user) {
   MV.token++;
+  mvLiveStop(); MV.live = null;
   if (window.speechSynthesis) speechSynthesis.cancel();
   if (MV.audio) { MV.audio.pause(); MV.audio = null; }
   if (user && MV.state === 'speaking') mvIdle();
@@ -1085,11 +1103,81 @@ function mvHubText(text) {
   mvIdle('Nie usłyszałem pytania.');
 }
 
+/* silnik "Jedno zapytanie": DomHub odsyla od razu i to, co uslyszal, i odpowiedz */
+function mvHubAnswer(m) {
+  clearTimeout(MV.hubT);
+  MV.mode = 'hold'; MV.partial = '';
+  const q = wakeStrip(m.q || '', MV.words);
+  if (!q && !m.a) {
+    if (MV.why === 'follow') { mvTone('end'); return mvIdle(); }
+    mvTone('error');
+    return mvIdle('Nie usłyszałem pytania.');
+  }
+  mvTone('done');
+  const h = {q: q || '🎙 (nagranie)', a: m.a || ''};
+  MV.hist.push(h); MV.hist = MV.hist.slice(-6); mvSaveChat(); mvRenderChat();
+  $('mb-q').value = '';
+  if (MV.why === 'follow' && MV_END.test(q)) { mvTone('end'); return mvIdle('Koniec rozmowy.'); }
+  mvStatus('speaking');
+  mvSay(m.a, () => mvAfter(m.a, true));
+}
+/* Gemini Live: glos odpowiedzi przychodzi kawalkami (PCM 16 bit, 24 kHz) i gra od razu, jeden za drugim */
+function mvLivePlay(buf) {
+  if (!MV.live || !mbPrefs().tts) return;
+  const c = mvOutCtx(), a = new Int16Array(buf);
+  if (!a.length) return;
+  const ab = c.createBuffer(1, a.length, 24000), ch = ab.getChannelData(0);
+  for (let i = 0; i < a.length; i++) ch[i] = a[i] / 32768;
+  const s = c.createBufferSource();
+  s.buffer = ab; s.connect(c.destination);
+  const at = Math.max(c.currentTime + 0.04, MV.live.t || 0);
+  s.start(at);
+  MV.live.t = at + ab.duration;
+  MV.live.src.push(s);
+  if (MV.state !== 'speaking') mvStatus('speaking');
+}
+function mvLiveStop() {
+  if (!MV.live) return;
+  MV.live.src.forEach((s) => { try { s.stop(); } catch (e) { /* juz skonczyl */ } });
+  MV.live.src = []; MV.live.t = 0;
+}
+function mvLiveDone(m) {
+  if (!MV.live) return;
+  clearTimeout(MV.hubT);
+  const L = MV.live;
+  L.done = true;
+  const q = wakeStrip(m.q || '', MV.words);
+  L.h.q = q || L.h.q; L.h.a = m.a || L.h.a || '';
+  mvSaveChat(); mvRenderChat();
+  const tok = MV.token;
+  const left = L.t ? Math.max(0, (L.t - mvOutCtx().currentTime) * 1000) : 0;
+  // bez glosu w telefonie (wylaczone czytanie) albo bez dzwieku: tekst czyta telefon jak zwykle
+  if (!mbPrefs().tts || !L.src.length) {
+    if (MV.why === 'follow' && MV_END.test(q)) { mvTone('end'); return mvIdle('Koniec rozmowy.'); }
+    return mvSay(L.h.a, () => mvAfter(L.h.a, true));
+  }
+  setTimeout(() => {
+    if (tok !== MV.token || MV.live !== L) return;
+    MV.live = null;
+    if (MV.why === 'follow' && MV_END.test(q)) { mvTone('end'); return mvIdle('Koniec rozmowy.'); }
+    mvAfter(L.h.a, true);
+  }, left + 150);
+}
+
 /* --- mikrofon i polaczenie z DomHubem ------------------------------------------------------------ */
+function mvOutCtx() {          // dzwieki i glos Gemini Live: zwykla czestotliwosc urzadzenia (mikrofon ma osobny 16 kHz)
+  if (!MV.toneCtx) MV.toneCtx = new AudioContext();
+  if (MV.toneCtx.state === 'suspended') MV.toneCtx.resume().catch(() => {});
+  return MV.toneCtx;
+}
 function mvAudio() {          // AudioContext tworzony od razu (jeszcze w dotknieciu), modul dzwieku doladowany potem
   if (MV.audioP) return MV.audioP;
-  const ctx = new AudioContext();
+  // 16 kHz od razu w przegladarce: jej resampler (filtr) jest lepszy niz usrednianie w module - czystszy dzwiek
+  // dla rozpoznawania mowy. Gdy przegladarka nie pozwala (stary Firefox), zwykly kontekst i usrednianie.
+  let ctx;
+  try { ctx = MV.no16k ? new AudioContext() : new AudioContext({sampleRate: 16000}); } catch (e) { ctx = new AudioContext(); }
   MV.ctx = ctx;
+  mvOutCtx();
   MV.audioP = (async () => {
     try {
       const v = ((document.querySelector('script[src*="panel2.js"]') || {}).src || '').split('?v=')[1] || '';
@@ -1164,7 +1252,17 @@ async function mvStreamUp() {       // mikrofon + polaczenie; 'tap', gdy przegla
   if (!MV.stream) {
     const st = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
     if (MV.stream) st.getTracks().forEach((t) => t.stop());
-    else { MV.stream = st; MV.src = MV.ctx.createMediaStreamSource(st); MV.src.connect(MV.node); }
+    else {
+      try { MV.src = MV.ctx.createMediaStreamSource(st); } catch (e) {
+        if (MV.no16k || MV.ctx.sampleRate === 48000 || MV.ctx.sampleRate === 44100) throw e;
+        // przegladarka nie laczy mikrofonu z kontekstem 16 kHz -> zwykly kontekst (modul sam zmniejszy czestotliwosc)
+        MV.no16k = true; MV.audioP = null; try { MV.ctx.close(); } catch (e2) { /* juz zamkniety */ }
+        await mvAudio();
+        if (MV.ctx.state === 'suspended') await MV.ctx.resume().catch(() => {});
+        MV.src = MV.ctx.createMediaStreamSource(st);
+      }
+      MV.stream = st; MV.src.connect(MV.node);
+    }
   }
   if (!MV.ws) mvConnect();
   return 'ok';
@@ -1190,16 +1288,17 @@ function mvReconnect() {            // nowa czulosc / sposob rozpoznawania -> no
 function mvConnect() {
   const p = mbPrefs();
   const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/wake?level=' +
-    encodeURIComponent(p.level) + '&stt=' + (p.stt === 'hub' || p.stt === 'gemini' ? p.stt : 'browser'));
+    encodeURIComponent(p.level) + '&stt=' + (p.stt === 'hub' || p.stt === 'gemini' ? p.stt : 'browser') + (p.home ? '&home=1' : ''));
   ws.binaryType = 'arraybuffer';
   MV.ws = ws; MV.ready = false;
   ws.onmessage = (ev) => {
     if (MV.ws !== ws) return;
+    if (ev.data instanceof ArrayBuffer) return mvLivePlay(ev.data);      // glos odpowiedzi Gemini Live (PCM 24 kHz)
     let m = {};
     try { m = JSON.parse(ev.data); } catch (e) { return; }
     if (m.ev === 'ready') {
       MV.retry = 0; MV.ready = true; MV.words = m.words || [];
-      if (typeof m.gemini === 'boolean' && MV.gemini !== m.gemini) { MV.gemini = m.gemini; mvSttHelp(); }
+      if ((typeof m.gemini === 'boolean' && MV.gemini !== m.gemini) || MV.engine !== m.engine) { MV.gemini = m.gemini; MV.engine = m.engine; mvSttHelp(); }
       if (MV.mode !== 'cmd') ws.send(JSON.stringify({op: 'pause'}));
       if (MV.state === 'idle' && MV.wanted && !document.hidden) mvWakeResume();
     } else if (m.ev === 'wake') {
@@ -1213,9 +1312,30 @@ function mvConnect() {
     } else if (m.ev === 'dup') {
       mvFlash('„Hej Mochi” usłyszał też głośnik w domu — odpowiada on.', 4000);
     } else if (m.ev === 'partial') {
-      if (MV.mode === 'cmd' && MV.state === 'listening') { MV.partial = wakeStrip(m.text, MV.words); $('mb-q').value = MV.partial; mvStatus('listening', MV.partial ? '„' + MV.partial + '”' : ''); }
+      if ((MV.mode === 'cmd' && MV.state === 'listening') || (MV.live && !MV.live.done)) {
+        MV.partial = wakeStrip(m.text, MV.words);
+        if (MV.live && !MV.live.done) { MV.live.h.q = MV.partial || '…'; mvRenderChat(); return; }
+        $('mb-q').value = MV.partial; mvStatus('listening', MV.partial ? '„' + MV.partial + '”' : '');
+      }
     } else if (m.ev === 'text') {
       if (MV.mode === 'cmd' || MV.state === 'listening') mvHubText(m.text || '');
+    } else if (m.ev === 'answer') {
+      if (MV.mode === 'cmd' || MV.state === 'listening') mvHubAnswer(m);
+    } else if (m.ev === 'live_start') {              // Gemini Live: pytanie skonczone, odpowiedz zaraz poplynie
+      clearTimeout(MV.hubT);
+      MV.mode = 'hold';
+      mvTone('done');
+      mvStatus('thinking');
+      const h = {q: MV.partial || '…', a: null};
+      MV.live = {t: 0, src: [], h, done: false};
+      MV.hist.push(h); MV.hist = MV.hist.slice(-6); mvRenderChat();
+      MV.hubT = setTimeout(() => { if (MV.live && !MV.live.done && MV.state !== 'idle') { mvLiveStop(); mvTone('error'); mvIdle('Gemini nie odpowiedziało.'); } }, 25000);
+    } else if (m.ev === 'live_out') {
+      if (MV.live) { MV.live.h.a = m.text; mvRenderChat(); }
+    } else if (m.ev === 'live_done') {
+      mvLiveDone(m);
+    } else if (m.ev === 'live_end') {
+      if (MV.live && !MV.live.done && MV.state === 'thinking') { mvLiveStop(); mvIdle(m.why ? 'Rozmowa przerwana: ' + m.why : ''); }
     } else if (m.ev === 'error') {
       toast('Nasłuch: ' + m.error, 'err', true);
       if (MV.state === 'listening') { MV.mode = 'off'; mvIdle(); }
@@ -1277,6 +1397,8 @@ function renderMobile() {
   mvOnState(S.state);
   if (S.mbHold && Date.now() < S.mbHold) return;      // nie przerysowuj pod palcem przesuwajacym suwak
   const s = S.state || {}, w = s.weather, bulbs = byKind('bulb'), plugs = byKind('switch'), on = bulbs.some((e) => e.on);
+  const ee = $('mb-eng');
+  if (ee && document.activeElement !== ee && s.voice && s.voice.engine && s.voice.engine.engine) ee.value = s.voice.engine.engine;
   $('mb-wx').textContent = w ? w.icon + ' ' + w.temp + '°' : '';
   $('mb-conn').classList.toggle('ok', S.connected);
   let h = '<section class="mb-card"><h3>💡 Światła<span class="r">' + bulbs.filter((e) => e.on).length + ' z ' + bulbs.length + '</span></h3>';
@@ -1286,7 +1408,9 @@ function renderMobile() {
       '<span class="mb-name">' + esc(e.name) + '<small>' + esc(devStatus(e)) + '</small></span><button class="switch' + (e.on ? ' on' : '') + '" data-a="toggle" data-id="' +
       esc(e.id) + '" aria-label="Przełącz"></button></div>' +
       (e.on && e.brightness !== null && e.brightness !== undefined ? '<input type="range" class="mb-bri bri" min="1" max="100" value="' + e.brightness + '" data-a="bri" data-id="' + esc(e.id) +
-        '" style="--v:' + e.brightness + '%" aria-label="Jasność">' : '') + '</div>').join('');
+        '" style="--v:' + e.brightness + '%" aria-label="Jasność">' : '') +
+      '<div class="mb-presets">' + lightChips(e, []).map((p) => '<button class="chip" data-a="preset" data-p="' + esc(p.id) + '" data-t="' + esc(e.id) + '">' +
+        p.e + ' ' + esc(p.n) + '</button>').join('') + '<button class="chip" data-a="dev-open" data-id="' + esc(e.id) + '">⚙ Ustawienia</button></div></div>').join('');
     h += '<div class="mb-presets">' + ['jasno', 'cieple', 'relaks', 'noc'].map(presetById).filter(Boolean).map((p) =>
       '<button class="chip" data-a="preset" data-p="' + p.id + '" data-t="bulbs">' + p.e + ' ' + esc(p.n) + '</button>').join('') + '</div>';
   } else h += '<p class="muted">Brak żarówek.</p>';
@@ -1350,8 +1474,8 @@ async function openLightModes(msg) {
   const bulbs = byKind('bulb');
   const custom = (S.panel.presets || []);
   const opt = (e) => {
-    const d = e.default, match = d ? lightPresets().find((p) => sameLight(p.v, d)) : null;
-    let o = '<option value="">— jak ostatnio świeciła —</option>' + lightPresets().map((p) => '<option value="' + esc(p.id) + '"' +
+    const d = e.default, match = d ? lightPresets().filter((p) => !p.dev || p.dev === e.id).find((p) => sameLight(p.v, d)) : null;
+    let o = '<option value="">— jak ostatnio świeciła —</option>' + lightPresets().filter((p) => !p.dev || p.dev === e.id).map((p) => '<option value="' + esc(p.id) + '"' +
       (match && match.id === p.id ? ' selected' : '') + '>' + esc(p.e + ' ' + p.n + ' (' + lightSummary(p.v) + ')') + '</option>').join('');
     if (d && !match) o += '<option value="__cur" selected>' + esc('Własne: ' + (d.name ? d.name + ' — ' : '') + lightSummary(d)) + '</option>';
     return o;
@@ -1363,16 +1487,16 @@ async function openLightModes(msg) {
     '</select><label class="def-pow"><input type="checkbox" data-defpow="' + esc(e.id) + '"' + (e.default_power ? ' checked' : '') + '> także po włączeniu prądu przełącznikiem</label></div>').join('') + '</div>'
     : '<p class="muted">Brak żarówek.</p>';
   h += '<h4>Twoje tryby</h4><div class="my-modes">' + (custom.length ? custom.map((p) => '<div class="mm-row"><span class="e" style="background:' + esc(p.c) + '33">' + esc(p.e) +
-    '</span><span class="mm-t"><b>' + esc(p.n) + '</b><small>' + esc(lightSummary(p.v)) + '</small></span>' +
+    '</span><span class="mm-t"><b>' + esc(p.n) + '</b><small>' + esc(lightSummary(p.v)) + (p.dev ? ' · tylko ' + esc((resolve(p.dev) || {name: 'jednej żarówki'}).name) : '') + '</small></span>' +
     '<button class="btn small" data-mm-try="' + esc(p.id) + '">Wypróbuj</button><button class="btn small" data-mm-edit="' + esc(p.id) + '">Edytuj</button>' +
     '<button class="btn small danger" data-mm-del="' + esc(p.id) + '">Usuń</button></div>').join('') : '<p class="muted">Nie masz jeszcze własnych trybów.</p>') + '</div>';
   showModal('Tryby i domyślne światła', h, '<button class="btn" id="mm-new">+ Nowy tryb</button><span style="flex:1"></span>' +
     '<button class="btn" data-close>Zamknij</button><button class="btn primary" id="def-save">Zapisz domyślne</button>');
-  $('mm-new').onclick = () => openPresetEdit(null);
+  $('mm-new').onclick = () => nav(openPresetEdit, null);
   $('modal-body').onclick = async (ev) => {
     const ed = ev.target.closest('[data-mm-edit]'), del = ev.target.closest('[data-mm-del]'), tr = ev.target.closest('[data-mm-try]');
-    if (ed) return openPresetEdit(custom.find((p) => p.id === ed.dataset.mmEdit));
-    if (tr) { const p = presetById(tr.dataset.mmTry); if (p) setLights('bulbs', p.v); return; }
+    if (ed) return nav(openPresetEdit, custom.find((p) => p.id === ed.dataset.mmEdit));
+    if (tr) { const p = presetById(tr.dataset.mmTry); if (p) (p.dev ? setDevice(p.dev, p.v) : setLights('bulbs', p.v)); return; }
     if (del) {
       const id = del.dataset.mmDel;
       return confirmBox('Usunąć tryb „' + ((custom.find((p) => p.id === id) || {}).n || '') + '”?', async () => {
@@ -1398,10 +1522,11 @@ async function openLightModes(msg) {
   };
 }
 
-function openPresetEdit(p) {
+function openPresetEdit(p, opts = {}) {
   S.popup = null;                       // okno urzadzenia nie moze nadpisac tego okna przy odswiezeniu
   const isNew = !p, bulbs = byKind('bulb');
-  const v = p ? Object.assign({}, p.v) : {brightness: 100, temp: 0};
+  const dev = p ? p.dev || '' : opts.dev || '', devE = dev ? resolve(dev) : null;   // tryb tylko tej zarowki
+  const v = p ? Object.assign({}, p.v) : Object.assign({brightness: 100, temp: 0}, opts.v || {});
   let mode = v.color ? 'color' : 'white';
   const st = {n: p ? p.n : 'Mój tryb ' + ((S.panel.presets || []).length + 1), e: p ? p.e : '⭐', bri: v.brightness || 100, temp: v.temp ?? 0, color: v.color || '#ffb547'};
   const draw = () => {
@@ -1419,11 +1544,13 @@ function openPresetEdit(p) {
     h += (bulbs.length ? '<label for="pe-from">Weź z żarówki</label><div class="pe-from"><select id="pe-from"><option value="">— wybierz —</option>' +
       bulbs.map((e) => '<option value="' + esc(e.id) + '">' + esc(e.name + (e.on ? ' (' + lightSummary({brightness: e.brightness, temp: e.mode === 'colour' ? null : e.temp, color: e.mode === 'colour' ? e.color : null}) + ')' : ' (zgaszona)')) +
       '</option>').join('') + '</select></div>' : '') +
-      '<label for="pe-show">Szybkie tryby</label><label class="chk"><input type="checkbox" id="pe-show"' + (isNew ? ' checked' : '') + '> pokaż w modułach światła i „Szybkie tryby”</label>' +
+      (dev ? '<label>Gdzie</label><div class="help" style="margin:0">Tylko przy żarówce <b>' + esc(devE ? devE.name : dev) + '</b>: na jej module i w jej ustawieniach.</div>' +
+        '<label for="pe-def">Domyślne</label><select id="pe-def"><option value="">— nie zmieniaj —</option><option value="' + esc(dev) + '">ustaw jako domyślne tej żarówki</option></select>'
+      : '<label for="pe-show">Szybkie tryby</label><label class="chk"><input type="checkbox" id="pe-show"' + (isNew ? ' checked' : '') + '> pokaż w modułach światła i „Szybkie tryby”</label>' +
       '<label for="pe-def">Domyślne</label><select id="pe-def"><option value="">— nie zmieniaj —</option><option value="bulbs">ustaw jako domyślne dla wszystkich żarówek</option>' +
-      bulbs.map((e) => '<option value="' + esc(e.id) + '">ustaw jako domyślne: ' + esc(e.name) + '</option>').join('') + '</select>' +
+      bulbs.map((e) => '<option value="' + esc(e.id) + '">ustaw jako domyślne: ' + esc(e.name) + '</option>').join('') + '</select>') +
       '</div><div id="pe-msg"></div>' + oskHtml();
-    showModal((isNew ? 'Nowy tryb' : 'Edytuj tryb') + ' światła', h, '<button class="btn" id="pe-back">← Wstecz</button><button class="btn" id="pe-try">💡 Wypróbuj</button><span style="flex:1"></span>' +
+    showModal((isNew ? 'Nowy tryb' : 'Edytuj tryb') + ' światła' + (devE ? ' · ' + devE.name : ''), h, '<button class="btn" id="pe-back">← Wstecz</button><button class="btn" id="pe-try">💡 Wypróbuj</button><span style="flex:1"></span>' +
       '<button class="btn" data-close>Anuluj</button><button class="btn primary" id="pe-save">Zapisz tryb</button>');
     oskBind($('modal-body'));
     const body = $('modal-body');
@@ -1448,16 +1575,18 @@ function openPresetEdit(p) {
       draw();
     };
     const value = () => mode === 'color' ? {on: true, brightness: st.bri, color: st.color} : {on: true, brightness: st.bri, temp: st.temp};
-    $('pe-back').onclick = () => openLightModes();
-    $('pe-try').onclick = () => setLights('bulbs', value());
+    const back = () => (S.nav.length > 1 ? navBack() : dev ? navRoot(openDevice, dev) : navRoot(openLightModes));
+    $('pe-back').onclick = back;
+    $('pe-try').onclick = () => (dev ? setDevice(dev, value()) : setLights('bulbs', value()));
     $('pe-save').onclick = async () => {
       const name = $('pe-n').value.trim() || 'Mój tryb';
       const list = (S.panel.presets || []).slice();
       const id = p ? p.id : 'u_' + Date.now().toString(36);
       const item = {id, n: name, e: st.e, c: mode === 'color' ? st.color : '#ffb547', v: value()};
+      if (dev) item.dev = dev;
       const i = list.findIndex((x) => x.id === id);
       if (i >= 0) list[i] = item; else list.push(item);
-      if ($('pe-show').checked) {
+      if ($('pe-show') && $('pe-show').checked) {
         for (const pg of S.panel.pages) for (const m of pg.modules) {
           if ((m.type === 'light' || m.type === 'scenes') && Array.isArray(m.config.list) && !m.config.list.includes(id)) {
             const k = m.config.list.indexOf('off');
@@ -1475,31 +1604,91 @@ function openPresetEdit(p) {
         await refresh();
       }
       toast('Zapisano tryb „' + name + '”' + (def ? ' i ustawiono jako domyślny' : ''));
-      openLightModes();
+      back();
     };
   };
   draw();
 }
 
-/* W szybkich ustawieniach zarowki (przytrzymanie kafla): domyslne po zapaleniu */
-function defaultRowHtml(e) {
-  const d = e.default, match = d ? lightPresets().find((p) => sameLight(p.v, d)) : null;
-  return '<div class="def-box"><div><b>Po zapaleniu:</b> ' + esc(d ? (match ? match.e + ' ' + match.n + ' · ' : (d.name ? d.name + ' · ' : '')) + lightSummary(d) : 'jak ostatnio świeciła') +
-    (e.default_power ? ' <small>(także po włączeniu prądu)</small>' : '') + '</div><div class="def-btns">' +
-    '<button class="btn small" data-a="def-now" data-id="' + esc(e.id) + '">⭐ Ustaw obecne jako domyślne</button>' +
-    (d ? '<button class="btn small" data-a="def-clear" data-id="' + esc(e.id) + '">Wyczyść</button>' : '') +
-    '<button class="btn small" data-a="def-more">Tryby…</button></div></div>';
+/* Okno urzadzenia (⚙ na module zarowki, przytrzymanie kafla): profil tego urzadzenia - domyslne swiatlo po zapaleniu,
+   wlasne tryby tylko tej zarowki, nazwa i pokoj dla glosu, ochrona. Ogolne tryby (dla wszystkich) zostaja w
+   ⚙ -> Tryby i domyslne swiatla. */
+function curLight(e) { return {brightness: e.brightness, temp: e.mode === 'colour' ? null : e.temp, color: e.mode === 'colour' ? e.color : null}; }
+function defaultOptions(e) {
+  const d = e.default, all = lightPresets(), own = all.filter((p) => p.dev === e.id), gen = all.filter((p) => !p.dev);
+  const match = d ? (own.concat(gen)).find((p) => sameLight(p.v, d)) : null;
+  const o = (p) => '<option value="' + esc(p.id) + '"' + (match && match.id === p.id ? ' selected' : '') + '>' + esc(p.e + ' ' + p.n + ' (' + lightSummary(p.v) + ')') + '</option>';
+  let h = '<option value="">— jak ostatnio świeciła —</option>';
+  if (d && !match) h += '<option value="__keep" selected>' + esc('⭐ ' + (d.name ? d.name + ' — ' : 'Własne — ') + lightSummary(d)) + '</option>';
+  if (e.on) h += '<option value="__now">' + esc('💡 Obecne światło: ' + lightSummary(curLight(e))) + '</option>';
+  if (own.length) h += '<optgroup label="Tryby tej żarówki">' + own.map(o).join('') + '</optgroup>';
+  h += '<optgroup label="Wszystkie tryby">' + gen.map(o).join('') + '</optgroup>';
+  return h;
 }
-async function defaultAction(a, t) {
-  const e = resolve(t.dataset.id);
-  if (a === 'def-more') return openLightModes();
-  if (!e) return;
-  const v = a === 'def-now' ? {brightness: e.brightness, temp: e.mode === 'colour' ? null : e.temp, color: e.mode === 'colour' ? e.color : null} : null;
-  if (a === 'def-now' && !e.on) return toast('Zapal żarówkę i ustaw światło, potem zapisz je jako domyślne', 'err');
-  const res = await api('/api/devices/prefs', {[e.id]: {default: v}}, 'PUT');
-  toast(res.ok ? (v ? 'Domyślnie: ' + lightSummary(v) : 'Bez ustawienia domyślnego') : 'Błąd zapisu', res.ok ? '' : 'err');
-  await refresh();
-  if (S.popup) $('modal-body').innerHTML = deviceHtml(S.popup);
+function deviceProfileHtml(e) {
+  let h = '<div class="dev-prof" id="dev-prof">';
+  if (e.kind === 'bulb') {
+    const own = (S.panel.presets || []).filter((p) => p.dev === e.id);
+    h += '<h4 class="sub">Domyślne tej żarówki</h4><div class="form">' +
+      '<label for="dp-def">Po zapaleniu</label><select id="dp-def">' + defaultOptions(e) + '</select>' +
+      '<span></span><label class="chk"><input type="checkbox" id="dp-pow"' + (e.default_power ? ' checked' : '') + '> także po włączeniu prądu (wyłącznikiem na ścianie)</label>' +
+      '<div class="help">Żarówka dostaje to światło przy każdym zapaleniu: z panelu, telefonu, głosem i minutnikiem. Na module świeci jako „⭐ Domyślne”.</div></div>' +
+      '<h4 class="sub">Tryby tej żarówki</h4><div class="my-modes">' + (own.length ? own.map((p) => '<div class="mm-row"><span class="e" style="background:' + esc(p.c) + '33">' + esc(p.e) +
+        '</span><span class="mm-t"><b>' + esc(p.n) + '</b><small>' + esc(lightSummary(p.v)) + '</small></span>' +
+        '<button class="btn small" data-dp-try="' + esc(p.id) + '">Wypróbuj</button><button class="btn small" data-dp-edit="' + esc(p.id) + '">Edytuj</button>' +
+        '<button class="btn small danger" data-dp-del="' + esc(p.id) + '">Usuń</button></div>').join('')
+        : '<p class="muted small">Brak — dodaj tryb, który ma być tylko przy tej żarówce (pokaże się na jej module, nie przy innych).</p>') +
+      '<div class="def-btns"><button class="btn small" data-dp-new="1">＋ Nowy tryb dla tej żarówki</button>' +
+      (e.on ? '<button class="btn small" data-dp-snap="1">⭐ Zapisz obecne światło jako tryb</button>' : '') + '</div></div>';
+  }
+  h += '<h4 class="sub">Nazwa i ochrona</h4><div class="form">' +
+    '<label for="dp-name">Nazwa</label><input type="text" id="dp-name" data-osk value="' + esc(e.name) + '" maxlength="40">' +
+    '<label for="dp-room">Pokój</label><input type="text" id="dp-room" data-osk value="' + esc(e.room || '') + '" placeholder="np. Pokój" maxlength="30">' +
+    '<span></span><div class="help">Nazwą i pokojem mówisz do Mochi: „zgaś ' + esc((e.name || '').toLowerCase()) + '”, „zgaś światło w pokoju”.</div>' +
+    '<label for="dp-prot">Ochrona</label><select id="dp-prot">' + PROTECT.map(([k, l]) => '<option value="' + k + '"' + (k === e.protect ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select>' +
+    '<span></span><div class="help">„Pytaj” działa też głosem: Mochi najpierw zapyta „Czy na pewno…?” i przełączy dopiero po „tak”.</div></div>' + oskHtml() + '</div>';
+  return h;
+}
+function deviceProfileFoot(e) {
+  return (e.kind === 'bulb' ? '<button class="btn" id="dp-modes">💡 Wszystkie tryby…</button>' : '') + '<span style="flex:1"></span>' +
+    '<button class="btn" data-close>Zamknij</button><button class="btn primary" id="dp-save">Zapisz</button>';
+}
+function deviceProfileBind(e) {
+  const box = $('dev-prof');
+  if (!box) return;
+  oskBind(box, true);
+  box.addEventListener('click', async (ev) => {
+    const tr = ev.target.closest('[data-dp-try]'), ed = ev.target.closest('[data-dp-edit]'), del = ev.target.closest('[data-dp-del]');
+    const nw = ev.target.closest('[data-dp-new]'), snap = ev.target.closest('[data-dp-snap]');
+    if (tr) { const p = presetById(tr.dataset.dpTry); if (p) setDevice(e.id, p.v); return; }
+    if (ed) return nav(openPresetEdit, (S.panel.presets || []).find((p) => p.id === ed.dataset.dpEdit), {dev: e.id});
+    if (nw) return nav(openPresetEdit, null, {dev: e.id});
+    if (snap) {
+      const cur = resolve(e.id) || e;
+      return nav(openPresetEdit, null, {dev: e.id, v: Object.assign({on: true}, cur.mode === 'colour' ? {brightness: cur.brightness, color: cur.color} : {brightness: cur.brightness, temp: cur.temp})});
+    }
+    if (del) {
+      const id = del.dataset.dpDel, p = (S.panel.presets || []).find((x) => x.id === id);
+      return confirmBox('Usunąć tryb „' + ((p || {}).n || '') + '”?', async () => {
+        await savePanelPresets((S.panel.presets || []).filter((x) => x.id !== id));
+        openDevice(e.id);
+      });
+    }
+  });
+  if ($('dp-modes')) $('dp-modes').onclick = () => nav(openLightModes);
+  $('dp-save').onclick = async () => {
+    const cur = resolve(e.id) || e, body = {name: $('dp-name').value.trim() || cur.name, room: $('dp-room').value.trim(), protect: $('dp-prot').value};
+    if (cur.kind === 'bulb') {
+      const v = $('dp-def').value;
+      body.default_power = $('dp-pow').checked;
+      if (v === '__now') body.default = Object.assign(curLight(cur), {name: 'Obecne'});
+      else if (v !== '__keep') { const p = v ? presetById(v) : null; body.default = p ? Object.assign({}, p.v, {name: p.n}) : null; }
+      if (body.default) delete body.default.on;
+    }
+    const res = await api('/api/devices/prefs', {[e.id]: body}, 'PUT');
+    toast(res.ok ? 'Zapisano ustawienia: ' + body.name : 'Błąd zapisu: ' + (res.error || ''), res.ok ? '' : 'err');
+    if (res.ok) { closeModal(); refresh(); }
+  };
 }
 
 /* --- Dodawanie urzadzen: logowanie kodem QR z aplikacji Tuya (bez projektu iot.tuya.com) ------------------

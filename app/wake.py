@@ -144,3 +144,36 @@ def cut_through(text: str, phrases=()) -> str:
         rest = t[last.end():].strip()
         t = rest if rest else t[:last.start()].strip(" ,.!?")
     return strip_wake(t, phrases)
+
+
+def call_end(words, phrases=()) -> float | None:
+    """Gdzie w nagraniu konczy sie OSTATNIE jednoznaczne wolanie (te same zasady co cut_through).
+    words: [{"word", "start", "end"}] z Vosk (SetWords). Zwraca sekunde konca wolania albo None.
+    Tylko gdy po wolaniu cos jeszcze padlo - samo "Hej Mochi" na koncu nie przycina (pytanie bylo przed nim)."""
+    items = [w for w in (words or []) if isinstance(w, dict) and str(w.get("word", "")).strip()]
+    if not items:
+        return None
+    pats = [_CALL]
+    for p in phrases or ():
+        ws = normalize(str(p)).split()
+        if len(ws) >= 2:
+            pats.append(r"\b" + r"[\s,.!?]+".join(re.escape(w) for w in ws) + r"\b")
+    rx = re.compile("(?:" + "|".join(pats) + r")", re.I)
+    text, spans = "", []
+    for w in items:
+        if text:
+            text += " "
+        spans.append((len(text), len(text) + len(str(w["word"]))))
+        text += str(w["word"])
+    last = None
+    for m in rx.finditer(text):
+        last = m
+    if last is None:
+        return None
+    idx = max(i for i, (a, _) in enumerate(spans) if a < last.end())
+    if idx >= len(items) - 1:
+        return None
+    try:
+        return float(items[idx]["end"])
+    except (KeyError, TypeError, ValueError):
+        return None

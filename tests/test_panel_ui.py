@@ -73,6 +73,11 @@ async def main():
         b = await p.chromium.launch(executable_path=CHROME, args=["--no-sandbox", "--use-fake-ui-for-media-stream",
                                                                    "--use-fake-device-for-media-stream"])
         pg = await b.new_page(viewport={"width": 1366, "height": 768}, has_touch=True)
+
+        async def settings_menu():
+            """⚙ od nowa: po "Zastosuj" ekran ustawien wraca do listy (Wstecz), wiec najpierw zamykamy okno."""
+            await pg.evaluate("if (typeof closeModal === 'function' && !document.getElementById('modal').hidden) closeModal()")
+            await pg.click("#btn-settings")
         errs = []
         pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
         pg.on("pageerror", lambda e: errs.append(str(e)))
@@ -100,15 +105,17 @@ async def main():
         await pg.mouse.down()
         await pg.wait_for_timeout(800)
         await pg.mouse.up()
-        await pg.wait_for_selector("#modal-body select[data-a=protect]")
+        await pg.wait_for_selector("#dp-prot")
         ok("stałe zużycie" in await pg.inner_text("#modal-body"), "szybkie ustawienia gniazdka z moca")
         fr = panel_demo.STATE["bf_test_lodowka"]["1"]
         ok(await pg.locator("#modal:not([hidden])").count() == 1 and fr == panel_demo.STATE["bf_test_lodowka"]["1"],
            "przytrzymanie nie przelacza")
-        await pg.select_option("#modal-body select[data-a=protect]", "lock")
+        ok(await pg.input_value("#dp-name") == "LODÓWKA", "nazwa w oknie urzadzenia")
+        await pg.select_option("#dp-prot", "lock")
+        await pg.click("#dp-save")
         await pg.wait_for_timeout(700)
         ok(json.loads((d / "device_prefs.json").read_text())["bf_test_lodowka"]["protect"] == "lock", "blokada zapisana")
-        await pg.click("#modal [data-close]")
+        ok(await pg.locator("#modal:not([hidden])").count() == 0, "zapis zamyka okno urzadzenia")
         await pg.click(".dev-tile[data-id=bf_test_lodowka]")
         await pg.wait_for_timeout(500)
         ok("zablokowane" in await pg.inner_text("#toast") and panel_demo.STATE["bf_test_lodowka"]["1"] == fr,
@@ -189,7 +196,7 @@ async def main():
         await pg.click("#modal [data-close]")
 
         # wyglad: motyw pixel art
-        await pg.click("#btn-settings")
+        await settings_menu()
         await pg.click("[data-m=look]")
         await pg.click("[data-theme=pixel]")
         await pg.wait_for_timeout(600)
@@ -310,7 +317,7 @@ async def main():
 
         # okno "Obecnosc w domu": wybor telefonu z sieci, harmonogram, zapis
         nb.rows.append({"ip": "192.168.1.31", "mac": "6e:11:22:33:44:55", "state": "REACHABLE"})
-        await pg.click("#btn-settings")
+        await settings_menu()
         await pg.click("[data-m=presence]")
         await pg.wait_for_selector("#pr-save")
         ok("Ktoś jest w domu" in await pg.inner_text("#modal-body"), "stan obecnosci w oknie")
@@ -329,7 +336,7 @@ async def main():
         h.presence.evaluate(); await h.broadcast(); await pg.wait_for_timeout(300)
 
         # wiadomosci: filtr przykrych w oknie zrodel
-        await pg.click("#btn-settings")
+        await settings_menu()
         await pg.click("[data-m=news]")
         await pg.wait_for_selector("#ns-sad")
         ok(await pg.is_checked("#ns-sad") and await pg.is_checked("[data-src=spidersweb]"), "domyslnie: bez przykrych, z technologiami")
@@ -339,7 +346,7 @@ async def main():
         ok(h.cfg["news"]["sad_words"] == ["remont", "utrudnienia"] and h.cfg["news"]["hide_sad"] is True, h.cfg["news"].get("sad_words"))
 
         # szybkie komendy w ⚙
-        await pg.click("#btn-settings")
+        await settings_menu()
         await pg.click("[data-m=cmds]")
         await pg.wait_for_selector("[data-cmd=disk]")
         await pg.click("[data-cmd=disk]")
@@ -348,7 +355,7 @@ async def main():
         await pg.click("#modal-foot [data-close]")
 
         # klawiatura i touchpad
-        await pg.click("#btn-settings")
+        await settings_menu()
         await pg.click("[data-m=input]")
         await pg.wait_for_selector("[data-inp]")
         ok(await pg.locator("[data-inp]").count() == 2, "ekran dotykowy bez przelacznika")
@@ -358,7 +365,7 @@ async def main():
         ok(panel_demo.XINPUT["AT Translated Set 2 keyboard"][1] is False and panel_demo.XINPUT["Elan Touchpad"][1] is True,
            "klawiatura wylaczona z panelu")
         # wylaczona klawiatura (w xinput "floating slave") nie moze zniknac z ustawien - wlaczamy ja z powrotem
-        await pg.click("#btn-settings")
+        await settings_menu()
         await pg.click("[data-m=input]")
         await pg.wait_for_selector("[data-inp]")
         ok(await pg.locator("[data-inp]").count() == 2 and await pg.locator("[data-inp='AT Translated Set 2 keyboard']").count() == 1,
@@ -368,7 +375,7 @@ async def main():
         await pg.wait_for_timeout(600)
         ok(panel_demo.XINPUT["AT Translated Set 2 keyboard"][1] is True, "klawiatura wlaczona z powrotem")
 
-        await pg.click("#btn-settings")
+        await settings_menu()
         await pg.click("[data-m=screen]")
         await pg.wait_for_selector("#f_idle_seconds")
         await pg.fill("#f_saver_weather_every", "2")
@@ -410,7 +417,7 @@ async def main():
                     await pg.click("#osk [data-k=layer]")
                 else:
                     await pg.click(f"#osk [data-k='{ch}']")
-        await pg.click("#btn-settings")
+        await settings_menu()
         await pg.click("[data-m=tuya]")
         await pg.wait_for_selector("[data-way=qr]")
         ok("Zalecane" in await pg.inner_text("[data-way=qr]"), "najpierw wybor drogi: aplikacja (zalecana) albo projekt")
@@ -454,7 +461,7 @@ async def main():
         ok(h.devices.devices.get("bf_test_nowa_lampka") is not None, "nowa lampka w usludze")
 
         # wlaczenie automatycznego dodawania: haslo raz, potem bez hasla
-        await pg.click("#btn-settings")
+        await settings_menu()
         await pg.click("[data-m=tuya]")
         await pg.wait_for_selector("#tc_auto")
         ok(not await pg.is_checked("#tc_auto"), "w widoku z haslem automat odznaczony")
@@ -467,7 +474,7 @@ async def main():
         ok(h.tuya.auto_ready(), "automat wlaczony haslem z panelu")
         await pg.click("#modal [data-close]")
         await h.broadcast(); await pg.wait_for_timeout(300)
-        await pg.click("#btn-settings")
+        await settings_menu()
         ok("automatycznie po sparowaniu" in await pg.inner_text("[data-m=tuya]"), "menu: automatycznie")
         await pg.click("[data-m=tuya]")
         await pg.wait_for_selector("#tc-auto-off")
@@ -480,7 +487,7 @@ async def main():
         ok("Wpisz hasło" not in await pg.inner_text("#modal-body") and "Urządzeń razem" in await pg.inner_text("#modal-body"),
            "szukanie teraz bez hasla")
         await pg.click("#modal [data-close]")
-        await pg.click("#btn-settings")
+        await settings_menu()
         await pg.click("[data-m=tuya]")
         await pg.wait_for_selector("#tc-auto-off")
         await pg.click("#tc-auto-off")
@@ -492,7 +499,7 @@ async def main():
         from fake_tuya_app import FakeTuyaCloud
         fake = FakeTuyaCloud()
         h.tuya.app.http = fake
-        await pg.click("#btn-settings")
+        await settings_menu()
         await pg.click("[data-m=tuya]")
         await pg.wait_for_selector("#tc-goqr")
         await pg.click("#tc-goqr")
@@ -519,7 +526,7 @@ async def main():
         if SHOTS: await pg.screenshot(path=str(SHOTS / "tuya-qr-result.png"))
         await pg.click("#modal [data-close]")
         await h.broadcast(); await pg.wait_for_timeout(300)
-        await pg.click("#btn-settings")
+        await settings_menu()
         ok("automatycznie po sparowaniu" in await pg.inner_text("[data-m=tuya]"), "po logowaniu automat wlaczony")
         await pg.click("[data-m=tuya]")
         await pg.wait_for_selector("#tc-out")
@@ -533,18 +540,39 @@ async def main():
         await pg.click("#modal [data-close]")
 
         # asystent: wybor dostawcy kafelkami, brak klucza widoczny
-        await pg.click("#btn-settings")
+        await settings_menu()
         if SHOTS: await pg.screenshot(path=str(SHOTS / "menu.png"))
         await pg.click("[data-m=assistant]")
         await pg.wait_for_selector("[data-prov=gemini]")
         ok("Brak klucza" in await pg.inner_text("[data-prov=gemini]"), "Gemini bez klucza oznaczone")
         await pg.click("[data-prov=local]")
+        ok(await pg.locator(".eng").count() == 4 and await pg.locator(".eng.sel[data-eng=transcribe]").count() == 1, "cztery silniki, domyslnie przepisanie")
+        ok("Zalety" in await pg.inner_text(".eng.sel") and "Koszt:" in await pg.inner_text(".eng.sel"), "opis wybranego silnika rozwiniety")
+        await pg.click("[data-eng-pick=audio]")
+        ok(await pg.locator(".eng.sel[data-eng=audio]").count() == 1 and await pg.is_disabled("#as-routes input[value=llm_only]"),
+           "wybor silnika; 'kto odpowiada' tylko dla przepisania")
+        await pg.select_option("#as-gm", "gemini-3.5-flash-lite")
         if SHOTS: await pg.screenshot(path=str(SHOTS / "assistant.png"))
         await pg.click("#as-save")
-        await pg.wait_for_timeout(500)
-        ok('provider = "local"' in (d / "config.toml").read_text(encoding="utf-8"), "dostawca zapisany")
+        await pg.wait_for_selector(".ok-box")
+        cfgt = (d / "config.toml").read_text(encoding="utf-8")
+        ok('provider = "local"' in cfgt and 'engine = "audio"' in cfgt and 'model = "gemini-3.5-flash-lite"' in cfgt, "dostawca, silnik i model zapisane")
+        # Wstecz: asystent -> slowa budzace -> wstecz -> asystent -> wstecz -> lista ustawien
+        await pg.click("#as-voice")
+        await pg.wait_for_selector("[data-wake='hej mochi']")
+        await pg.click("#modal-back")
+        await pg.wait_for_selector("#as-save")
+        await pg.click("#modal-back")
+        await pg.wait_for_selector("[data-m=assistant]")
+        ok(await pg.is_hidden("#modal-back"), "na liscie ustawien bez Wstecz")
+        await pg.click("[data-m=assistant]")
+        await pg.wait_for_selector("[data-eng-pick=transcribe]")
+        await pg.click("[data-eng-pick=transcribe]")
+        await pg.click("#as-save")
+        await pg.wait_for_selector(".ok-box")
+        await pg.click("#modal [data-close]")
         # glos: slowa budzace i sprzet
-        await pg.click("#btn-settings")
+        await settings_menu()
         await pg.click("[data-m=voice]")
         await pg.wait_for_selector("[data-wake='hej mochi']")
         ok(await pg.is_checked("[data-wake='hej mochi']") and await pg.is_checked("[data-wake='hej domu']")
@@ -654,7 +682,7 @@ async def main():
         await pg.evaluate("wake()")
 
         # zrodla wiadomosci w panelu
-        await pg.click("#btn-settings")
+        await settings_menu()
         await pg.click("[data-m=news]")
         await pg.wait_for_selector("[data-src=tvn24]")
         ok(not await pg.is_checked("[data-src=tvn24]") and await pg.is_checked("[data-src=epoznan]"), "domyslnie Poznan i technologie, bez TVN24")
@@ -666,7 +694,7 @@ async def main():
         ok(set(saved) == {"epoznan", "radiopoznan", "spidersweb", "geekweek", "chip", "tvn24"}, ("zapisane zrodla", saved))
 
         # wlasny tryb swiatla (jasnosc 100%, najcieplejsza) jako domyslny po zapaleniu
-        await pg.click("#btn-settings")
+        await settings_menu()
         await pg.click("[data-m=modes]")
         await pg.wait_for_selector("[data-defsel]")
         await pg.click("#mm-new")
@@ -693,14 +721,40 @@ async def main():
         await setLightsOn(h, True)
         await h.devices.set(bulb_ids[0], brightness=40, temp=80)
         await h.devices.poll_all(); await h.broadcast(); await pg.wait_for_timeout(300)
-        await pg.evaluate(f"openDevice({json.dumps(bulb_ids[0])})")
-        await pg.wait_for_selector(".def-box")
-        ok("Pełne ciepłe" in await pg.inner_text(".def-box"), "okno zarowki pokazuje domyslne")
-        await pg.click("[data-a=def-now]")
+        await pg.evaluate(f"navRoot(openDevice, {json.dumps(bulb_ids[0])})")
+        await pg.wait_for_selector("#dp-def")
+        ok(await pg.input_value("#dp-def") == pres[0]["id"], "okno zarowki pokazuje domyslne")
+        await pg.select_option("#dp-def", "__now")
+        await pg.click("#dp-save")
         await pg.wait_for_timeout(700)
         dflt = h.prefs[bulb_ids[0]]["default"]
         ok(dflt.get("brightness") == 40 and dflt.get("temp") == 80, ("obecne jako domyslne", dflt))
+        # tryb tylko tej zarowki: ⚙ na module -> nowy tryb -> zapis wraca do okna zarowki, tryb przy zarowce
+        await pg.click(".pages button:first-child")
+        await pg.wait_for_timeout(300)
+        lamp = await pg.get_attribute(".mod[data-mid=d-light] .dev-gear", "data-id")
+        await pg.click(".mod[data-mid=d-light] .dev-gear")
+        await pg.wait_for_selector("[data-dp-new]")
+        await pg.click("[data-dp-new]")
+        await pg.wait_for_selector("#pe-n")
+        ok(await pg.is_visible("#modal-back") and "· " in await pg.inner_text("#modal-title"), "tryb dla zarowki: tytul z nazwa i Wstecz")
+        await pg.fill("#pe-n", "Tylko tu")
+        await pg.click("#pe-save")
+        await pg.wait_for_selector("[data-dp-edit]")
+        pres2 = json.loads((d / "panel.json").read_text(encoding="utf-8"))["presets"]
+        own = [x for x in pres2 if x.get("dev")]
+        ok(len(own) == 1 and own[0]["n"] == "Tylko tu" and own[0]["dev"] == lamp, pres2)
         await pg.click("#modal [data-close]")
+        chips = await pg.eval_on_selector_all(".mod[data-mid=d-light] .presets .chip", "els => els.map(e => e.dataset.p)")
+        ok(chips[:2] == ["__def", own[0]["id"]], ("na module: domyslne i tryb tej zarowki na poczatku", chips))
+        ok(await pg.locator(f".mod[data-mid=d-scenes] [data-p='{own[0]['id']}']").count() == 0, "tryb jednej zarowki nie trafia do trybow wszystkich")
+        want = h.prefs[lamp]["default"]["brightness"]
+        await h.devices.set(lamp, on=True, brightness=7 if want != 7 else 9)
+        await pg.click(".mod[data-mid=d-light] [data-p=__def]")
+        await pg.wait_for_timeout(700)
+        await h.devices.poll_all()
+        e0 = [e for e in h.devices.entities() if e["id"] == lamp][0]
+        ok(e0["brightness"] == want and e0["on"], ("⭐ Domyslne zapala domyslne swiatlo", e0.get("brightness"), want))
 
         # "＋ Dodaj" w module Urzadzenia otwiera dodawanie urzadzen
         ok(await pg.locator(".mod h3 .h-add").count() >= 1, "przycisk Dodaj w module Urzadzenia")
@@ -708,12 +762,12 @@ async def main():
         await pg.wait_for_selector("#modal:not([hidden])")
         ok("urządze" in (await pg.inner_text("#modal")).lower(), "＋ Dodaj otwiera dodawanie urzadzen")
         await pg.click("#modal [data-close]")
-        await pg.click("#btn-settings")
+        await settings_menu()
         ok(await pg.evaluate("document.querySelector('#modal-body [data-m]').dataset.m") == "tuya", "Dodaj urzadzenia na gorze menu ⚙")
         await pg.click("#modal [data-close]")
 
         # szacowanie zuzycia: zarowka bez czujnika domyslnie szacowana, zmiana mocy, pralka z podpowiedzi, Start
-        await pg.click("#btn-settings")
+        await settings_menu()
         await pg.click("[data-m=est]")
         await pg.wait_for_selector("[data-est-on='bf_test_room_led']")
         ok(await pg.is_checked("[data-est-on='bf_test_room_led']") and "szacunek" in await pg.inner_text("#modal-body"), "zarowka: szacunek domyslnie wlaczony")

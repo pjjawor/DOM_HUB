@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import datetime, timedelta
 
 from aiohttp import ClientTimeout
@@ -166,7 +167,10 @@ TOOLS = [
     {"name": "lista_urzadzen", "description": "Lista urządzeń: id, nazwa, pokój, rodzaj, stan, moc w W.",
      "input_schema": {"type": "object", "properties": {}}},
     {"name": "ustaw_urzadzenie",
-     "description": "Włącza/wyłącza urządzenie albo ustawia światło. Zablokowanych urządzeń nie da się zmienić.",
+     "description": "Włącza/wyłącza urządzenie albo ustawia światło. Zablokowanych urządzeń nie da się zmienić. "
+                    "Gdy wynik ma wymaga_potwierdzenia, NIE ponawiaj sam: zapytaj użytkownika jednym zdaniem "
+                    "zakończonym znakiem zapytania (np. Czy na pewno włączyć piekarnik?) - DomHub wykona to "
+                    "dopiero po jego „tak”.",
      "input_schema": {"type": "object", "properties": {
          "id": {"type": "string"}, "on": {"type": "boolean"},
          "brightness": {"type": "integer", "minimum": 1, "maximum": 100},
@@ -193,7 +197,37 @@ SYSTEM = ("Jesteś Mochi, asystentką głosową domowego panelu DomHub w Poznani
           "Id urządzeń są w kontekście poniżej, więc nie musisz wołać lista_urzadzen, żeby coś przełączyć. "
           "'Wszystkie światła' to tylko żarówki, nigdy gniazdka. Koszty w złotówkach bierz tylko z narzędzia "
           "koszt_pradu. Nie przełączaj urządzeń, o które nikt nie prosił. Na pytania ogólne (np. co zjeść na obiad, "
-          "przepis, porada) odpowiadaj sam, konkretnie: zaproponuj 1-2 pomysły i ewentualnie dopytaj jednym zdaniem.")
+          "przepis, porada) odpowiadaj sam, konkretnie: zaproponuj 1-2 pomysły i ewentualnie dopytaj jednym zdaniem. "
+          "Pytanie zostało rozpoznane z mowy, więc może mieć przekręcone słowa: dopasuj je do nazw urządzeń "
+          "z listy (np. „lodówka” = LODÓWKA). Gdy polecenie jest niejasne albo nie pasuje do żadnego urządzenia, "
+          "zapytaj krótko, o co chodzi, zamiast zgadywać.")
+
+# Silnik "Jedno zapytanie": model dostaje nagranie zamiast tekstu
+AUDIO_INSTR = ("[Nagranie głosu z mikrofonu]\nW nagraniu ktoś mówi do Ciebie po polsku — zwykle po słowie wywołującym "
+               "„Hej Mochi” (w dalszej rozmowie bez niego). To, co słychać PRZED słowem wywołującym, rozmowy w tle "
+               "i telewizor ignoruj. Odpowiedź ZAWSZE (także po użyciu narzędzi) zacznij od osobnej pierwszej linii "
+               "„Usłyszałam: <dokładnie to, co powiedziała osoba, bez słowa wywołującego>”, a od następnej linii "
+               "odpowiadaj. Jeśli nikt nic do Ciebie nie mówi albo nie da się tego zrozumieć, nie używaj narzędzi "
+               "i odpowiedz tylko: Usłyszałam: (nic)")
+HEARD_RX = re.compile(r"^\s*[\"„*]*\s*usłyszał[ae]m\s*[:：-]\s*(.*)$", re.I)
+
+
+def split_heard(text: str) -> tuple[str, str]:
+    """'Usłyszałam: zgaś światło\nGotowe.' -> ('zgaś światło', 'Gotowe.'). Bez tej linii: ('', caly tekst)."""
+    lines = str(text or "").strip().splitlines()
+    if not lines:
+        return "", ""
+    m = HEARD_RX.match(lines[0])
+    if not m:
+        return "", str(text).strip()
+    heard = m.group(1).strip().strip('"„”“*').strip()
+    rest = "\n".join(lines[1:]).strip()
+    if re.fullmatch(r"[\[(]?\s*(nic|cisza|brak|-)?\s*[\])]?\.?", heard, re.I):
+        heard = ""
+    if not rest and heard and len(lines) == 1:
+        # model wszystko w jednej linii: "Usłyszałam: zgaś światło. Gotowe." - nie rozdzielamy na sile
+        return heard, ""
+    return heard, rest
 
 
 def gemini_schema(schema: dict) -> dict:
@@ -206,12 +240,16 @@ def gemini_schema(schema: dict) -> dict:
     return out
 
 
-def gemini_tools() -> list[dict]:
+def gemini_tools(blocking: bool = False) -> list[dict]:
+    """blocking=True (Live API): rozmowa czeka na wynik narzedzia, zamiast mowic dalej (NON_BLOCKING to domyslne
+    zachowanie gemini-live-1 - model zaczalby odpowiadac, zanim przyjdzie zuzycie pradu)."""
     decls = []
     for t in TOOLS:
         d = {"name": t["name"], "description": t["description"]}
         if t["input_schema"].get("properties"):   # pusty obiekt parametrow Gemini odrzuca
             d["parameters"] = gemini_schema(t["input_schema"])
+        if blocking:
+            d["behavior"] = "BLOCKING"
         decls.append(d)
     return [{"functionDeclarations": decls}]
 
@@ -267,6 +305,31 @@ class LLM:
         self.last_failed = True
         return ""
 
+    def audio_ok(self) -> bool:
+        """Czy da sie wyslac nagranie prosto do modelu (tylko Gemini - API Claude nie przyjmuje dzwieku)."""
+        return self.provider() == "gemini" and bool(self.gemini.get("api_key"))
+
+    async def ask_audio(self, wav_b64: str, context: str) -> tuple[str, str]:
+        """Silnik "Jedno zapytanie": nagranie + narzedzia w jednym zapytaniu. Zwraca (uslyszane, odpowiedz).
+        last_failed jak w ask(). Puste uslyszane i pusta odpowiedz = nikt nic nie powiedzial."""
+        self.last_failed = False
+        if not self.audio_ok():
+            self.last_failed = True
+            return "", ""
+        parts = [{"inlineData": {"mimeType": "audio/wav", "data": wav_b64}}, {"text": AUDIO_INSTR}]
+        try:
+            raw = await self._gemini("", context, user_parts=parts, remember=False)
+        except Exception as exc:  # noqa: BLE001
+            log.error("Gemini (nagranie): %s", exc)
+            self.last_failed = True
+            return "", "Nie udało się połączyć z asystentem. Sprawdź internet."
+        if self.last_failed:
+            return "", raw
+        heard, reply = split_heard(raw)
+        if heard or reply:
+            self._remember(heard or "(nagranie)", reply)
+        return heard, reply
+
     async def _tool(self, name: str, args: dict) -> dict:
         if name == "koszt_pradu" and self.interim:
             await self.interim("Chwileczkę, sprawdzam koszty w arkuszu.")
@@ -276,12 +339,12 @@ class LLM:
         self.history = (self.history + [{"role": "user", "content": text},
                                         {"role": "assistant", "content": final or "…"}])[-6:]
 
-    async def _gemini(self, text: str, context: str) -> str:
+    async def _gemini(self, text: str, context: str, user_parts=None, remember: bool = True) -> str:
         g = self.gemini
         url = self.cfg["gemini_url"].format(model=g.get("model") or "gemini-3.1-flash-lite")
         contents = [{"role": "model" if h["role"] == "assistant" else "user", "parts": [{"text": h["content"]}]}
                     for h in self.history[-6:]]
-        contents.append({"role": "user", "parts": [{"text": text}]})
+        contents.append({"role": "user", "parts": user_parts or [{"text": text}]})
         final = ""
         for _ in range(int(self.cfg["max_tool_rounds"]) + 1):
             body = {"systemInstruction": {"parts": [{"text": SYSTEM + "\n" + context}]},
@@ -333,7 +396,8 @@ class LLM:
                     fr["id"] = c["id"]
                 responses.append({"functionResponse": fr})
             contents.append({"role": "user", "parts": responses})
-        self._remember(text, final)
+        if remember:
+            self._remember(text, final)
         return final
 
     async def _claude(self, text: str, context: str) -> str:

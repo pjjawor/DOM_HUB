@@ -200,6 +200,11 @@ class Utterance:
         self.text = ""
         self.end_at = None
         self.pcm = bytearray()
+        self.words: list[dict] = []          # slowa z czasami (Vosk SetWords) - do przyciecia nagrania za wolaniem
+        try:
+            rec.SetWords(True)
+        except Exception:  # noqa: BLE001  (atrapa w testach / stary vosk)
+            pass
         for chunk in pre:
             self._accept(chunk)
         if cut_wake(self.text, built):           # cale pytanie bylo juz w dzwieku sprzed wykrycia
@@ -209,9 +214,11 @@ class Utterance:
         if len(self.pcm) < MAX_CMD_BYTES:
             self.pcm.extend(pcm)
         if self.rec.AcceptWaveform(pcm):
-            t = json.loads(self.rec.Result()).get("text", "")
+            res = json.loads(self.rec.Result())
+            t = res.get("text", "")
             if t:
                 self.text = (self.text + " " + t).strip()
+            self._words(res)
             return True, ""
         return False, json.loads(self.rec.PartialResult()).get("partial", "")
 
@@ -228,17 +235,36 @@ class Utterance:
         if self.end_at is not None and now >= self.end_at:
             return True, ""
         if now > self.deadline:
-            t = json.loads(self.rec.FinalResult()).get("text", "")
+            res = json.loads(self.rec.FinalResult())
+            t = res.get("text", "")
             if t:
                 self.text = (self.text + " " + t).strip()
+            self._words(res)
             return True, ""
         return False, cut_wake((self.text + " " + partial).strip(), self.built)
+
+    def _words(self, res: dict):
+        for w in res.get("result") or ():
+            if isinstance(w, dict) and "word" in w:
+                self.words.append(w)
 
     def result(self) -> str:
         return cut_wake(self.text, self.built)
 
+    def wake_end(self) -> float | None:
+        """Sekunda nagrania, w ktorej konczy sie "Hej Mochi" (None, gdy Vosk go w nagraniu nie uslyszal)."""
+        return wakewords.call_end(self.words, list((self.built or {}).get("map", {}).keys()))
+
     def audio(self) -> bytes:
-        return bytes(self.pcm)
+        """Nagranie pytania. Gdy wiadomo, gdzie skonczylo sie wolanie, zaczyna sie tuz za nim (0,12 s zapasu):
+        rozmowa i telewizor sprzed "Hej Mochi" nie trafiaja do modelu, ktory inaczej potrafi je "dopisac"."""
+        end = self.wake_end()
+        if end is None:
+            return bytes(self.pcm)
+        cut = max(0, int((end - 0.12) * RATE)) * 2
+        if cut >= len(self.pcm) - int(0.3 * RATE * 2):     # za wolaniem prawie nic - zostaw cale
+            return bytes(self.pcm)
+        return bytes(self.pcm[cut:])
 
 
 class StreamWake:

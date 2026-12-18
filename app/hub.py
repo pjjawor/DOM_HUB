@@ -8,6 +8,7 @@ lokalnej, pobiera pogode, obsluguje glos (Vosk), rozmowe (Gemini API) i mowe
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -32,12 +33,15 @@ import energy
 import estimates
 import inputs
 import intents
+import live
 import news
 import presence
 import remote
 import transcribe
 import tuya_cloud
 import updater
+import vad
+import voice_engines
 import wake
 from speech import Speaker, VoiceListener
 
@@ -713,7 +717,8 @@ PANEL_LIMITS = {"cols": 12, "rows": 8, "pages": 12, "modules": 80}
 
 
 def clean_presets(raw) -> list[dict]:
-    """Wlasne tryby swiatla z panelu: [{id 'u_...', n, e, c, v: {on, brightness, temp|color}}], najwyzej 16."""
+    """Wlasne tryby swiatla z panelu: [{id 'u_...', n, e, c, v: {on, brightness, temp|color}, dev?}], najwyzej 32.
+    dev = id zarowki, gdy tryb jest tylko dla niej (profil urzadzenia)."""
     out = []
     for p in raw if isinstance(raw, list) else []:
         if not isinstance(p, dict) or not str(p.get("id", "")).startswith("u_"):
@@ -722,9 +727,13 @@ def clean_presets(raw) -> list[dict]:
         if not v:
             continue
         v.pop("name", None)
-        out.append({"id": str(p["id"])[:24], "n": str(p.get("n") or "Mój tryb").strip()[:24], "e": str(p.get("e") or "⭐")[:4],
-                    "c": v.get("color") or ("#ffb547" if v.get("temp", 0) < 50 else "#cfe3ff"), "v": dict(v, on=True)})
-        if len(out) >= 16:
+        item = {"id": str(p["id"])[:24], "n": str(p.get("n") or "Mój tryb").strip()[:24], "e": str(p.get("e") or "⭐")[:4],
+                "c": v.get("color") or ("#ffb547" if v.get("temp", 0) < 50 else "#cfe3ff"), "v": dict(v, on=True)}
+        dev = str(p.get("dev") or "").strip()
+        if dev and len(dev) <= 48 and re.fullmatch(r"[\w:.\-]+", dev):
+            item["dev"] = dev                # tryb tylko tej zarowki (pokazywany przy niej, nie we wszystkich)
+        out.append(item)
+        if len(out) >= 32:
             break
     return out
 
@@ -890,6 +899,14 @@ class Hub:
         self.inputs = inputs.InputControl(cfg["input"])
         self.news = news.News(cfg["news"])
         self.stt = transcribe.Transcriber(cfg["voice"], cfg["gemini"], lambda: self.session, hints=self._stt_hints)
+        # potwierdzenie glosem dla urzadzen z ochrona "Pytaj" (piekarnik, mikrofala...): {"ids", "args", "name",
+        # "verb", "since", "until"} - wykonanie dopiero po "tak" w nastepnej wypowiedzi
+        self.pending: dict | None = None
+        self.last_user = ("", 0.0)             # ostatnie slowa uzytkownika (tekst, kiedy) - potwierdzenia w Live
+        self.audio_block_until = 0.0           # "Jedno zapytanie" nie dziala (internet, limit) -> chwilowo przepisanie
+        self.live_block_until = 0.0            # Gemini Live nie dziala -> chwilowo nizszy silnik
+        self.live_error = ""
+        self.live_url = live.URL                 # testy: atrapa serwera Live
         self.presence = presence.Presence(cfg["presence"], local_ip=lambda: self.ip,
                                           power_of=self._power_of, lights_on=self._lights_on,
                                           names=self._name_of)
@@ -1205,7 +1222,7 @@ class Hub:
         return {"devices": self.entities(), "demo": self.devices.demo,
                 "timers": self.timers.list(), "flash": self.flash,
                 "version": self.updater.current[:7], "update": self.updater.brief(),
-                "weather": self.weather.data, "voice": self.voice,
+                "weather": self.weather.data, "voice": dict(self.voice, engine=self.engine_status()),
                 "screen": {"idle_seconds": sc["idle_seconds"], "asleep": self.backlight.asleep,
                            "saver": sc.get("saver", "news"), "saver_night_off": bool(sc.get("saver_night_off", True)),
                            "slides": {k: sc.get(k) for k in SCREEN_KEYS if k.startswith("saver_")},
@@ -1278,6 +1295,14 @@ class Hub:
                               "gemini_key": bool(self.cfg["gemini"].get("api_key")),
                               "model": self.cfg["assistant"]["claude_model"],
                               "gemini_model": self.cfg["gemini"].get("model", "")},
+                "voice": {"engine": self.voice_engine(), "engines": voice_engines.ENGINES,
+                          "stt_model": str(self.cfg["voice"].get("stt_model") or transcribe.TRANSCRIBE_MODEL),
+                          "live_model": str(self.cfg["voice"].get("live_model") or live.LIVE_MODELS[0]),
+                          "live_voice": str(self.cfg["voice"].get("live_voice") or "Kore"), "voices": live.VOICES,
+                          "stt_models": voice_engines.STT_MODELS, "live_models": voice_engines.LIVE_MODEL_OPTS,
+                          "assistant_models": voice_engines.ASSISTANT_MODELS, "routes": voice_engines.ROUTES,
+                          "status": self.engine_status(), "stt": self.stt.status(),
+                          "audio_ok": self.llm.audio_ok()},
                 "energy": {k: self.cfg["energy"][k] for k in ("poll_seconds", "sheet_resolution_minutes",
                                                               "send_minutes", "samples_keep_days")},
                 "config_file": str(self.cfg_path)}
@@ -1408,6 +1433,34 @@ class Hub:
             if route not in ("local_first", "llm_only"):
                 raise ValueError("route: local_first | llm_only")
             self.save_section("assistant", {"route": route})
+        gm = (body.get("assistant") or {}).get("gemini_model")
+        if gm is not None:
+            if not _re.fullmatch(r"[a-z0-9][a-z0-9.\-]{2,60}", str(gm)):
+                raise ValueError("gemini_model: nazwa modelu, np. gemini-3.5-flash-lite")
+            self.save_section("gemini", {"model": str(gm)})
+        vo = body.get("voice") or {}
+        vnew = {}
+        if "engine" in vo:
+            if vo["engine"] not in voice_engines.ENGINE_IDS:
+                raise ValueError("engine: " + " | ".join(voice_engines.ENGINE_IDS))
+            vnew["engine"] = vo["engine"]
+            if self.cfg["voice"].get("stt") == "vosk" and vo["engine"] != "local":
+                vnew["stt"] = "auto"          # stary wybor "tylko Vosk" nie moze blokowac nowego silnika
+            self.audio_block_until = self.live_block_until = 0.0
+            self.live_error = ""
+        for k in ("stt_model", "live_model"):
+            if k in vo:
+                if not _re.fullmatch(r"[a-z0-9][a-z0-9.\-]{2,60}", str(vo[k])):
+                    raise ValueError(f"{k}: nazwa modelu")
+                vnew[k] = str(vo[k])
+        if "live_voice" in vo:
+            if vo["live_voice"] not in live.VOICES:
+                raise ValueError("live_voice: " + ", ".join(live.VOICES))
+            vnew["live_voice"] = vo["live_voice"]
+        if vnew:
+            self.save_section("voice", vnew)
+            if "stt_model" in vnew:
+                self.stt.alt_until, self.stt.vocab_ok = 0.0, True
         return self.settings()
 
     async def set_voice(self, **kw):
@@ -1752,22 +1805,103 @@ class Hub:
             await self.speaker.say(text)
         await self.set_voice(state="thinking")
 
+    # --- silniki glosu (voice_engines.py) i potwierdzenia ------------------------------------------------
+    def voice_engine(self) -> str:
+        """Silnik wybrany w ustawieniach (stary zapis stt = "vosk" znaczy "tylko lokalnie")."""
+        v = self.cfg["voice"]
+        e = str(v.get("engine", "transcribe"))
+        if e not in voice_engines.ENGINE_IDS:
+            e = "transcribe"
+        if str(v.get("stt", "auto")) == "vosk" and e == "transcribe":
+            e = "local"
+        return e
+
+    def engine_now(self, source: str = "phone") -> str:
+        """Silnik, ktory zadziala teraz: wybrany albo nizszy, gdy wybrany nie moze (patrz voice_engines.py)."""
+        e = self.voice_engine()
+        now = time.time()
+        if e == "local":
+            return e
+        if self.pending and now < self.pending["until"]:
+            return "transcribe" if self.stt.enabled() else "local"   # "tak"/"nie" - tekst do sprawdzenia
+        if e == "live" and (source != "phone" or not self.cfg["gemini"].get("api_key") or now < self.live_block_until):
+            e = "audio"
+        if e == "audio" and (not self.llm.audio_ok() or now < self.audio_block_until):
+            e = "transcribe"
+        if e == "transcribe" and (not self.stt.enabled() or now < self.stt.block_until):
+            e = "local"
+        return e
+
+    def engine_status(self) -> dict:
+        return {"engine": self.voice_engine(), "now_phone": self.engine_now("phone"), "now_home": self.engine_now("home"),
+                "live_error": self.live_error, "pending": bool(self.pending and time.time() < self.pending["until"])}
+
+    YES = re.compile(r"^\s*(?:tak|no tak|tak tak|tak,? proszę|potwierdzam|zgoda|dobrze|ok|okej|jasne|pewnie|"
+                     r"śmiało|zrób to|dawaj|na pewno|oczywiście)\b", re.I)
+    NO = re.compile(r"^\s*(?:nie|anuluj|stop|zostaw|nie trzeba|nie rób|nie włączaj|nie wyłączaj|jednak nie|"
+                    r"rezygnuję|odwołaj)\b", re.I)
+
+    def _needs_confirm(self, entity_ids, on) -> list[dict]:
+        """Urzadzenia z ochrona "Pytaj", ktore polecenie przelaczyloby (wlacz/wylacz). Jasnosc i barwa nie pytaja."""
+        if on is None:
+            return []
+        out = []
+        for e in self.entities():
+            if e["id"] in entity_ids and e.get("protect") == "confirm" and bool(e.get("on")) != bool(on):
+                out.append(e)
+        return out
+
+    def _ask_confirm(self, ents: list[dict], args: dict) -> str:
+        names = ", ".join(e["name"] for e in ents)
+        verb = "włączyć" if args.get("on") else "wyłączyć"
+        self.pending = {"ids": [e["id"] for e in ents], "args": dict(args), "name": names, "verb": verb,
+                        "since": time.time(), "until": time.time() + 45}
+        log.info("Glos: potwierdzenie - %s %s?", verb, names)
+        return f"Czy na pewno {verb} {names}?"
+
+    async def _do_pending(self) -> str:
+        p, self.pending = self.pending, None
+        a = p["args"]
+        errors = await self.devices.set_many(p["ids"], on=a.get("on"), brightness=a.get("brightness"),
+                                             temp=a.get("temp"), color=a.get("color"))
+        await self.broadcast()
+        if errors:
+            return "Urządzenie nie odpowiada."
+        return f"Gotowe, {'włączyłam' if a.get('on') else 'wyłączyłam'} {p['name']}."
+
+    def _confirmed_by_user(self, ids, on) -> bool:
+        """Live: model wola narzedzie drugi raz - wykonaj tylko, gdy ostatnie slowa uzytkownika (po pytaniu) to "tak"."""
+        p = self.pending
+        if not p or time.time() > p["until"] or set(ids) - set(p["ids"]) or bool(p["args"].get("on")) != bool(on):
+            return False
+        text, ts = self.last_user
+        return ts > p["since"] and bool(self.YES.match(text or "")) and not self.NO.match(text or "")
+
     async def handle_text(self, text: str, speak: bool = True) -> str:
         """Glowna sciezka: tekst polecenia -> akcja -> odpowiedz. Gdy trwa dluzej, mowi "chwileczke"."""
         text = (text or "").strip()
         log.info("Polecenie: %r", text)
+        self.last_user = (text, time.time())
         await self.set_voice(state="thinking", heard=text)
         reply = ""
         self.interim_said, self._speak_now = False, speak
         try:
             if not text:
                 reply = ""
+            elif self.pending and time.time() < self.pending["until"] and self.NO.match(text):
+                self.pending = None
+                reply = "Dobrze, zostawiam bez zmian."
+            elif self.pending and time.time() < self.pending["until"] and self.YES.match(text):
+                reply = await self._do_pending()
             else:
-                if self.cfg["assistant"].get("route") == "llm_only" and self.llm.provider() in ("claude", "gemini"):
+                self.pending = None             # inne polecenie = pytanie o potwierdzenie przepada
+                local_only = self.voice_engine() == "local"
+                if (not local_only and self.cfg["assistant"].get("route") == "llm_only"
+                        and self.llm.provider() in ("claude", "gemini")):
                     task = asyncio.create_task(self.llm_first(text))
                 else:
                     intent = intents.parse(text, self.entities())
-                    task = asyncio.create_task(self.run_intent(intent, text))
+                    task = asyncio.create_task(self.run_intent(intent, text, use_llm=not local_only))
                 wait_s = float(self.cfg["assistant"]["interim_seconds"])
                 if self.cfg["assistant"].get("route") == "llm_only":
                     wait_s = max(wait_s, 3.0)          # model odpowiada zwykle w 2-3 s - "chwileczke" tylko przy dluzszym
@@ -1784,6 +1918,35 @@ class Hub:
         else:
             await self.set_voice(state="idle" if self.listener else "off", said=reply)
         return reply
+
+    async def voice_question(self, pcm: bytes, vosk_text: str, source: str = "phone") -> dict:
+        """Wypowiedz po slowie budzacym -> co uslyszal i (silnik "audio") od razu odpowiedz.
+        {"q": tekst, "a": odpowiedz albo None (tekst trzeba jeszcze obsluzyc: handle_text), "via": zrodlo}."""
+        eng = self.engine_now(source)
+        if eng in ("audio", "live") and pcm:
+            if not vosk_text and not vad.has_speech(pcm):
+                log.info("Glos: w nagraniu nie ma mowy (%s) - nic nie wysylam", vad.analyze(pcm))
+                return {"q": "", "a": "", "via": "silence"}
+            await self.set_voice(state="thinking", heard="…")
+            self.interim_said, self._speak_now = False, source == "home"
+            wav = base64.b64encode(transcribe.pcm_to_wav(pcm)).decode("ascii")
+            task = asyncio.create_task(self.llm.ask_audio(wav, self.llm_context()))
+            done, _ = await asyncio.wait({task}, timeout=max(3.0, float(self.cfg["assistant"]["interim_seconds"])))
+            if not done:
+                await self.interim("Chwileczkę, sprawdzam.")
+            heard, reply = await task
+            if not self.llm.last_failed:
+                log.info("Polecenie (nagranie, jedno zapytanie): %r -> %r", heard, reply)
+                self.last_user = (heard, time.time())
+                await self.set_voice(state="idle" if self.listener else "off", heard=heard, said=reply, stt="audio")
+                await self.broadcast()
+                return {"q": heard, "a": reply, "via": "audio"}
+            self.audio_block_until = time.time() + 60
+            log.warning("Jedno zapytanie nie wyszlo (%s) - przez minute przepisanie + asystent", reply)
+        if eng == "local" or not pcm:
+            return {"q": vosk_text, "a": None, "via": "vosk"}
+        res = await self.stt.transcribe(pcm, vosk_text, self.wake_words())
+        return {"q": res["text"], "a": None, "via": res["source"]}
 
     async def llm_first(self, text: str) -> str:
         """Tryb "wszystko model" (np. tylko Gemini): odpowiada model z narzedziami (swiatla, zuzycie, koszty,
@@ -1824,6 +1987,10 @@ class Hub:
             targets = [t for t in intent["targets"] if t not in self.devices.locked]
             if not targets:
                 return "To urządzenie jest zablokowane w panelu."
+            ask = self._needs_confirm(targets, intent.get("on"))
+            if ask:
+                return self._ask_confirm(ask, {"on": intent.get("on"), "brightness": intent.get("brightness"),
+                                               "temp": intent.get("temp"), "color": intent.get("color")})
             bri = intent.get("brightness")
             if intent.get("delta"):
                 errors = []
@@ -1867,6 +2034,16 @@ class Hub:
         if name == "ustaw_urzadzenie":
             if args.get("id") not in {e["id"] for e in self.devices.entities()}:
                 return {"ok": False, "blad": f"nie ma urządzenia o id {args.get('id')}"}
+            if args["id"] in self.devices.locked:
+                return {"ok": False, "bledy": ["urządzenie zablokowane w panelu"]}
+            ask = self._needs_confirm([args["id"]], args.get("on"))
+            if ask and not self._confirmed_by_user([args["id"]], args.get("on")):
+                question = self._ask_confirm(ask, args)
+                return {"ok": False, "wymaga_potwierdzenia": True,
+                        "polecenie": f"Nic nie zmieniono. Zapytaj użytkownika dokładnie: {question} "
+                                     "i poczekaj na odpowiedź. Nie wołaj tego narzędzia ponownie, zanim powie „tak”."}
+            if ask:
+                self.pending = None
             err = await self.devices.set_many([args["id"]], on=args.get("on"), brightness=args.get("brightness"),
                                               temp=args.get("temp"), color=args.get("color"))
             await self.broadcast()
@@ -1898,13 +2075,16 @@ class Hub:
                 await self.set_voice(state="listening", heard="", said="")
             elif event == "command":
                 pcm = self.listener.last_pcm if self.listener else b""
-                if pcm and self.stt.enabled():
-                    await self.set_voice(state="thinking", heard=(text + " …") if text else "…")
-                    heard, src = await self.stt_text(pcm, text)
-                    self.voice["stt"] = src
+                await self.set_voice(state="thinking", heard=(text + " …") if text else "…")
+                r = await self.voice_question(pcm, text, "home")
+                self.voice["stt"] = r["via"]
+                if r["a"] is not None:
+                    if r["a"] and self.cfg["sound"].get("voice", True):
+                        await self.say(r["a"])
+                    else:
+                        await self.set_voice(state="idle" if self.listener else "off")
                 else:
-                    heard = text
-                await self.handle_text(heard)
+                    await self.handle_text(r["q"])
             elif event == "ready":
                 await self.set_voice(state="idle", error="")
             elif event == "error":
@@ -1990,13 +2170,50 @@ class Hub:
 
     async def stt_text(self, pcm: bytes, vosk_text: str) -> tuple[str, str]:
         """Tekst pytania: Gemini (gdy wlaczone i jest nagranie), inaczej / przy bledzie tekst z Vosk."""
-        if not pcm or not self.stt.enabled():
+        if not pcm or not self.stt.enabled() or self.voice_engine() == "local":
             return vosk_text, "vosk"
         res = await self.stt.transcribe(pcm, vosk_text, self.wake_words())
         return res["text"], res["source"]
 
     def wake_words(self) -> list[str]:
         return [wake.canonical(w) for w in self.cfg["voice"].get("wake_words", []) if str(w).strip()]
+
+    async def live_open(self, on_event) -> live.LiveSession:
+        """Nowa sesja Gemini Live: wybrany model, potem zapasowe (live.LIVE_MODELS). Blad -> przerwa 5 min
+        (wtedy odpowiada nizszy silnik) i powod w ustawieniach."""
+        key = self.cfg["gemini"].get("api_key")
+        if not key:
+            raise live.LiveError("brak klucza Gemini")
+        first = str(self.cfg["voice"].get("live_model") or live.LIVE_MODELS[0])
+        models = [first] + [m for m in live.LIVE_MODELS if m != first]
+        system = assistant.SYSTEM + "\n" + live.SYSTEM_LIVE + "\n" + self.llm_context()
+        vocab = transcribe.vocabulary(self._stt_hints(), self.wake_words())
+        err = ""
+        for m in models[:2]:
+            sess = live.LiveSession(lambda: self.session, key, m, str(self.cfg["voice"].get("live_voice") or "Kore"),
+                                    system, vocab, self.live_tool, on_event, url=self.live_url)
+            try:
+                await sess.start()
+                self.live_error = ""
+                return sess
+            except live.LiveError as exc:
+                err = str(exc)
+                log.warning("Gemini Live (%s): %s", m, err)
+                if "połączenia" in err:          # brak internetu - inny model nic nie zmieni
+                    break
+        self.live_block_until = time.time() + 300
+        self.live_error = err
+        raise live.LiveError(err)
+
+    async def live_tool(self, name: str, args: dict) -> dict:
+        """Narzedzia w Gemini Live. Potwierdzenie "tak" przychodzi transkrypcja - czasem chwile po wywolaniu."""
+        args = assistant.clean_args(name, args)
+        if name == "ustaw_urzadzenie" and self.pending:
+            for _ in range(15):
+                if self.last_user[1] > self.pending["since"]:
+                    break
+                await asyncio.sleep(0.1)
+        return await self.tool_call(name, args)
 
     def claim_wake(self, source: str, window: float = 1.5) -> bool:
         """Jedno slowo budzace = jedna odpowiedz. Gdy "Hej Mochi" uslysza naraz glosnik w domu i telefon,
@@ -2074,7 +2291,8 @@ class Hub:
                 "wake_active": rep_["active"], "wake_missing": rep_["missing"], "mic_in_use": rep_.get("device", ""),
                 "input_device": str(v.get("input_device", "auto")), "output_device": str(v.get("output_device", "auto")),
                 "inputs": audio.list_inputs(), "outputs": sinks["sinks"], "listen_seconds": v.get("listen_seconds", 7),
-                "wake_sensitivity": str(v.get("wake_sensitivity", "high")), "stt": self.stt.status()}
+                "wake_sensitivity": str(v.get("wake_sensitivity", "high")), "stt": self.stt.status(),
+                "phones": len(self.phone_wakes), "engine": self.engine_status()}
 
     async def save_voice(self, body: dict) -> dict:
         changes = {}
@@ -2340,8 +2558,12 @@ def make_app(hub: Hub) -> web.Application:
     @r.get("/ws/wake")
     async def ws_wake(request):
         """Telefon przysyla dzwiek z mikrofonu (PCM 16 kHz int16, porcje po ~100 ms, cisze odcina sam), DomHub szuka
-        w nim slowa budzacego. Zapytanie: ?level=high|normal|low (czulosc), ?stt=hub (pytanie tez rozpoznaje DomHub).
-        Do telefonu: ready, wake, dup (odpowiada inne urzadzenie), partial/text (pytanie w trybie stt=hub), error.
+        w nim slowa budzacego. Zapytanie: ?level=high|normal|low (czulosc), ?stt=hub|gemini (pytanie rozpoznaje DomHub;
+        gemini = silnik z ustawien, hub = tylko Vosk), ?home=1 (odpowiedz takze z glosnika w domu).
+        Do telefonu: ready, wake, dup (odpowiada inne urzadzenie), partial (podglad), text (pytanie - telefon wysyla je
+        do /api/command), answer {q, a} (silnik "jedno zapytanie": odpowiedz gotowa), error.
+        Silnik "live": live_start, ramki binarne = glos odpowiedzi (PCM 16 bit, 24 kHz), live_out (tekst odpowiedzi),
+        live_done {q, a} (koniec odpowiedzi), live_end (sesja zamknieta).
         Od telefonu (tekst): {"op": "pause" | "resume" | "listen", "seconds": 8}."""
         ws = web.WebSocketResponse(heartbeat=30, max_msg_size=1 << 16)
         await ws.prepare(request)
@@ -2350,10 +2572,11 @@ def make_app(hub: Hub) -> web.Application:
             await ws.close()
             return ws
         level = request.query.get("level", "normal")
-        # stt=hub: pytanie rozpoznaje Vosk na DomHubie; stt=gemini: to samo nagranie idzie do Gemini (Vosk = zapas)
+        # stt=hub: pytanie rozpoznaje Vosk na DomHubie; stt=gemini: silnik z ustawien (Vosk = zapas)
         stt_q = request.query.get("stt")
         use_gemini = stt_q == "gemini"
         hub_stt = stt_q in ("hub", "gemini")
+        home = request.query.get("home") == "1"
         try:
             det = await hub.phone_wake(level if level in ("high", "normal", "low") else "normal")
         except RuntimeError as exc:
@@ -2366,12 +2589,115 @@ def make_app(hub: Hub) -> web.Application:
         mode = "wake"                                    # wake | command | paused
         last_partial, last_sent = "", 0.0
         listen_s = float(hub.cfg["voice"].get("listen_seconds", 7))
+        L: dict = {"s": None, "opening": None, "buf": [], "on": False, "idle": None}   # sesja Gemini Live
+
+        async def send(obj):
+            if not ws.closed:
+                try:
+                    await ws.send_json(obj)
+                except (ConnectionError, RuntimeError):
+                    pass
+
+        async def live_event(kind, data=None):
+            if kind == "in":
+                hub.last_user = (data, time.time())
+                await send({"ev": "partial", "text": data})
+            elif kind == "out":
+                await send({"ev": "live_out", "text": data})
+            elif kind == "audio":
+                if not ws.closed:
+                    try:
+                        await ws.send_bytes(data)
+                    except (ConnectionError, RuntimeError):
+                        pass
+            elif kind == "turn":
+                q = wake.cut_through(data["q"], hub.wake_words()) or data["q"]
+                log.info("Gemini Live: %r -> %r", q, data["a"])
+                await hub.set_voice(state="idle" if hub.listener else "off", heard=q, said=data["a"], stt="live")
+                await send({"ev": "live_done", "q": q, "a": data["a"]})
+            elif kind == "closed":
+                await send({"ev": "live_end", "why": data or ""})
+
+        async def live_start(pre: bytes):
+            """Po "Hej Mochi": sesja (nowa albo z poprzedniego pytania) + poczatek wypowiedzi + dzwiek sprzed wolania."""
+            sess = L["s"]
+            if sess is None or sess.closed:
+                L["s"] = None
+                try:
+                    sess = await hub.live_open(live_event)
+                except live.LiveError:
+                    L["buf"].clear()
+                    L["on"] = False
+                    return
+                L["s"] = sess
+            try:
+                await sess.begin()
+                await sess.audio(pre)
+                while L["buf"]:                  # to, co przyszlo w trakcie laczenia (bez przerwy w dzwieku)
+                    await sess.audio(L["buf"].pop(0))
+            except live.LiveError:
+                L["s"] = None
+                L["on"] = False
+                L["buf"].clear()
+
+        async def live_idle_close():
+            while L["s"] is not None and not L["s"].closed:
+                await asyncio.sleep(5)
+                if L["s"] is not None and L["s"].idle_for() > live.IDLE_CLOSE:
+                    await L["s"].close("cisza")
+                    L["s"] = None
+
+        async def finish(text: str):
+            """Koniec wypowiedzi: odpowiedz silnikiem, ktory teraz dziala."""
+            pcm = det.take_audio() if (use_gemini or L["on"]) else b""      # stt=hub: sam tekst z Vosk
+            if L["on"]:
+                L["on"] = False
+                if L["opening"] is not None:
+                    await L["opening"]
+                sess = L["s"]
+                if sess is not None and not sess.closed:
+                    if not text and not vad.has_speech(pcm):
+                        log.info("Gemini Live: w nagraniu nie ma mowy - zamykam sesje bez pytania")
+                        await sess.close("cisza")
+                        L["s"] = None
+                        await send({"ev": "text", "text": "", "via": "silence"})
+                        return
+                    try:
+                        await sess.end()
+                        await send({"ev": "live_start"})
+                        if L["idle"] is None or L["idle"].done():
+                            L["idle"] = asyncio.create_task(live_idle_close())
+                        return
+                    except live.LiveError as exc:
+                        log.warning("Gemini Live: %s - odpowiada nizszy silnik", exc)
+                        L["s"] = None
+                hub.live_block_until = time.time() + 300
+            if not use_gemini:
+                await send({"ev": "text", "text": text, "via": "vosk"})
+                return
+            await send({"ev": "partial", "text": (text + " …") if text else "…"})
+            r = await hub.voice_question(pcm, text, "phone")
+            if r["a"] is not None:
+                await send({"ev": "answer", "q": r["q"], "a": r["a"], "via": r["via"]})
+                if home and r["a"]:
+                    asyncio.create_task(hub.say(r["a"]))
+            else:
+                await send({"ev": "text", "text": r["q"], "via": r["via"]})
+
+        def start_listening(seconds: float, pre: bool):
+            det.listen(seconds, pre=pre)
+            if use_gemini and hub.engine_now("phone") == "live":
+                L["on"] = True
+                L["buf"].clear()
+                first = bytes(det.cmd.pcm) if getattr(det, "cmd", None) is not None and hasattr(det.cmd, "pcm") else b""
+                L["opening"] = asyncio.create_task(live_start(first))
+
         log.info("Telefon nasluchuje slowa budzacego (%d, czulosc %s%s)", len(hub.phone_wakes), det.gate.level,
                  ", pytanie na DomHubie" if hub_stt else "")
         try:
             await ws.send_json({"ev": "ready", "words": hub.wake_words(), "level": det.gate.level,
                                 "stt": ("gemini" if use_gemini else "hub") if hub_stt else "browser",
-                                "gemini": hub.stt.enabled()})
+                                "gemini": hub.stt.enabled(), "engine": hub.engine_now("phone")})
             async for msg in ws:
                 if msg.type == WSMsgType.BINARY:
                     if mode == "paused" or not msg.data or len(msg.data) % 2:
@@ -2387,24 +2713,26 @@ def make_app(hub: Hub) -> web.Application:
                             continue
                         log.info("Telefon: slowo budzace (%s)", heard)
                         if hub_stt:
-                            det.listen(listen_s, pre=True)    # z ~2 s sprzed: pytanie jednym tchem po "Hej Mochi"
+                            start_listening(listen_s, True)    # z ~2 s sprzed: pytanie jednym tchem po "Hej Mochi"
                             mode, last_partial = "command", ""
                         else:
                             mode = "paused"              # do "resume": pytanie rozpoznaje przegladarka
-                        await ws.send_json({"ev": "wake", "phrase": heard, "listen": hub_stt})
+                        await ws.send_json({"ev": "wake", "phrase": heard, "listen": hub_stt,
+                                            **({"live": True} if L["on"] else {})})
                     else:
+                        if L["on"]:
+                            if L["opening"] is not None and L["opening"].done() and L["s"] is not None:
+                                try:
+                                    await L["s"].audio(msg.data)
+                                except live.LiveError:
+                                    L["s"] = None
+                            else:
+                                L["buf"].append(msg.data)
                         text, partial = await loop.run_in_executor(None, det.feed_command, msg.data)
                         if text is not None:
                             mode = "paused"
-                            via = "vosk"
-                            if use_gemini:
-                                pcm = det.take_audio()
-                                if pcm and hub.stt.enabled():
-                                    await ws.send_json({"ev": "partial", "text": (text + " …") if text else "…"})
-                                    text, via = await hub.stt_text(pcm, text)
-                            if not ws.closed:
-                                await ws.send_json({"ev": "text", "text": text, "via": via})
-                        elif partial and partial != last_partial and time.monotonic() - last_sent > 0.25:
+                            await finish(text)
+                        elif partial and partial != last_partial and time.monotonic() - last_sent > 0.25 and not L["on"]:
                             last_partial, last_sent = partial, time.monotonic()
                             await ws.send_json({"ev": "partial", "text": partial})
                 elif msg.type == WSMsgType.TEXT:
@@ -2424,12 +2752,20 @@ def make_app(hub: Hub) -> web.Application:
                         except (TypeError, ValueError):
                             secs = listen_s
                         det.reset()
-                        det.listen(secs)
+                        start_listening(secs, False)
                         mode, last_partial = "command", ""
+                        log.info("Telefon: pytanie bez slowa budzacego (%s, %.0f s)",
+                                 "dalsza rozmowa" if cmd.get("seconds") else "mikrofon", secs)
                 elif msg.type == WSMsgType.ERROR:
                     break
         finally:
             hub.phone_wakes.discard(ws)
+            if L["opening"] is not None and not L["opening"].done():
+                L["opening"].cancel()
+            if L["s"] is not None:
+                await L["s"].close("telefon rozłączony")
+            if L["idle"] is not None:
+                L["idle"].cancel()
         return ws
 
     @r.post("/api/say")
@@ -2879,8 +3215,17 @@ def make_app(hub: Hub) -> web.Application:
 
     @r.post("/api/panel/reset")
     async def panel_reset(_):
+        # domyslny uklad modulow, ale wlasne tryby swiatla i motyw zostaja (to ustawienia, nie uklad)
+        old = hub.load_panel()
         hub.panel_file.unlink(missing_ok=True)
-        return web.json_response({"ok": True, "panel": hub.load_panel()})
+        panel = hub.load_panel()
+        keep = {k: old[k] for k in ("presets", "theme") if old.get(k)}
+        if keep:
+            try:
+                panel = hub.save_panel(dict(panel, **keep))
+            except (ValueError, TypeError, OSError) as exc:
+                log.warning("Domyslny panel: nie zachowalem trybow/motywu: %s", exc)
+        return web.json_response({"ok": True, "panel": panel})
 
     @r.get("/api/settings")
     async def settings_get(_):

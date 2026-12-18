@@ -229,11 +229,11 @@ async def main():
         pnl["presets"] = [{"id": "u_1", "n": "Pełne ciepłe", "e": "⭐", "v": {"on": True, "brightness": 140, "temp": -5}},
                           {"id": "zly", "n": "x", "v": {"brightness": 50}}, {"id": "u_2", "n": "Pusty", "v": {}},
                           {"id": "u_3", "n": "Czerwony", "e": "❤️", "v": {"brightness": 40, "color": "#FF2D2D"}}] + \
-                         [{"id": f"u_x{i}", "n": f"T{i}", "v": {"brightness": 50, "temp": 50}} for i in range(20)]
+                         [{"id": f"u_x{i}", "n": f"T{i}", "v": {"brightness": 50, "temp": 50}} for i in range(40)]
         async with s.put(api + "/api/panel", json=pnl) as r:
             saved = (await r.json())["panel"]["presets"]
         ok(saved[0] == {"id": "u_1", "n": "Pełne ciepłe", "e": "⭐", "c": "#ffb547", "v": {"brightness": 100, "temp": 0, "on": True}}
-           and saved[1]["id"] == "u_3" and saved[1]["v"]["color"] == "#ff2d2d" and len(saved) == 16, saved[:2])
+           and saved[1]["id"] == "u_3" and saved[1]["v"]["color"] == "#ff2d2d" and len(saved) == 32, (len(saved), saved[:2]))
     await runner.cleanup()
     print(f"TEST DODATKOW OK: {N} sprawdzen")
 

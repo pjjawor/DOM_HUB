@@ -116,15 +116,53 @@ speech.Utterance.GRACE = 0.7
 
 
 # --- Gemini na atrapie serwera ----------------------------------------------------------------------
+import math  # noqa: E402
+import vad  # noqa: E402
+
+
+def voice_pcm(seconds=2.0, quiet=0.5):
+    """Nagranie "jak mowa": cisza, ton 220 Hz z modulacja (sylaby) ok. -20 dBFS, cisza."""
+    out = bytearray()
+    for i in range(int(quiet * 16000)):
+        out += (0).to_bytes(2, "little", signed=True)
+    for i in range(int(seconds * 16000)):
+        env = 0.55 + 0.45 * math.sin(2 * math.pi * 4 * i / 16000)
+        out += int(3300 * env * math.sin(2 * math.pi * 220 * i / 16000)).to_bytes(2, "little", signed=True)
+    for i in range(int(quiet * 16000)):
+        out += (0).to_bytes(2, "little", signed=True)
+    return bytes(out)
+
+
+SPEECH = voice_pcm()
+HISS = bytes(b"".join(int(60 * math.sin(i * 1.7)).to_bytes(2, "little", signed=True) for i in range(48000)))
+r = vad.analyze(SPEECH)
+ok(vad.has_speech(SPEECH) and 1.8 <= r["speech_s"] <= 2.2, ("bramka glosu: mowa", r))
+ok(not vad.has_speech(HISS) and not vad.has_speech(b"\0" * 64000), ("bramka glosu: szum i cisza to nie mowa", vad.analyze(HISS)))
+loud = voice_pcm(4.0, quiet=0.0)       # ciagla mowa bez pauz (percentyl tla to juz glos)
+ok(vad.has_speech(loud), ("ciagla glosna mowa przechodzi", vad.analyze(loud)))
+ok(transcribe.clean("yyy włącz eee światło", P) == "włącz światło", transcribe.clean("yyy włącz eee światło", P))
+voc = transcribe.vocabulary(["LODÓWKA", "ROOM LED", "Kuchnia", "Pokój"], ["hej mochi", "hej domu"])
+ok(voc[:3] == ["Hej Mochi", "Hej Domu", "Mochi"] and "lodówka" in voc and "Kuchnia" in voc, voc)
+
 G = {"mode": "ok", "text": "Hej Mochi, jakie jest teraz zużycie?", "calls": [], "delay": 0}
 
 
 async def fake_gemini(request):
     body = await request.json()
-    G["calls"].append({"model": request.match_info["model"], "key": request.headers.get("x-goog-api-key"), "body": body})
+    model = request.match_info["model"]
+    G["calls"].append({"model": model, "key": request.headers.get("x-goog-api-key"), "body": body})
     if G["delay"]:
         await asyncio.sleep(G["delay"])
     gen = body.get("generationConfig", {})
+    if "transcribe" in model:
+        if G["mode"] == "notrans":
+            return web.json_response({"error": {"message": "models/x is not found"}}, status=404)
+        if G["mode"] == "novocab" and "customVocabulary" in gen.get("audioTranscriptionConfig", {}):
+            return web.json_response({"error": {"message": "Unknown name customVocabulary"}}, status=400)
+        if G["mode"] in ("429", "403", "500"):
+            return web.json_response({"error": {"message": "x"}}, status=int(G["mode"]))
+        return web.json_response({"candidates": [{"content": {"role": "model", "parts": [
+            {"audioTranscription": {"text": G["text"], "languageCode": "pl"}}]}, "finishReason": "STOP"}]})
     if G["mode"] == "nothink" and "thinkingConfig" in gen:
         return web.json_response({"error": {"message": "thinkingConfig is not supported (thinking_level)"}}, status=400)
     if G["mode"] in ("429", "403", "500"):
@@ -144,29 +182,57 @@ async def gemini_tests():
     gcfg = {"api_key": "", "model": "gemini-test"}
     async with ClientSession() as s:
         st = transcribe.Transcriber(vcfg, gcfg, lambda: s, hints=lambda: ["LODÓWKA", "ROOM LED"])
-        pcm = b"\1\0" * 32000
+        pcm = SPEECH
         r = await st.transcribe(pcm, "jakie jest zużycie", P)
         ok(r == {"text": "jakie jest zużycie", "source": "vosk", "error": ""} and not G["calls"], "bez klucza: Vosk, bez zapytania")
         gcfg["api_key"] = "klucz-test"
+        # model do przepisywania mowy (gemini-transcribe-1): pl-PL, slownik, bez polecenia
         r = await st.transcribe(pcm, "szczególnie", P)
         c = G["calls"][-1]
         parts = c["body"]["contents"][0]["parts"]
+        conf = c["body"]["generationConfig"]["audioTranscriptionConfig"]
         ok(r["source"] == "gemini" and r["text"] == "jakie jest teraz zużycie?", r)
-        ok(c["model"] == "gemini-test" and c["key"] == "klucz-test", "model i klucz")
-        ok(parts[0]["inline_data"]["mime_type"] == "audio/wav" and base64.b64decode(parts[0]["inline_data"]["data"])[:4] == b"RIFF",
-           "nagranie jako WAV w zapytaniu")
-        ok("LODÓWKA" in parts[1]["text"] and "PO słowie wywołującym" in parts[1]["text"], "podpowiedzi nazw i pomijanie rozmowy w tle")
-        ok(c["body"]["generationConfig"].get("thinkingConfig") == {"thinkingLevel": "minimal"}, "bez dlugiego myslenia")
+        ok(c["model"] == "gemini-transcribe-1" and c["key"] == "klucz-test", ("model do mowy i klucz", c["model"]))
+        ok(len(parts) == 1 and parts[0]["inlineData"]["mimeType"] == "audio/wav"
+           and base64.b64decode(parts[0]["inlineData"]["data"])[:4] == b"RIFF", "samo nagranie WAV, bez polecenia")
+        ok(conf["languageCodes"] == ["pl-PL"] and conf["mode"] == "VERBATIM" and "Hej Mochi" in conf["customVocabulary"]
+           and "lodówka" in conf["customVocabulary"], ("polski i slownik", conf))
+        ok(st.status()["model"] == "gemini-transcribe-1" and st.status()["last_model"] == "gemini-transcribe-1", st.status())
         G["text"] = "no i wtedy hej Mochi zgaś światło w kuchni"
         r = await st.transcribe(pcm, "", P)
         ok(r["text"] == "zgaś światło w kuchni", ("rozmowa przed wolaniem ucieta", r))
-        # model nie zna thinkingLevel -> ponowienie bez niego, zapamietane
+        # cisza: Vosk nic nie slyszal i nie ma glosu -> nic nie idzie do Google (model nie zgaduje z szumu)
+        n0 = len(G["calls"])
+        r = await st.transcribe(HISS, "", P)
+        ok(r == {"text": "", "source": "silence", "error": ""} and len(G["calls"]) == n0 and st.status()["silence"] == 1,
+           ("szum bez mowy: nic nie wyslane", r))
+        # Vosk cos slyszal -> nagranie idzie, nawet ciche (Vosk rzadko zmysla dlugie zdania)
+        r = await st.transcribe(HISS, "zgaś światło", P)
+        ok(len(G["calls"]) == n0 + 1, "z tekstem Vosk nagranie idzie mimo cichego dzwieku")
+        # slownik odrzucony -> bez niego, zapamietane
+        G.update(mode="novocab", text="zapal lampę")
+        n0 = len(G["calls"])
+        r = await st.transcribe(pcm, "zapal", P)
+        ok(r["text"] == "zapal lampę" and len(G["calls"]) == n0 + 2 and not st.vocab_ok, ("bez slownika", r))
+        st.vocab_ok = True
+        # model do mowy niedostepny dla klucza -> ogolny model z poleceniem "przepisz" (przez godzine)
+        G.update(mode="notrans", text="Hej Mochi, zgaś światło")
+        n0 = len(G["calls"])
+        r = await st.transcribe(pcm, "zgaś", P)
+        c = G["calls"][-1]
+        ok(r["text"] == "zgaś światło" and len(G["calls"]) == n0 + 2 and c["model"] == "gemini-test" and st.alt_until > time.time() + 3000,
+           ("zapas: ogolny model", r, c["model"]))
+        gparts = c["body"]["contents"][0]["parts"]
+        ok("LODÓWKA" in gparts[1]["text"] and "PO słowie wywołującym" in gparts[1]["text"], "polecenie i nazwy dla ogolnego modelu")
+        ok(c["body"]["generationConfig"].get("thinkingConfig") == {"thinkingLevel": "minimal"}, "bez dlugiego myslenia")
+        # ogolny model nie zna thinkingLevel -> ponowienie bez niego, zapamietane
         G.update(mode="nothink", text="zgaś światło")
         n0 = len(G["calls"])
         r = await st.transcribe(pcm, "zgaś", P)
         ok(r["text"] == "zgaś światło" and len(G["calls"]) == n0 + 2 and not st.thinking, ("ponowienie bez thinkingLevel", r))
         r = await st.transcribe(pcm, "zgaś", P)
         ok(r["source"] == "gemini" and len(G["calls"]) == n0 + 3, "kolejne od razu bez thinkingLevel")
+        st.alt_until = 0
         # nic nie uslyszal: przy 1-2 slowach z Vosk wierzymy Gemini, przy dluzszym tekscie zostaje Vosk
         G.update(mode="ok", text="")
         r = await st.transcribe(pcm, "yyy", P)
@@ -224,7 +290,7 @@ class FakeDet:
         return (self.vosk_text, "") if self.n >= 2 else (None, "jakie")
 
     def take_audio(self):
-        return b"\1\0" * 24000
+        return SPEECH
 
     def reset(self):
         self.cmd = None
@@ -250,7 +316,7 @@ async def hub_tests():
     h.handle_text = spy
     try:
         # glosnik w domu: tekst z Vosk ("zużycie") + nagranie -> Gemini daje cale pytanie
-        h.listener = type("L", (), {"last_pcm": b"\1\0" * 24000, "report": {"active": {}, "missing": [], "device": ""}})()
+        h.listener = type("L", (), {"last_pcm": SPEECH, "report": {"active": {}, "missing": [], "device": ""}})()
         h.voice_event("command", "zużycie")
         for _ in range(50):
             await asyncio.sleep(0.05)

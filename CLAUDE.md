@@ -10,7 +10,7 @@
 - Dziennik projektu w repo: docs/ROADMAP.md (stan, zrobione wedlug dni, co czeka na Piotra, co nieprzetestowane, co dalej).
   Po kazdej wiekszej zmianie dopisz ja tam w tym samym commicie i zaktualizuj sekcje "Stan na ...". Bez danych osobowych.
 - Zasady: Chromebook mierzy (parametry fizyczne), arkusz Google interpretuje (zlotowki). Bez dodatkowego serwera.
-- Przed commitem: python -I tests/test_energy.py && python -I tests/test_hub.py && python -I tests/test_devices_sp6.py && python -I tests/test_panel.py && python -I tests/test_assistant.py && python -I tests/test_remote.py && python -I tests/test_tuya_cloud.py && python -I tests/test_tuya_app.py && python -I tests/test_voice.py && python -I tests/test_discovery.py && python -I tests/test_kiosk.py && python -I tests/test_extras.py && python -I tests/test_estimates.py && python -I tests/test_presence.py && python -I tests/test_commands.py && python -I tests/test_stt.py && python -I tests/test_panel_ui.py && sudo python3 -I tests/test_update_runner.py ; bash -n na skryptach.
+- Przed commitem: python -I tests/test_energy.py && python -I tests/test_hub.py && python -I tests/test_devices_sp6.py && python -I tests/test_panel.py && python -I tests/test_assistant.py && python -I tests/test_remote.py && python -I tests/test_tuya_cloud.py && python -I tests/test_tuya_app.py && python -I tests/test_voice.py && python -I tests/test_discovery.py && python -I tests/test_kiosk.py && python -I tests/test_extras.py && python -I tests/test_estimates.py && python -I tests/test_presence.py && python -I tests/test_commands.py && python -I tests/test_stt.py && python -I tests/test_engines.py && python -I tests/test_panel_ui.py && sudo python3 -I tests/test_update_runner.py ; bash -n na skryptach.
   Te same testy uruchamia GitHub Actions (.github/workflows/testy.yml) przy kazdym pushu.
   Aktualizacja z panelu uruchamia je NA CHROMEBOOKU (update-runner.sh), wiec test nie moze czytac prawdziwych sciezek
   (/var/lib/domhub, /etc/domhub, modele Vosk/Piper): kazda sciezka z DEFAULTS uzyta w tescie musi byc podmieniona
@@ -109,11 +109,39 @@
   czyli po calym zdaniu). Koniec: wynik Vosk + GRACE 0,7 s ciszy (pauza w zdaniu laczy czesci), termin przesuwa sie,
   dopoki ktos mowi (najwyzej 20 s). Tekst: wake.cut_through ucina wszystko do ostatniego jednoznacznego wolania
   (rozmowa/telewizor przed "Hej Mochi"). Dawniej sleep 0,25 s + oproznienie kolejki ucinaly poczatek pytania.
-- Gemini do mowy (app/transcribe.py, [voice] stt auto|gemini|vosk): nagranie WAV 16 kHz -> generateContent (inline_data,
-  thinkingLevel minimal; gdy model go nie zna - ponowienie bez i zapamietanie). Zawsze zapas Vosk: brak klucza, internetu,
-  limit (przerwa 2 min), zly klucz (10 min), za dlugo (stt_timeout, przerwa 30 s), za dlugi tekst. Pusto z Gemini przy
-  1-2 slowach z Vosk = szum (pusty wynik). Telefon: /ws/wake?stt=gemini (domyslne w telefonie, raz przeniesione z
-  "google", bo Google w przegladarce gubi poczatek pytania), {"ev":"text","via":"gemini"|"vosk"}. Dom: Hub.voice_event
-  bierze listener.last_pcm. Status: /api/voice -> stt, hubctl diag "Rozpoznawanie mowy". Test: tests/test_stt.py.
+- Silniki glosu (app/voice_engines.py - opisy, zalety, wady, koszt do panelu; [voice] engine transcribe|audio|live|local;
+  UI: ⚙ -> Asystent i mowa, na telefonie "Jak Mochi rozumie"). Hub.engine_now(source) schodzi nizej, gdy wybrany nie moze:
+  live -> audio (glosnik w domu, blad Live: live_block_until 5 min) -> transcribe (Claude, blad: audio_block_until 1 min)
+  -> local (brak klucza, stt.block_until). Czeka potwierdzenie -> zawsze tekst (transcribe/local). Stary stt = "vosk" = local.
+  * transcribe (app/transcribe.py): gemini-transcribe-1 (generateContent, sam dzwiek inlineData + generationConfig.
+    audioTranscriptionConfig {languageCodes ["pl-PL"], mode VERBATIM, customVocabulary = transcribe.vocabulary: slowa budzace,
+    "Mochi", nazwy urzadzen i pokoi}); odpowiedz parts[].audioTranscription.text. 400 z "vocabulary" -> bez slownika (vocab_ok);
+    400/404 modelu -> ogolny model [gemini] model z poleceniem PROMPT na godzine (alt_until). clean() usuwa "yyy/eee".
+  * audio: LLM.ask_audio - nagranie + narzedzia w jednym generateContent (assistant.AUDIO_INSTR); pierwsza linia odpowiedzi
+    "Usłyszałam: ..." -> split_heard; historia zapisuje tekst, nie nagranie. Telefon dostaje {"ev":"answer","q","a"}.
+  * live (app/live.py): LiveSession - WebSocket BidiGenerateContent (?key=), setup: responseModalities AUDIO, speechConfig
+    (voiceName [voice] live_voice, pl-PL), tools BLOCKING, automaticActivityDetection.disabled (koniec wypowiedzi wykrywa Vosk:
+    activityStart/activityEnd), input/outputAudioTranscription (pl-PL + slownik; odrzucone -> druga proba bez). Jedna sesja na
+    cala rozmowe (dalsza rozmowa = nowe activityStart), zamykana po live.IDLE_CLOSE s ciszy. Telefon: live_start, ramki binarne
+    PCM 24 kHz (mvLivePlay, osobny AudioContext), live_out, live_done, live_end. Tylko /ws/wake?stt=gemini.
+  * Bramka glosu app/vad.py (energia ramek 30 ms): gdy Vosk nic nie uslyszal i nie ma mowy, nagranie nie idzie do zadnego modelu
+    (2026-12-17 Gemini "uslyszalo" "wlacz odkurzacz" z ciszy po odpowiedzi).
+  * Przyciecie nagrania: speech.Utterance zbiera slowa z czasami (rec.SetWords) -> wake.call_end -> audio() zaczyna sie 0,12 s
+    przed koncem ostatniego jednoznacznego wolania (rozmowa/telewizor sprzed "Hej Mochi" nie trafia do modelu).
+  * Telefon: mikrofon w AudioContext 16 kHz (resampler przegladarki zamiast usredniania; zapasowo zwykly kontekst, MV.no16k).
+- Potwierdzenie glosem (ochrona "Pytaj", domyslna dla gniazdek): Hub._needs_confirm (tylko wlacz/wylacz zmieniajace stan) ->
+  _ask_confirm: Hub.pending (45 s) i pytanie "Czy na pewno ...?" (lokalnie odpowiedz, modelowi wynik narzedzia
+  wymaga_potwierdzenia). Nastepna wypowiedz: Hub.YES -> _do_pending, Hub.NO -> anuluj, inne polecenie -> pending przepada.
+  Live: drugie wywolanie narzedzia wykona sie tylko, gdy ostatnie slowa uzytkownika (inputTranscription, Hub.last_user) po
+  pytaniu to "tak" (live_tool czeka do 1,5 s na transkrypcje). Zablokowane ("lock") nie przelacza sie wcale.
 - Asystent [assistant] route: local_first (parser lokalny, reszta model) | llm_only (wszystko model: Hub.llm_first;
-  LLM.last_failed -> polecenie lokalnie, gdy model nie odpowiada). UI: ⚙ -> Asystent -> "Kto odpowiada".
+  LLM.last_failed -> polecenie lokalnie, gdy model nie odpowiada). UI: ⚙ -> Asystent i mowa -> "Kto odpowiada" (dotyczy silnika
+  transcribe; audio/live zawsze model). Model Gemini asystenta: [gemini] model (lista voice_engines.ASSISTANT_MODELS).
+- Okna ustawien: nav()/navRoot()/navBack() w panel.js - stos ekranow, przycisk ← w naglowku. Okno pokazane bez nav() jest
+  "chwilowe" (potwierdzenie, log) - Wstecz wraca pod nie; ten sam tytul = odswiezenie ekranu. "Zastosuj" w formularzu
+  ustawien wraca do listy. Menu ⚙ w grupach (Urzadzenia, Mochi, Ekran, System); "Odswiez urzadzenia" jest w "Nazwy, pokoje
+  i ochrona". Domyslny uklad panelu zachowuje wlasne tryby i motyw.
+- Profil urzadzenia (⚙ na module zarowki, przytrzymanie kafla, telefon "⚙ Ustawienia"): openDevice = czesc zywa #dev-live
+  (odswiezana ze stanu) + deviceProfileHtml w panel2.js (domyslne po zapaleniu z listy trybow albo "obecne swiatlo", wlasne
+  tryby tylko tej zarowki - presets[].dev, nazwa, pokoj, ochrona; jeden przycisk Zapisz). lightChips: "⭐ Domyslne" i tryby
+  tej zarowki na poczatku chipow modulu; tryby innej zarowki nie trafiaja do jej modulu ani do "Szybkich trybow".

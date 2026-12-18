@@ -255,6 +255,8 @@ async def main():
     h.cfg["gemini"].update(api_key="AIza-test")
     ok(h.llm.provider() == "gemini", h.llm.provider())
     panel_demo.STATE["bf_test_mikrofala"]["1"] = True
+    # mikrofala bez ochrony "Pytaj" (z ochrona glos najpierw dopytuje - tests/test_engines.py)
+    await h.save_prefs({"bf_test_mikrofala": {"protect": "none"}}) if asyncio.iscoroutinefunction(h.save_prefs) else h.save_prefs({"bf_test_mikrofala": {"protect": "none"}})
     h.llm.history = []
     r = await h.handle_text("jak tam komputer wczoraj, a mikrofala niech odpocznie", speak=False)
     exp = await assistant.Energy(h.energy, h.energy.tz).kwh(["bf_test_komputer"], "yesterday")

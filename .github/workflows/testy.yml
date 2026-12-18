@@ -53,6 +53,8 @@ jobs:
         run: python -I tests/test_stt.py
       - name: Silniki glosu (przyciecie za Hej Mochi, potwierdzenie glosem, jedno zapytanie, Gemini Live na atrapie)
         run: python -I tests/test_engines.py
+      - name: Pasek stanu i obracanie ekranu (siec, internet, Mochi, czujnik polozenia na atrapach)
+        run: python -I tests/test_status.py
       - name: Nowe urzadzenia Tuya (sejf scrypt+AES-GCM, plik z Dysku, scalanie devices.json, blokada hasel)
         run: python -I tests/test_tuya_cloud.py
       - name: Logowanie kodem QR z aplikacji Tuya (udawana chmura)

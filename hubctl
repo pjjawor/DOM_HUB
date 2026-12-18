@@ -97,7 +97,8 @@ hubctl - DomHub
 
   Konfiguracja
     hubctl edit              edycja config.toml, potem restart uslugi
-    hubctl rotate TRYB       obrot ekranu: normal | inverted | left | right
+    hubctl rotate TRYB       obrot ekranu: auto (wg czujnika, tylko poziomo) | auto-all (tez pionowo) |
+                             normal | inverted | left | right (zawsze tak) | off (DomHub nie obraca)
     hubctl keyboard on|off   wlacz / wylacz wbudowana klawiature w panelu
 
   Panel
@@ -185,8 +186,23 @@ print("IP:", s["ip"])' ;;
       && systemctl --user restart domhub.service && echo "Zapisano, usluga zrestartowana" \
       || echo "BLAD skladni w config.toml - usluga NIE zostala zrestartowana. Popraw: hubctl edit" ;;
   rotate)
-    case "${1:-}" in normal|inverted|left|right) ;; *) echo "Uzycie: hubctl rotate normal|inverted|left|right"; exit 1;; esac
-    sed -i "s/^ROTATE=.*/ROTATE=$1/" /etc/domhub/kiosk.env && "$0" kiosk-restart ;;
+    # obrot ustawia usluga (rotation.py, tez w panelu: Ustawienia -> Obracanie ekranu); kiosk.env = obrot przy starcie X
+    case "${1:-}" in
+      auto) body='{"mode":"auto_landscape"}' ;;
+      auto-all) body='{"mode":"auto"}' ;;
+      off) body='{"mode":"off"}' ;;
+      normal|inverted|left|right) body="{\"mode\":\"fixed\",\"fixed\":\"$1\"}"
+        sed -i "s/^ROTATE=.*/ROTATE=$1/" /etc/domhub/kiosk.env ;;
+      *) echo "Uzycie: hubctl rotate auto|auto-all|normal|inverted|left|right|off"; exit 1 ;;
+    esac
+    curl -s -m 15 -X PUT "$API/api/rotation" -H 'Content-Type: application/json' -d "$body" | "$PY" -c '
+import json, sys
+try:
+    r = json.load(sys.stdin)
+except ValueError:
+    print("Usluga nie odpowiada - obrot zmieni sie po starcie ekranu (hubctl kiosk-restart)"); sys.exit(1)
+print("Obrot: tryb", r.get("mode"), "| obraz teraz:", r.get("current") or "?", "| czujnik:", r.get("using") or "brak",
+      ("| BLAD: " + r["error"]) if r.get("error") else "")' ;;
   keyboard)
     case "${1:-}" in on) v=0;; off) v=1;; *) echo "Uzycie: hubctl keyboard on|off"; exit 1;; esac
     sed -i "s/^DISABLE_KEYBOARD=.*/DISABLE_KEYBOARD=$v/" /etc/domhub/kiosk.env && "$0" kiosk-restart ;;
@@ -449,6 +465,19 @@ print("Pytanie: tryb %s, Gemini %s, klucz %s | Gemini %s razy, Vosk %s razy, bez
 e=v.get("engine") or {}
 print("Silnik: %s | teraz telefon: %s, dom: %s | telefony: %s | Live: %s | czeka na potwierdzenie: %s" % (
   e.get("engine"), e.get("now_phone"), e.get("now_home"), v.get("phones", 0), e.get("live_error") or "ok", "tak" if e.get("pending") else "nie"))' 2>&1
+      sec "Obrot ekranu i czujniki polozenia"
+      for d in /sys/bus/iio/devices/iio:device*; do
+        [ -e "$d/name" ] || continue
+        printf '%s: %s loc=%s xyz=%s %s %s angl=%s\n' "${d##*/}" "$(cat "$d/name")" "$(cat "$d/location" 2>/dev/null)" \
+          "$(cat "$d/in_accel_x_raw" 2>/dev/null)" "$(cat "$d/in_accel_y_raw" 2>/dev/null)" "$(cat "$d/in_accel_z_raw" 2>/dev/null)" \
+          "$(cat "$d/in_angl_raw" 2>/dev/null)"
+      done
+      DISPLAY="${DISPLAY:-:0}" xrandr --query 2>&1 | grep -E ' connected' | head -2
+      curl -s -m 5 "$API/api/rotation" | "$PY" -c 'import json,sys
+try: r=json.load(sys.stdin)
+except Exception: print("brak odpowiedzi"); sys.exit(0)
+print("tryb:", r.get("mode"), "| czujnik:", r.get("using"), r.get("sensor_location"), "| pozycja:", r.get("raw"), "->", r.get("sensor_rot"),
+      "| obraz:", r.get("current"), "| nauka:", r.get("calib"), "| blad:", r.get("error") or "-")' 2>&1
       sec "Logi uslugi (ostatnie 60)"; journalctl --user -u domhub.service --no-pager -n 60 2>&1
       sec "Log X (ostatnie 25)"; tail -n 25 "$HOME/.local/share/domhub-x.log" 2>&1
       sec "Dzwiek"; aplay -l 2>&1 | head -8; arecord -l 2>&1 | head -8

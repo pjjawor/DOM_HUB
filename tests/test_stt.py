@@ -78,13 +78,18 @@ class Rec:
         return json.dumps({"text": ""})
 
 
-def run(script, pre=0, seconds=7.0, step=0.25, grace=0.7):
+from array import array  # noqa: E402
+VOICE = array("h", [8000, -8000] * 2000).tobytes()     # 0,25 s "mowy" (glosno) - dla bramki ciszy to glos
+QUIET = b"\1" * 8000                                    # 0,25 s cichego tla (-42 dBFS)
+
+
+def run(script, pre=0, seconds=7.0, step=0.25, grace=0.7, audio=VOICE):
     clk = Clock()
     speech.Utterance.GRACE = grace
     u = speech.Utterance(Rec(script), BUILT, seconds, [b"\0" * 8000] * pre, clock=clk)
     for i in range(400):
         clk.t += step
-        done, prev = u.feed(b"\1" * 8000)
+        done, prev = u.feed(audio)
         if done:
             return u.result(), clk.t - 100.0, len(u.audio())
     return None, clk.t - 100.0, 0
@@ -112,6 +117,13 @@ ok(t == "" and 3.0 <= took <= 3.5, ("cisza: koniec po czasie", t, took))
 # granica: najwyzej MAX_SECONDS
 t, took, _ = run([("p", "bla bla")] * 200, seconds=3.0)
 ok(took <= speech.Utterance.MAX_SECONDS + 0.5, ("ciagla mowa w tle: najwyzej 20 s", took))
+# halas, przy ktorym Vosk nie konczy zdania: tekst czesciowy stoi, w dzwieku cisza -> koniec po ok. 1,5 s,
+# a nie po 20 s (2026-12-18)
+t, took, _ = run([("p", "zgaś")] * 2 + [("p", "zgaś światło")] * 200, seconds=3.0, audio=QUIET)
+ok(1.5 <= took <= 2.6, ("stojacy tekst + cisza: koniec bez czekania na termin", took))
+# ten sam stojacy tekst, ale ktos dalej mowi (glos w dzwieku) -> nie ucinamy
+t, took, _ = run([("p", "co mogę ugotować")] * 40 + [("f", "co mogę ugotować z ziemniaków")] + [("p", "")] * 20, seconds=3.0)
+ok(took > 10 and t.startswith("co mogę ugotować z"), ("mowa trwa: stojacy tekst nie konczy pytania", took, t))
 speech.Utterance.GRACE = 0.7
 
 

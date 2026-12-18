@@ -61,6 +61,17 @@ enabled = false
 ''')
     cfg = hub.load_config(d / "config.toml")
     h = hub.Hub(cfg)
+    # obrot ekranu i siec bez prawdziwego X i internetu (test bywa uruchamiany na Chromebooku)
+    async def no_run(*a, **k):
+        return 127, "test"
+
+    async def no_net(host, port):
+        raise OSError("test")
+
+    async def no_iw(*a):
+        return ""
+    h.rotation.run, h.rotation.iio_dir, h.rotation.path = no_run, d / "brak-iio", d / "rotation.json"
+    h.health.connect, h.health.run = no_net, no_iw
     app = hub.make_app(h)
     from aiohttp import web
     runner = web.AppRunner(app); await runner.setup(); await web.TCPSite(runner, "127.0.0.1", 18555).start()

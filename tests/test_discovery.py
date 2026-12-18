@@ -123,6 +123,17 @@ state_dir = "{d}"
     tuya_cloud.scan_lan = lambda devices, seconds=10: dict(other)      # bez prawdziwego skanu sieci
     cfg = hub.load_config(d / "config.toml")
     h = hub.Hub(cfg)
+    # obrot ekranu i siec bez prawdziwego X i internetu (test bywa uruchamiany na Chromebooku)
+    async def no_run(*a, **k):
+        return 127, "test"
+
+    async def no_net(host, port):
+        raise OSError("test")
+
+    async def no_iw(*a):
+        return ""
+    h.rotation.run, h.rotation.iio_dir, h.rotation.path = no_run, d / "brak-iio", d / "rotation.json"
+    h.health.connect, h.health.run = no_net, no_iw
     h.discovery.ports = PORTS
     probes = []
     h.discovery.probe = lambda: probes.append(time.time())

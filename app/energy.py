@@ -852,6 +852,7 @@ class EnergyCollector:
         return {"devices": len(live), "power_w": round(sum(x["power_w"] or 0 for x in live if x["ok"]), 1),
                 "sheet_set": bool(self.cfg.get("sheet_url")),
                 "sheet_ok": not self.sheet["last_error"], "pending": self.sheet["pending"],
+                "sheet_last_ok": self.sheet["last_ok"], "sheet_error": self.sheet["last_error"][:160],
                 "disk_low": self.disk["low"]}
 
     async def status(self) -> dict:

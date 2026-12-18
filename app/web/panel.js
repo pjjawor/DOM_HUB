@@ -302,11 +302,12 @@ const MODULES = {
       const cols = Number(m.config.cols) || (c.pw > 640 ? 3 : c.pw > 300 ? 2 : 1);
       return h + '<div class="dev-list" style="--dc:' + cols + '">' + list.map((e) => {
         const plug = e.kind !== 'bulb';
-        const pw = plug && m.config.power !== false && e.power_w !== null && e.power_w !== undefined ? '<span class="pw">' + fmt(e.power_w, e.power_w < 10 ? 1 : 0) + ' W</span>' : '';
+        const long = e.name.length > 11, wt = plug && m.config.power !== false && e.power_w !== null && e.power_w !== undefined ? fmt(e.power_w, e.power_w < 10 ? 1 : 0) + ' W' : '';
+        const pw = wt && !long ? '<span class="pw">' + wt + '</span>' : '';      // dluga nazwa: moc w drugiej linii, nazwa w calosci
         return '<div class="dev-tile' + (e.on ? ' on' : '') + (plug ? ' plug' : '') + (e.online ? '' : ' offline') +
           '" data-a="toggle" data-id="' + esc(e.id) + '"><div class="dev-ico' + (plug ? ' plug' : '') + (e.on ? ' on' : '') + '">' +
-          (plug ? I.plug : I.bulb) + '</div><div class="dev-text"><div class="dev-name">' + esc(e.name) + '</div><div class="dev-st">' +
-          lockMark(e) + esc(plug ? (e.online ? (e.on ? 'włączone' : 'wyłączone') : offText(e)) : devStatus(e)) + '</div></div>' + pw + '</div>';
+          (plug ? I.plug : I.bulb) + '</div><div class="dev-text"><div class="dev-name' + (e.name.length > 18 ? ' xlong' : long ? ' long' : '') + '">' + esc(e.name) + '</div><div class="dev-st">' +
+          lockMark(e) + esc(plug ? (e.online ? (e.on ? 'włączone' : 'wyłączone') : offText(e)) : devStatus(e)) + (wt && long ? ' · <b class="pw-in">' + wt + '</b>' : '') + '</div></div>' + pw + '</div>';
       }).join('') + '</div>';
     },
   },
@@ -447,7 +448,8 @@ const MODULES = {
         '<button class="chip" data-a="timer" data-mid="' + m.id + '" data-min="' + q + '">' + (q >= 60 && q % 60 === 0 ? q / 60 + ' h' : q + ' min') + '</button>').join('') +
         '<button class="chip" data-a="timer-custom" data-mid="' + m.id + '">+ inny</button></div>';
       const perRow = Math.max(1, Math.floor((c.pw + 8) / 78)), chipRows = Math.ceil((quick.length + 1) / perRow);
-      const rows = Math.max(0, Math.floor((c.ph - 26 - chipRows * 44 - 8) / 56));
+      // aktywny minutnik widac zawsze (choc jeden), nawet gdy modul jest niski
+      const rows = Math.max(list.length ? 1 : 0, Math.floor((c.ph - 26 - chipRows * 44 - 8) / 52));
       if (rows) h += '<div class="tm-list">' + (list.length ? list.slice(0, rows).map((t) =>
         '<div class="tm-item' + (t.paused ? ' paused' : '') + '"><span class="tt js-tm" data-rem="' + t.remaining + '" data-p="' + (t.paused ? 1 : 0) + '">' +
         mmss(t.remaining) + '</span><span class="lb">' + esc(t.label) + (t.action ? ' · potem wyłącz' : '') + '</span>' +
@@ -510,22 +512,15 @@ const MODULES = {
     },
   },
   status: {
-    n: 'Stan systemu', e: 'ℹ️', desc: 'Połączenie, IP, arkusz, Tuya, głos', size: [4, 3], min: [2, 2],
+    n: 'Stan systemu', e: 'ℹ️', desc: 'Internet, urządzenia, Mochi, nasłuch, arkusz', size: [4, 3], min: [2, 2],
     fields: [], def: {},
     render: () => {
-      const s = S.state || {}, e = s.energy, list = ents();
-      const row = (k, v, cls) => '<div><span>' + esc(k) + '</span><b class="' + (cls || '') + '">' + esc(v) + '</b></div>';
-      return '<h3>Stan systemu</h3><div class="stat">' +
-        row('Usługa', S.connected ? 'połączono' : 'brak połączenia', S.connected ? 'ok-t' : 'bad-t') +
-        row('Adres IP', s.ip || '–') +
-        row('Urządzenia', s.demo ? 'tryb demo' : list.filter((x) => x.online).length + ' z ' + list.length + ' online', s.demo ? 'warn-t' : '') +
-        (e ? row('Arkusz Google', !e.sheet_set ? 'nieustawiony (hubctl sheet-setup)' : e.sheet_ok ? 'OK' + (e.pending ? ' · czeka ' + e.pending : '') : 'błąd wysyłki',
-          !e.sheet_set ? 'warn-t' : e.sheet_ok ? 'ok-t' : 'bad-t') : '') +
-        (e && e.disk_low ? row('Dysk', 'mało miejsca', 'bad-t') : '') +
-        row('Głos', s.voice ? ({off: 'wyłączony', idle: 'gotowy'}[s.voice.state] || s.voice.state) : '–') +
-        row('Gemini', s.gemini ? 'tak' : 'nie') +
-        row('Wersja', (s.version || 'nieznana') + (s.update && s.update.available ? ' · jest nowsza' : ''), s.update && s.update.available ? 'warn-t' : '') + '</div>';
+      const items = typeof statusItems === 'function' ? statusItems() : [];
+      return '<h3>Stan systemu</h3><div class="stat st-mod">' + items.map((x) =>
+        '<div data-st="' + esc(x.id) + '"><span><i class="st-dot lv-' + x.level + '"></i>' + esc(x.label) + '</span><b class="' +
+        ({ok: 'ok-t', warn: 'warn-t', bad: 'bad-t'}[x.level] || '') + '">' + esc(x.value) + '</b></div>').join('') + '</div>';
     },
+    after: (el) => { el.querySelector('.st-mod').onclick = () => navRoot(openStatus); },
   },
 };
 
@@ -1307,10 +1302,12 @@ function openSettingsMenu() {
     grp('Ekran', [
       item('screen', '🖥️', 'Ekran i wygaszacz', 'jasność, noc, wygaszacz, potem wyłączenie'),
       item('look', '🎨', 'Wygląd', 'motyw, czcionka, kolory, rozmiar'),
+      item('rotate', '🔄', 'Obracanie ekranu', typeof rotLine === 'function' ? rotLine() : 'po obróceniu DomHuba'),
       item('news', '📰', 'Wiadomości', 'źródła na wygaszaczu: Poznań, technologie, nauka, własne RSS'),
       item('presence', '🏠', 'Obecność w domu', presenceLine()),
       item('input', '⌨️', 'Klawiatura i touchpad', 'wyłącz, żeby obsługiwać tylko dotykiem')]) +
     grp('System', [
+      item('status', '🩺', 'Stan systemu', typeof statusItems === 'function' ? statusSummary(statusItems()).txt + ' — internet, urządzenia, Mochi, arkusz' : 'co działa, a co nie'),
       item('update', '⬆️', 'Aktualizacje', u.available ? 'dostępna nowa wersja' : 'wersja ' + (st.version || '?')),
       item('cmds', '🛠️', 'Komendy', 'stan, logi, diagnostyka, restart — bez SSH'),
       item('remote', '🌐', 'Dostęp zdalny', S.who && !S.who.local ? 'jesteś połączony zdalnie' : 'komputer i telefon w sieci domowej, VPN'),
@@ -1322,7 +1319,7 @@ function openSettingsMenu() {
     const m = b.dataset.m;
     const go = {screen: openScreen, presence: openPresence, cmds: openCommands, news: openNewsSources, modes: openLightModes, look: openLook,
       remote: openRemote, sound: openSound, input: openInputs, assistant: openAssistant, voice: openVoice, devices: openProtect, tuya: openTuya,
-      est: openEstimates, update: openUpdates}[m];
+      est: openEstimates, update: openUpdates, rotate: openRotation, status: openStatus}[m];
     if (go) return nav(go);
     if (m === 'logout') { await api('/api/logout', {}); location.href = '/login'; return; }
     if (m === 'reset') return confirmBox('Przywrócić domyślny układ panelu? Twoje moduły i strony zostaną zastąpione domyślnymi (ustawienia, tryby i urządzenia zostają).', async () => {
@@ -2116,6 +2113,7 @@ function sparkSvg(pts) {
 function ago(ts) {
   if (!ts) return '';
   const m = Math.max(0, Math.round((Date.now() / 1000 - ts) / 60));
+  if (m < 1) return 'przed chwilą';
   if (m < 60) return m + ' min temu';
   const h = Math.round(m / 60);
   return h < 24 ? h + ' godz. temu' : new Date(ts * 1000).toLocaleDateString('pl-PL', {day: 'numeric', month: 'short'});
@@ -2199,6 +2197,7 @@ function onState(s) {
   const v = s.voice && s.voice.state;
   if (S.asleep && (v === 'listening' || v === 'speaking')) wake(false);
   renderBodies();
+  if (typeof renderStatusBar === 'function') renderStatusBar();
   presenceScreen(s);
   // poczatek albo koniec nocy w trakcie wygaszacza: przejdz miedzy wygaszaczem a zgaszonym ekranem
   // (ekran wylaczony po czasie wygaszacza zostaje wylaczony do dotyku)
@@ -2231,9 +2230,13 @@ async function loadSummary() {
 }
 function connect() {
   const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
-  ws.onopen = () => { S.connected = true; };
+  ws.onopen = () => { S.connected = true; if (typeof renderStatusBar === 'function') renderStatusBar(); };
   ws.onmessage = (msg) => onState(JSON.parse(msg.data));
-  ws.onclose = () => { S.connected = false; $('conn').classList.remove('ok'); setTimeout(connect, 3000); };
+  ws.onclose = () => {
+    S.connected = false; $('conn').classList.remove('ok');
+    if (typeof renderStatusBar === 'function' && S.state) renderStatusBar();
+    setTimeout(connect, 3000);
+  };
   ws.onerror = () => ws.close();
 }
 async function init() {

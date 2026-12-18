@@ -799,6 +799,48 @@ async def main():
         await pg.wait_for_selector("[data-est-run='pralka-whirlpool'][data-op=start]")
         await pg.click("#modal [data-close]")
 
+        # pasek stanu na dole: zawsze widoczny, kolory, szczegoly po dotknieciu, przejscie do ustawien
+        await pg.wait_for_selector("#sbar .st-chip[data-st=net]")
+        bar = await pg.evaluate("""(() => { const r = document.getElementById('sbar').getBoundingClientRect();
+          const chips = [...document.querySelectorAll('#sbar .st-chip')];
+          return {top: r.top, bottom: r.bottom, n: chips.length, cut: chips.filter((c) => { const b = c.querySelector('b');
+            return b.scrollWidth > b.clientWidth + 1; }).map((c) => c.dataset.st), right: Math.max(...chips.map((c) => c.getBoundingClientRect().right)),
+            grid: document.getElementById('grid').getBoundingClientRect().bottom}; })()""")
+        ok(bar["bottom"] <= 768 and bar["top"] >= bar["grid"] and bar["n"] >= 5, ("pasek na dole, pod siatka", bar))
+        ok(not bar["cut"] and bar["right"] <= 1366, ("teksty paska nieuciete na 1366 px", bar))
+        ok(await pg.locator("#sbar .st-chip[data-st=voice].lv-warn").count() == 1, "Mochi bez klucza: zolty")
+        await pg.click("#sbar .st-chip[data-st=voice]")
+        await pg.wait_for_selector("#modal .st-row.lv-warn [data-go=assistant]")
+        ok(await pg.inner_text("#modal-title") == "Stan systemu", "dotkniecie paska: Stan systemu")
+        ok("brak klucza Gemini" in await pg.inner_text("#modal-body"), "powod zapasowego silnika w szczegolach")
+        await pg.click("#modal [data-go=assistant]")
+        await pg.wait_for_function("document.getElementById('modal-title').textContent === 'Asystent i mowa'")
+        await pg.click("#modal-back")
+        await pg.wait_for_function("document.getElementById('modal-title').textContent === 'Stan systemu'")
+        await pg.click("#st-check")
+        await pg.wait_for_function("!document.getElementById('st-check') || document.getElementById('st-check').textContent.includes('Sprawdź')")
+        if SHOTS: await pg.screenshot(path=str(SHOTS / "stan-systemu.png"))
+        await pg.click("#modal [data-close]")
+        # brak polaczenia z usluga: pasek mowi to od razu
+        await pg.evaluate("S.connected = false; renderStatusBar()")
+        ok(await pg.locator("#sbar .st-chip[data-st=hub].lv-bad").count() == 1 and await pg.locator("#sbar .st-chip.stale").count() >= 5,
+           "brak polaczenia: czerwony, reszta wyszarzona")
+        await pg.evaluate("S.connected = true; renderStatusBar()")
+        # obracanie ekranu: ustawienia i nauka na atrapie xrandr
+        await pg.click("#btn-settings")
+        await pg.click("[data-m=rotate]")
+        await pg.wait_for_selector("#rot-now")
+        ok(await pg.locator(".rot-pick [data-rset]").count() == 4, "4 polozenia do wyboru")
+        await pg.click("[data-rmode=fixed]")
+        await pg.wait_for_function("document.querySelector('[data-rmode=fixed]').closest('.eng').classList.contains('sel')")
+        await pg.click("[data-rset=inverted]")
+        await pg.wait_for_function("document.querySelector('[data-rset=inverted] .rot-g').classList.contains('on')")
+        ok(panel_demo.ROT["screen"] == "inverted" and h.rotation.cfg["fixed"] == "inverted", "staly obrot z panelu")
+        if SHOTS: await pg.screenshot(path=str(SHOTS / "obracanie.png"))
+        await pg.click("[data-rmode=auto_landscape]")
+        await pg.wait_for_function("document.querySelector('[data-rmode=auto_landscape]').closest('.eng').classList.contains('sel')")
+        await pg.click("#modal [data-close]")
+
         # widok prosty na telefonie
         phctx = await b.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
         await phctx.grant_permissions(["microphone"], origin="http://127.0.0.1:18620")
@@ -1108,6 +1150,8 @@ async def main():
         await ph.wait_for_function("window.__sr.length >= 1", timeout=8000)
         await ph.wait_for_function("document.querySelector('#mb-reply').innerText.includes('Jest')", timeout=8000)
         ok("ask=1" not in ph.url, "skrot: od razu slucha, adres wyczyszczony")
+        ok(await ph.locator("#mb-status .st-chip[data-st=phone]").count() == 1 and await ph.locator("#mb-status .st-chip[data-st=net]").count() == 1,
+           "telefon: pasek stanu z nasluchem telefonu")
         await ph.click("#mb-full")
         await ph.wait_for_selector(".mod")
         ok(await ph.evaluate("localStorage.getItem('domhub.view')") == "full" and not await ph.locator("#mobile").count(), "przejscie do pelnego panelu")

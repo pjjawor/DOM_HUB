@@ -10,7 +10,7 @@
 - Dziennik projektu w repo: docs/ROADMAP.md (stan, zrobione wedlug dni, co czeka na Piotra, co nieprzetestowane, co dalej).
   Po kazdej wiekszej zmianie dopisz ja tam w tym samym commicie i zaktualizuj sekcje "Stan na ...". Bez danych osobowych.
 - Zasady: Chromebook mierzy (parametry fizyczne), arkusz Google interpretuje (zlotowki). Bez dodatkowego serwera.
-- Przed commitem: python -I tests/test_energy.py && python -I tests/test_hub.py && python -I tests/test_devices_sp6.py && python -I tests/test_panel.py && python -I tests/test_assistant.py && python -I tests/test_remote.py && python -I tests/test_tuya_cloud.py && python -I tests/test_tuya_app.py && python -I tests/test_voice.py && python -I tests/test_discovery.py && python -I tests/test_kiosk.py && python -I tests/test_extras.py && python -I tests/test_estimates.py && python -I tests/test_presence.py && python -I tests/test_commands.py && python -I tests/test_stt.py && python -I tests/test_engines.py && python -I tests/test_panel_ui.py && sudo python3 -I tests/test_update_runner.py ; bash -n na skryptach.
+- Przed commitem: python -I tests/test_energy.py && python -I tests/test_hub.py && python -I tests/test_devices_sp6.py && python -I tests/test_panel.py && python -I tests/test_assistant.py && python -I tests/test_remote.py && python -I tests/test_tuya_cloud.py && python -I tests/test_tuya_app.py && python -I tests/test_voice.py && python -I tests/test_discovery.py && python -I tests/test_kiosk.py && python -I tests/test_extras.py && python -I tests/test_estimates.py && python -I tests/test_presence.py && python -I tests/test_commands.py && python -I tests/test_stt.py && python -I tests/test_engines.py && python -I tests/test_status.py && python -I tests/test_panel_ui.py && sudo python3 -I tests/test_update_runner.py ; bash -n na skryptach.
   Te same testy uruchamia GitHub Actions (.github/workflows/testy.yml) przy kazdym pushu.
   Aktualizacja z panelu uruchamia je NA CHROMEBOOKU (update-runner.sh), wiec test nie moze czytac prawdziwych sciezek
   (/var/lib/domhub, /etc/domhub, modele Vosk/Piper): kazda sciezka z DEFAULTS uzyta w tescie musi byc podmieniona
@@ -145,3 +145,14 @@
   (odswiezana ze stanu) + deviceProfileHtml w panel2.js (domyslne po zapaleniu z listy trybow albo "obecne swiatlo", wlasne
   tryby tylko tej zarowki - presets[].dev, nazwa, pokoj, ochrona; jeden przycisk Zapisz). lightChips: "⭐ Domyslne" i tryby
   tej zarowki na poczatku chipow modulu; tryby innej zarowki nie trafiaja do jej modulu ani do "Szybkich trybow".
+- Pasek stanu (app/status.py -> state.status, panel2.js renderStatusBar/openStatus; #sbar na dole, #mb-status na telefonie):
+  pozycje net/dev/voice/listen/sheet/sys z level ok|warn|bad|off|busy, value (okno), short (pasek), detail, fix, go (ekran ustawien).
+  Siec: app/health.py (trasa domyslna z /proc/net/route, Wi-Fi z /sys/class/net/X/wireless, sygnal /proc/net/wireless, SSID `iw`,
+  internet: TCP do generativelanguage.googleapis.com:443, zapasowo 1.1.1.1:443 -> ok|dns|down; co 30 s, POST /api/health/check).
+  Zapasowy silnik glosu z powodem: status.engine_reason. Wyjatek w status.build nie psuje state (status = None).
+  Testy: atrapy /sys i /proc w panel_demo.fake_net (NET), tests/test_status.py.
+- Obracanie ekranu (app/rotation.py, /var/lib/domhub/rotation.json, ⚙ -> Ekran -> Obracanie ekranu, hubctl rotate):
+  czujnik iio z location=lid, raw_position 0..3 (kierunek grawitacji w plaszczyznie ekranu, plasko/przekatna = bez zmiany,
+  opoznienie delay), obrot = (znak*raw + przesuniecie) mod 4 dopasowane do nauki calib {raw: obrot} (fit; remis = nowsza probka).
+  Tryby auto_landscape (domyslny; na boku zostaje poziomo) | auto (pion -> widok prosty: mobileWanted na kiosku) | fixed | off.
+  xrandr --rotate + xinput map-to-output (dotyk); co 15 s sprawdzenie (restart X). Testy: panel_demo.fake_rotation (ROT), bez X.

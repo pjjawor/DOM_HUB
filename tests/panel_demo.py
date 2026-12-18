@@ -232,6 +232,77 @@ def profile(dev, ts):
     return 0.4
 
 
+NET = {"internet": True, "dns": True, "signal": 52}     # testy moga "wylaczyc" internet albo oslabic sygnal
+
+
+def fake_net(h, d):
+    sysn, proc = d / "sys-net", d / "proc-net"
+    (sysn / "wlan0" / "wireless").mkdir(parents=True)
+    (sysn / "wlan0" / "operstate").write_text("up\n")
+    (sysn / "lo").mkdir()
+    (sysn / "lo" / "operstate").write_text("unknown\n")
+    proc.mkdir()
+    (proc / "route").write_text("Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\n"
+                                "wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\n"
+                                "wlan0\t0001A8C0\t00000000\t0001\t0\t0\t600\t00FFFFFF\n")
+
+    def wireless():
+        q = round(NET["signal"] * 70 / 100)
+        (proc / "wireless").write_text("Inter-| sta-|   Quality        |   Discarded packets\n"
+                                       " face | tus | link level noise |  nwid  crypt   frag\n"
+                                       f"wlan0: 0000   {q}.  -{110 - q}.  -256        0      0      0\n")
+    wireless()
+    NET["write"] = wireless
+
+    async def connect(host, port):
+        wireless()
+        if not NET["internet"] or (not NET["dns"] and not host[0].isdigit()):
+            raise OSError("brak polaczenia (atrapa)")
+        return 23.0
+
+    async def run(*args):
+        return "Connected to 00:11:22:33:44:55 (on wlan0)\n\tSSID: Dom-2.4GHz\n\tsignal: -58 dBm\n"
+    h.health.sys_net, h.health.proc_net, h.health.connect, h.health.run = sysn, proc, connect, run
+
+
+ROT = {"xyz": (0, -1000, 80), "screen": "normal", "calls": []}    # czujnik w pokrywie i obraz (atrapa xrandr)
+
+
+def fake_rotation(h, d):
+    """Czujnik przyspieszenia w /sys/bus/iio (atrapa) i xrandr/xinput bez prawdziwego X: ROT["calls"] = polecenia."""
+    iio = d / "iio"
+    for dev, loc in (("iio:device0", "base"), ("iio:device1", "lid")):
+        (iio / dev).mkdir(parents=True)
+        (iio / dev / "name").write_text("cros-ec-accel\n")
+        (iio / dev / "location").write_text(loc + "\n")
+
+    def write():
+        for i, a in enumerate("xyz"):
+            (iio / "iio:device1" / f"in_accel_{a}_raw").write_text(str(ROT["xyz"][i]) + "\n")
+            (iio / "iio:device0" / f"in_accel_{a}_raw").write_text(str((0, 0, 1000)[i]) + "\n")
+    write()
+    ROT["write"] = write
+
+    async def run(prog, *args, env=None, timeout=6.0):
+        ROT["calls"].append(" ".join((prog,) + args))
+        if prog == "xrandr" and args[:1] == ("--query",):
+            geo = "768x1366" if ROT["screen"] in ("left", "right") else "1366x768"
+            rot = "" if ROT["screen"] == "normal" else " " + ROT["screen"]
+            return 0, (f"Screen 0: minimum 8 x 8, current {geo}\neDP-1 connected primary {geo}+0+0{rot} "
+                       "(normal left inverted right x axis y axis) 256mm x 144mm\n   1366x768 60.00*+\nHDMI-1 disconnected (normal left inverted right x axis y axis)\n")
+        if prog == "xrandr" and "--rotate" in args:
+            ROT["screen"] = args[args.index("--rotate") + 1]
+            return 0, ""
+        if prog == "xinput" and args[:2] == ("list", "--name-only"):
+            return 0, "Virtual core pointer\nElan Touchscreen\nElan Touchpad\nAT Translated Set 2 keyboard\n"
+        if prog == "xinput" and args[:2] == ("list", "--id-only"):
+            return 0, "10\n"
+        return 0, ""
+    h.rotation.iio_dir, h.rotation.run = iio, run
+    h.rotation.path = d / "rotation.json"
+    h.rotation.cfg = dict(hub.rotation.DEFAULTS, calib={})
+
+
 async def start(port=18600, days=7):
     d = Path(tempfile.mkdtemp(prefix="domhub-demo-"))
     (d / "devices.json").write_text(json.dumps(FIX, ensure_ascii=False), encoding="utf-8")
@@ -303,6 +374,9 @@ version_file = "{d / 'VERSION'}"
         h.xset_calls.extend(" ".join(c) for c in calls)
     h._xset = fake_xset
     h.presence.nb = FakeNeighbors()
+    # siec i internet (health.py) na udawanym /sys i /proc: test nie zalezy od prawdziwej sieci Chromebooka
+    fake_net(h, d)
+    fake_rotation(h, d)
     h.presence.probe_wait = h.presence.scan_wait = 0.05
     app = hub.make_app(h)
     from aiohttp import web

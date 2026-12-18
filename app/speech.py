@@ -18,6 +18,7 @@ from collections import deque
 from pathlib import Path
 
 import audio as audiodev
+import vad
 import wake as wakewords
 
 log = logging.getLogger("domhub.speech")
@@ -193,6 +194,10 @@ class Utterance:
     GRACE = 0.7
     MAX_SECONDS = 20.0
     TAIL = 2.5           # po ostatnim slyszanym slowie jeszcze tyle czekamy na reszte
+    # Zapas na halas (2026-12-18): gdy Vosk nie konczy zdania (szum lodowki, wentylator, AGC telefonu wzmacnia tlo),
+    # tekst czesciowy stoi w miejscu, a w dzwieku od QUIET_END s nie ma glosu (vad.py) - to tez koniec wypowiedzi.
+    # Pauza w zdaniu z mowa wracajaca szybciej niz QUIET_END nadal laczy obie czesci.
+    QUIET_END = 1.5
 
     def __init__(self, rec, built: dict, seconds: float, pre=(), clock=time.monotonic):
         self.rec, self.built, self.clock = rec, built, clock
@@ -202,6 +207,8 @@ class Utterance:
         self.end_at = None
         self.pcm = bytearray()
         self.words: list[dict] = []          # slowa z czasami (Vosk SetWords) - do przyciecia nagrania za wolaniem
+        self.tail = bytearray()              # ostatnie QUIET_END s dzwieku (czy ktos jeszcze mowi)
+        self._part, self._part_at = "", self.t0
         try:
             rec.SetWords(True)
         except Exception:  # noqa: BLE001  (atrapa w testach / stary vosk)
@@ -214,6 +221,10 @@ class Utterance:
     def _accept(self, pcm: bytes) -> tuple[bool, str]:
         if len(self.pcm) < MAX_CMD_BYTES:
             self.pcm.extend(pcm)
+        self.tail.extend(pcm)
+        keep = int(self.QUIET_END * RATE) * 2
+        if len(self.tail) > keep:
+            del self.tail[: len(self.tail) - keep]
         if self.rec.AcceptWaveform(pcm):
             res = json.loads(self.rec.Result())
             t = res.get("text", "")
@@ -235,6 +246,11 @@ class Utterance:
             self.deadline = min(self.t0 + self.MAX_SECONDS, max(self.deadline, now + self.TAIL))
         if self.end_at is not None and now >= self.end_at:
             return True, ""
+        if partial != self._part:
+            self._part, self._part_at = partial, now
+        elif (partial and self.end_at is None and now - self._part_at >= self.QUIET_END
+              and len(self.tail) >= int(self.QUIET_END * RATE) * 2 - 2 and not vad.has_speech(bytes(self.tail), 0.15, 0.1)):
+            now = self.deadline + 1                  # Vosk nie skonczyl zdania, ale nikt juz nie mowi
         if now > self.deadline:
             res = json.loads(self.rec.FinalResult())
             t = res.get("text", "")

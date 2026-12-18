@@ -4,11 +4,13 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 
 ## Stan na 2026-12-18
 
-**Etap:** DomHub działa na co dzień na Chromebooku (panel kiosk, światła i gniazdka Tuya, pomiar prądu, Mochi głosem przez telefon, dostęp z telefonu). 2026-12-18: głos przebudowany pod jakość rozpoznawania (cztery silniki do wyboru, model Google tylko do mowy, bramka ciszy, potwierdzanie głosem), porządek w ustawieniach (grupy, Wstecz, profil urządzenia). Mikrofon Chromebooka nie działa — cały głos idzie przez telefon.
+**Etap:** 2026-12-18 (druga tura): pasek stanu na dole panelu i automatyczne obracanie ekranu z nauką pozycji czujnika. DomHub działa na co dzień na Chromebooku (panel kiosk, światła i gniazdka Tuya, pomiar prądu, Mochi głosem przez telefon, dostęp z telefonu). 2026-12-18: głos przebudowany pod jakość rozpoznawania (cztery silniki do wyboru, model Google tylko do mowy, bramka ciszy, potwierdzanie głosem), porządek w ustawieniach (grupy, Wstecz, profil urządzenia). Mikrofon Chromebooka nie działa — cały głos idzie przez telefon.
 
 **Testy:** wszystkie testy z `CLAUDE.md` przechodzą lokalnie (2026-12-18, nowy `tests/test_engines.py`). Testy działają na udawanym sprzęcie: atrapy gniazdek Tuya, chmury Tuya, Vosk, Gemini (generateContent i Live WebSocket), Google w przeglądarce i Apps Script. Nie mogą zależeć od tego, co jest zainstalowane na Chromebooku (modele mowy, `/etc/domhub`), bo aktualizacja z panelu uruchamia je właśnie tam.
 
 ### Czeka na Piotra (ręcznie)
+
+0. **Obracanie ekranu (po aktualizacji):** ⚙ → Ekran → Obracanie ekranu. Postaw DomHuba normalnie i dotknij obrazu „Prosto”, potem do góry nogami i dotknij „Do góry nogami” (nauka). Gdy okno pisze „Nie znaleziono czujnika położenia” — wklej `hubctl diag`. Ratunek przez SSH: `hubctl rotate normal`.
 
 1. **Aktualizacja DomHuba** (Ustawienia → Aktualizacje), potem odświeżenie panelu na telefonie.
 2. **Głos:** ⚙ → Asystent i mowa — przeczytaj opisy silników i wybierz (domyślnie „Przepisanie + asystent”). Na telefonie „Jak Mochi rozumie” ustawia to samo. Gniazdka z ochroną „Pytaj” (domyślnie wszystkie) Mochi przełącza głosem dopiero po „tak” — urządzenia bez ryzyka (np. komputer) możesz ustawić na „Bez ochrony”.
@@ -28,6 +30,9 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 7. **Mochi:** pliki prawdziwej maskotki (stany: spokój, radość, sen, słuchanie, mówienie).
 
 ### Zrobione, ale nieprzetestowane na prawdziwym sprzęcie
+
+- **Obracanie ekranu (2026-12-18):** czy Debian widzi czujniki Yoga 11e (`cros-ec-accel`, `location` = lid/base) — `hubctl diag`, sekcja „Obrot ekranu”; znaki osi (dlatego jest nauka), czy Chromium dopasowuje się po `xrandr --rotate`, dotyk po obrocie, widok prosty w pionie.
+- **Pasek stanu (2026-12-18):** nazwa sieci z `iw`, siła sygnału z `/proc/net/wireless`, sprawdzanie internetu połączeniem z serwerem Gemini co 30 s (na atrapach w testach).
 
 - **Silniki głosu (2026-12-18) na prawdziwym kluczu Gemini.** Formaty zapytań wzięte z dokumentacji Gemini API (grudzień 2026), sprawdzone tylko na atrapach serwera:
   - `gemini-transcribe-1` z nagraniem w `inlineData` (dokumentacja pokazuje tylko `fileData`; gdy Google odrzuci, DomHub sam przechodzi na ogólny model z poleceniem „przepisz” i zapisuje powód w ⚙ → Asystent i mowa → Zaawansowane), `customVocabulary`, jakość dla polskiego;
@@ -175,6 +180,13 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 - **Ustawienia:** grupy (Urządzenia, Mochi — głos i asystent, Ekran, System), strzałka ← Wstecz między oknami, „Zastosuj” wraca do listy, krótsze i jaśniejsze opisy, godzina aktualizacji na dotyk (bez AM/PM), klawiatura ekranowa dopiero po dotknięciu pola, „Domyślny układ panelu” nie kasuje już trybów i motywu.
 - **Profil urządzenia** (⚙ na module żarówki, przytrzymanie kafla, telefon „⚙ Ustawienia”): domyślne światło po zapaleniu wybrane z listy trybów albo „obecne światło”, tryby tylko tej żarówki, nazwa, pokój i ochrona w jednym oknie. Na module: „⭐ Domyślne” i tryby tej żarówki na początku.
 - Mikrofon DomHuba: panel pokazuje, gdy od 3 min nic nie słyszy („mów przez telefon albo podłącz mikrofon USB”). `hubctl diag`: silnik, telefony, Live, czekające potwierdzenie.
+
+## Zrobione 2026-12-18 (druga tura): pasek stanu, obracanie ekranu
+
+- **Pasek stanu na dole ekranu DomHuba** (na telefonie pod nagłówkiem), zawsze widoczny, kolory: zielony działa, żółty działa słabiej / zapasowo, czerwony nie działa, szary wyłączone, niebieski właśnie pracuje. Pozycje: **Internet** (Wi-Fi z siłą sygnału albo kabel, brak internetu, błąd DNS, słaby sygnał), **Urządzenia** (Tuya ile odpowiada, zły klucz), **Mochi** (czym rozumie teraz: Gemini albo Vosk lokalnie, a gdy zapasowo — powód: brak klucza, brak internetu, przerwa po błędzie), **Nasłuch** (telefon / mikrofon DomHuba / nikt), **Arkusz** (kiedy wysłano, błąd), **System** (nowa wersja, błąd aktualizacji). Brak połączenia z usługą: czerwone „DomHub” i reszta wyszarzona. Na wygaszaczu tylko to, co nie działa. Dotknięcie = okno **Stan systemu**: każda pozycja z opisem, „Co zrobić” i przyciskiem do właściwych ustawień, „Sprawdź teraz”, „Diagnostyka”, legenda kolorów. Za ciasno → podpisy chowają się, zanim teksty zostałyby ucięte. Moduł „Stan systemu” pokazuje to samo.
+- **Obracanie ekranu** (⚙ → Ekran → Obracanie ekranu, `hubctl rotate`): czujnik przyspieszenia w pokrywie (`/sys/bus/iio`, jak iio-sensor-proxy), tryby: automatycznie tylko poziomo (polecane; namiot, zawias w drugą stronę), automatycznie także pionowo (pion = widok prosty), zawsze tak samo, nie obracaj. **Nauka:** stawiasz DomHuba i dotykasz obrazu, który wygląda prosto — jedna pozycja ustawia przesunięcie, dwie sąsiednie także czujnik zamontowany lustrzanie. Opóźnienie 1–5 s, dotyk obraca się z obrazem (`xinput map-to-output`), obrót przywracany po restarcie ekranu. `hubctl diag` pokazuje czujniki i odczyty.
+- Głos: koniec pytania także wtedy, gdy Vosk nie kończy zdania w hałasie (tekst stoi, a od 1,5 s w dźwięku nie ma głosu) — wcześniej mogło czekać do 20 s.
+- Porządki: długie nazwy urządzeń w całości (moc w drugiej linii), aktywny minutnik widać zawsze, wersja plików panelu uwzględnia `panel2.js` (przeglądarka nie trzyma starej wersji), „Stan systemu” w ⚙ → System.
 
 ## Następne (propozycja kolejności)
 

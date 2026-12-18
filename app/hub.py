@@ -31,12 +31,15 @@ import audio
 import discovery
 import energy
 import estimates
+import health
 import inputs
 import intents
 import live
 import news
 import presence
 import remote
+import rotation
+import status as status_mod
 import transcribe
 import tuya_cloud
 import updater
@@ -896,6 +899,10 @@ class Hub:
         self.kiosk_ws: set = set()
         self.kiosk_since = time.time()
         self.costs: dict = {"ok": False, "set": False}      # zlotowki z arkusza (refresh_costs)
+        self.health = health.Health()                    # siec i internet do paska stanu (status.py)
+        self.rotation = rotation.Rotation(self.state_dir / "rotation.json",   # obrot ekranu wg czujnika
+                                          display=cfg["input"].get("display", ":0"))
+        self.rotation.on_change = self.broadcast
         self.inputs = inputs.InputControl(cfg["input"])
         self.news = news.News(cfg["news"])
         self.stt = transcribe.Transcriber(cfg["voice"], cfg["gemini"], lambda: self.session, hints=self._stt_hints)
@@ -1218,6 +1225,15 @@ class Hub:
         return ents
 
     def state(self) -> dict:
+        st = self._state()
+        try:
+            st["status"] = status_mod.build(self, st)
+        except Exception as exc:  # noqa: BLE001  (pasek stanu nie moze zepsuc panelu)
+            log.warning("Pasek stanu: %s", exc)
+            st["status"] = None
+        return st
+
+    def _state(self) -> dict:
         sc = self.cfg["screen"]
         return {"devices": self.entities(), "demo": self.devices.demo,
                 "timers": self.timers.list(), "flash": self.flash,
@@ -1239,7 +1255,7 @@ class Hub:
                 "tuya_auto": self.tuya.auto_ready(),
                 "estimates": self.estimates.brief(),
                 "kiosk_qr": self.kiosk_qr if self.kiosk_qr and self.kiosk_qr["until"] > time.time() else None,
-                "costs": self.costs,
+                "costs": self.costs, "health": self.health.state, "rotation": self.rotation.brief(),
                 "ts": int(time.time())}
 
     async def broadcast(self):
@@ -2144,6 +2160,8 @@ class Hub:
         app["tasks"].append(asyncio.create_task(self.screen_loop()))
         app["tasks"].append(asyncio.create_task(self.cost_loop()))
         app["tasks"].append(asyncio.create_task(self.presence_loop()))
+        app["tasks"].append(asyncio.create_task(self.health.loop(on_change=self.broadcast)))
+        app["tasks"].append(asyncio.create_task(self.rotation.loop()))
         if self.discovery:
             await self.discovery.start()
             app["tasks"].append(asyncio.create_task(self.discovery.loop()))
@@ -2358,7 +2376,7 @@ def make_app(hub: Hub) -> web.Application:
     @r.get("/")
     async def index(_):
         web_dir = HERE / "web"
-        ver = str(int(max((web_dir / f).stat().st_mtime for f in ("panel.js", "panel.css"))))
+        ver = str(int(max((web_dir / f).stat().st_mtime for f in ("panel.js", "panel2.js", "panel.css", "wake-worklet.js"))))
         html = (web_dir / "index.html").read_text(encoding="utf-8").replace("__V__", ver)
         return web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-store"})
 
@@ -2410,6 +2428,13 @@ def make_app(hub: Hub) -> web.Application:
     @r.get("/api/state")
     async def state(_):
         return web.json_response(hub.state())
+
+    @r.post("/api/health/check")
+    async def health_check(_):
+        """Przycisk "Sprawdz teraz" w oknie Stan systemu: siec i internet od razu, nie za 30 s."""
+        await hub.health.check()
+        await hub.broadcast()
+        return web.json_response({"ok": True, "status": hub.state()["status"]})
 
     @r.get("/ws")
     async def ws_handler(request):
@@ -2589,6 +2614,7 @@ def make_app(hub: Hub) -> web.Application:
             await ws.close()
             return ws
         hub.phone_wakes.add(ws)
+        asyncio.create_task(hub.broadcast())             # pasek stanu: "Nasluch: telefon"
         me = f"telefon-{id(ws)}"
         loop = asyncio.get_running_loop()
         mode = "wake"                                    # wake | command | paused
@@ -2765,6 +2791,7 @@ def make_app(hub: Hub) -> web.Application:
                     break
         finally:
             hub.phone_wakes.discard(ws)
+            asyncio.create_task(hub.broadcast())
             if L["opening"] is not None and not L["opening"].done():
                 L["opening"].cancel()
             if L["s"] is not None:
@@ -2810,6 +2837,34 @@ def make_app(hub: Hub) -> web.Application:
             hub.inputs.clear_kiosk_keyboard()
         await hub.inputs.apply()
         return web.json_response(dict(hub.inputs.status(), ok=True))
+
+    @r.get("/api/rotation")
+    async def rotation_get(_):
+        await hub.rotation.query()
+        return web.json_response(dict(hub.rotation.status(), ok=True))
+
+    @r.put("/api/rotation")
+    async def rotation_put(request):
+        body = await request.json()
+        try:
+            hub.rotation.save(body if isinstance(body, dict) else {})
+        except (ValueError, TypeError, OSError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        hub.rotation._checked = 0
+        await hub.rotation.tick()
+        await hub.broadcast()
+        return web.json_response(dict(hub.rotation.status(), ok=True))
+
+    @r.post("/api/rotation/set")
+    async def rotation_set(request):
+        """Przycisk "tak ma byc": obraz od razu (i nauka pozycji czujnika w trybie automatycznym)."""
+        body = await request.json()
+        rot = str(body.get("rot", ""))
+        if rot not in rotation.ROTS:
+            return web.json_response({"ok": False, "error": "nieznany obrót"}, status=400)
+        res = await hub.rotation.set_now(rot, learn=body.get("learn", True) is not False)
+        await hub.broadcast()
+        return web.json_response(dict(hub.rotation.status(), **res))
 
     @r.get("/api/news")
     async def news_get(_):

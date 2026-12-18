@@ -120,11 +120,11 @@ async function setLights(target, body) {
   const res = await api('/api/all', Object.assign({kind: 'bulb'}, ids ? {ids} : {}, body));
   if (!res.ok) toast('Nie wszystkie światła odpowiedziały', 'err');
 }
-const PROTECT = [['none', 'Bez ochrony (jedno dotknięcie)'], ['confirm', 'Pytaj przed przełączeniem'], ['lock', 'Zablokowane (tylko podgląd)']];
+const PROTECT = [['none', 'Bez ochrony'], ['confirm', 'Pytaj „Na pewno?”'], ['lock', 'Zablokowane']];
 function toggle(id) {
   const e = resolve(id);
   if (!e || !e.online) return;
-  if (e.protect === 'lock') return toast('🔒 ' + e.name + ' jest zablokowane. Zmienisz to w ⚙ → Urządzenia i ochrona.', 'err');
+  if (e.protect === 'lock') return toast('🔒 ' + e.name + ' jest zablokowane. Zmienisz to, przytrzymując kafel albo w ⚙ → Nazwy, pokoje i ochrona.', 'err');
   if (e.protect === 'confirm') {
     const verb = e.on ? 'Wyłączyć' : 'Włączyć';
     return confirmBox(verb + ' ' + e.name + '?', () => doToggle(e), e.on ? 'Wyłącz' : 'Włącz');
@@ -289,7 +289,7 @@ const MODULES = {
       F.multi('ids', 'Wybrane urządzenia', () => ents().map((e) => [e.id, e.name])),
       F.sel('kind', 'Gdy nic nie wybrano, pokaż', [['all', 'Wszystkie'], ['bulb', 'Światła'], ['switch', 'Gniazdka i przełączniki']]),
       F.text('room', 'Tylko pokój (opcjonalnie)'), F.check('power', 'Pokaż moc gniazdek'), F.num('cols', 'Kolumny (0 = auto)', 0, 4),
-      F.head('Dotknięcie przełącza, przytrzymanie otwiera szybkie ustawienia urządzenia. Ochronę przed przypadkowym wyłączeniem ustawisz w ⚙ → Urządzenia i ochrona.')],
+      F.head('Dotknięcie przełącza, przytrzymanie otwiera szybkie ustawienia urządzenia. Ochronę przed przypadkowym wyłączeniem ustawisz tam albo w ⚙ → Nazwy, pokoje i ochrona.')],
     def: {title: 'Urządzenia', ids: [], kind: 'all', room: '', power: true, cols: 0},
     render: (m, c) => {
       const picked = Array.isArray(m.config.ids) ? m.config.ids : [];
@@ -481,9 +481,11 @@ const MODULES = {
       const s = S.state || {};
       const v = s.voice || {state: 'off'};
       const hint = (s.wake_words || []).length ? 'Powiedz „' + s.wake_words[0] + '” albo dotknij mikrofonu' : 'Dotknij mikrofonu i powiedz polecenie';
-      const l1 = {off: 'Sterowanie głosem wyłączone', idle: hint, listening: 'Słucham…', thinking: 'Myślę…', speaking: v.said || ''}[v.state] || '';
+      let l1 = {off: 'Mikrofon DomHuba wyłączony', idle: hint, listening: 'Słucham…', thinking: 'Myślę…', speaking: v.said || ''}[v.state] || '';
       let l2 = '';
-      if (v.state === 'off' && v.error) l2 = v.error;
+      if (v.state === 'off' && !v.error) l2 = 'Mów do Mochi przez telefon (widok prosty) albo wpisz polecenie';
+      if (v.state === 'idle' && v.mic_silent) { l1 = 'Mikrofon DomHuba nic nie słyszy'; l2 = 'Mów przez telefon albo podłącz mikrofon USB (⚙ → Słowa budzące i mikrofon)'; }
+      else if (v.state === 'off' && v.error) l2 = v.error;
       else if (v.state === 'idle' && v.said) l2 = (v.heard ? '„' + v.heard + '” → ' : '') + v.said;
       else if (v.heard && v.state !== 'idle') l2 = '„' + v.heard + '”';
       return '<div class="voice" data-state="' + esc(v.state) + '"><button class="mic" data-a="mic" aria-label="Mów">' + I.mic +
@@ -1337,7 +1339,9 @@ async function openProtect() {
     res.devices.map((d) => '<span>' + (d.kind === 'bulb' ? '💡 ' : '🔌 ') + esc(d.name) + '</span>' +
       '<input data-pn="' + esc(d.id) + '" value="' + esc(d.name) + '">' + '<input data-pr="' + esc(d.id) + '" value="' + esc(d.room || '') + '" placeholder="np. Pokój">' +
       '<select data-pp="' + esc(d.id) + '">' + PROTECT.map(([k, l]) => '<option value="' + k + '"' + (k === d.protect ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select>').join('') +
-    '</div><div class="info-box">Pokój pozwala mówić „zgaś światło w pokoju”. Pytaj = okno potwierdzenia, zablokowane = nie da się przełączyć z panelu ani głosem.</div>';
+    '</div><div class="info-box"><b>Nazwa</b> i <b>pokój</b> są też dla głosu: „zgaś lodówkę”, „zgaś światło w pokoju”. ' +
+    '<b>Pytaj</b> = przed włączeniem lub wyłączeniem panel pokazuje „Na pewno?”, a Mochi głosem pyta i przełącza dopiero po „tak” (domyślne dla gniazdek). ' +
+    '<b>Zablokowane</b> = nie da się przełączyć ani z panelu, ani głosem (np. lodówka). Jedno urządzenie ustawisz też, przytrzymując jego kafel.</div>';
   showModal('Nazwy, pokoje i ochrona', h, '<button class="btn" id="dp-add">➕ Dodaj urządzenia</button><button class="btn" id="dp-reload" title="Ponownie wczytaj /etc/domhub/devices.json">🔄 Wczytaj ponownie</button><span style="flex:1"></span>' +
     '<button class="btn" data-close>Anuluj</button><button class="btn primary" id="dp-save">Zapisz</button>');
   $('dp-add').onclick = () => nav(openTuya);
@@ -1374,11 +1378,12 @@ async function openUpdates(fresh) {
       (L.commits.length ? L.commits : [{short: L.short, title: L.title, date: L.date}]).map((c) => '<li><b>' + esc(c.title) + '</b><span>' + esc(c.short + ' · ' + when(c.date)) + '</span></li>').join('') + '</ul>';
   }
   h += '<div class="form" style="margin-top:16px"><label for="up-auto">Aktualizuj automatycznie</label><input type="checkbox" id="up-auto"' + (st.auto ? ' checked' : '') + '>' +
-    '<label for="up-time">O godzinie</label><input type="time" id="up-time" value="' + esc(st.auto_time || '03:30') + '">' +
+    '<label>O godzinie</label>' + timeStepHtml('up-time', st.auto_time || '03:30') +
     '<div class="help">Tylko wersje z zielonymi testami na GitHubie; przed instalacją testy jeszcze raz na Chromebooku, a gdy usługa nie wstanie, powrót do poprzedniej wersji.</div></div>';
   const busy = r.state === 'running' || r.state === 'queued';
   showModal('Aktualizacje', h, '<button class="btn" id="up-log">Log</button><button class="btn" id="up-check">Sprawdź teraz</button><span style="flex:1"></span>' +
     '<button class="btn" id="up-save">Zapisz ustawienia</button><button class="btn primary" id="up-go"' + (st.available && !busy ? '' : ' disabled') + '>' + (busy ? 'Aktualizuję…' : 'Aktualizuj teraz') + '</button>');
+  bindSteppers($('modal-body'));
   $('up-check').onclick = async () => { $('up-check').textContent = 'Sprawdzam…'; openUpdates(await api('/api/update/check', {})); };
   $('up-save').onclick = async () => {
     const res = await api('/api/update/settings', {auto: $('up-auto').checked, auto_time: $('up-time').value}, 'PUT');
@@ -1407,8 +1412,8 @@ function openLook() {
     '><div class="pv" style="background:' + c[0] + '"><i style="background:' + c[1] + '"></i><i style="background:' + c[2] + '"></i></div><b>' + esc(n) + '</b></button>').join('') + '</div>';
   openForm('Wygląd', [F.sel('accent', 'Kolor akcentu', ACCENTS), F.sel('font', 'Czcionka', FONTS),
     {k: 'scale', l: 'Rozmiar całego panelu', t: 'range', min: 70, max: 150, step: 5, unit: '%'},
-    {k: 'radius', l: 'Zaokrąglenie rogów', t: 'range', min: 0, max: 30, step: 1, unit: ' px'},
-    F.head('Rozmiar tekstu pojedynczego modułu: ✎ u góry → ✎ na module → Wygląd modułu')],
+    {k: 'radius', l: 'Zaokrąglenie rogów', t: 'range', min: 0, max: 30, step: 1, unit: ' px',
+      help: 'Motyw zmienia się od razu po dotknięciu. Rozmiar tekstu jednego modułu: ✎ u góry → ✎ na module → Wygląd modułu.'}],
   {accent: t.accent || '', font: t.font || '', scale: t.scale || 100, radius: t.radius === undefined || t.radius === '' ? (cur === 'pixel' ? 0 : cur === 'pastel' ? 26 : cur === 'terminal' ? 2 : 18) : t.radius},
   (v) => saveTheme(v));
   $('modal-body').insertAdjacentHTML('afterbegin', html);
@@ -1886,8 +1891,8 @@ function tuyaResult(res) {
   h += '<div class="stat small"><div><span>Urządzeń razem</span><b>' + res.total + '</b></div><div><span>Kopia kluczy na Dysku</span><b>' +
     (res.backup ? 'zapisana' : res.backup_error ? '<span class="bad-t">błąd: ' + esc(res.backup_error) + '</span>' : res.changed ? 'Dysk niepodłączony' : 'bez zmian') + '</b></div></div>';
   if (res.added.length) h += '<div class="info-box">' + (res.added.some((a) => a.category === 'cz' || a.category === 'pc') ? 'Nowe gniazdka mają ochronę <b>„pytaj”</b>. ' : '') +
-    'Nazwę, pokój (do poleceń głosowych) i ochronę zmienisz w <b>Urządzenia i ochrona</b>.</div>';
-  showModal('Dodawanie urządzeń — wynik', h, (res.added.length ? '<button class="btn" id="tc-prefs">Urządzenia i ochrona</button><span style="flex:1"></span>' : '') +
+    'Nazwę, pokój (do poleceń głosowych) i ochronę zmienisz w <b>Nazwy, pokoje i ochrona</b>.</div>';
+  showModal('Dodawanie urządzeń — wynik', h, (res.added.length ? '<button class="btn" id="tc-prefs">Nazwy, pokoje i ochrona</button><span style="flex:1"></span>' : '') +
     '<button class="btn primary" data-close>Gotowe</button>');
   if ($('tc-prefs')) $('tc-prefs').onclick = () => openProtect();
   refresh();

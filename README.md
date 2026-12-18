@@ -99,12 +99,12 @@ Komenda pobiera najnowszą wersję z GitHuba i instaluje ją ponownie. Konfigura
 
 ## Ochrona urządzeń
 
-Żeby nie wyłączyć niechcący lodówki albo komputera, każde urządzenie ma ochronę (⚙ → Urządzenia i ochrona albo przytrzymaj kafel urządzenia):
+Żeby nie wyłączyć niechcący lodówki albo komputera, każde urządzenie ma ochronę (⚙ → Nazwy, pokoje i ochrona albo przytrzymaj kafel urządzenia):
 
 | Ochrona | Działanie | Domyślnie |
 |---|---|---|
 | Bez ochrony | dotknięcie przełącza | żarówki |
-| Pytaj przed przełączeniem | okno „Wyłączyć LODÓWKA?” | gniazdka |
+| Pytaj „Na pewno?” | okno „Wyłączyć LODÓWKA?”; głosem Mochi pyta „Czy na pewno…?” i przełącza dopiero po „tak” | gniazdka |
 | Zablokowane | z panelu i głosem nie da się przełączyć, widać tylko stan i moc (🔒) | — |
 
 „Zgaś światła” i tryby nigdy nie ruszają gniazdek. Zablokowane urządzenia pomija też „wszystkie”.
@@ -124,14 +124,14 @@ Edycja: dotknij ✎ w prawym górnym rogu.
 | Zegar, Pogoda | godzina i data; pogoda teraz i na 4 dni |
 | Światło | żarówka: włącz, jasność, barwa bieli, kolory, szybkie tryby |
 | Kolory, Szybkie tryby | kolor, barwa i tryby (Jasno, Ciepłe, Relaks, Film, Noc…) dla jednej lampy albo wszystkich |
-| Urządzenia, Przełącznik | wybrane urządzenia albo wszystkie, z mocą w W; przytrzymanie kafla = szybkie ustawienia (jasność, kolor, ochrona, zużycie) |
+| Urządzenia, Przełącznik | wybrane urządzenia albo wszystkie, z mocą w W; przytrzymanie kafla = ustawienia urządzenia (jasność, kolor, domyślne światło, tryby tej żarówki, nazwa, pokój, ochrona, zużycie) |
 | Przycisk | dowolna akcja: zgaś światła, przełącz, tryb, strona, minutnik, mowa |
 | Wartość, Kilka wartości | moc teraz, kWh dziś i w miesiącu, stałe zużycie, temperatura… |
 | Prąd teraz, Prąd: urządzenia, Wykres | podsumowanie, ranking i wykres mocy (1 h–30 dni) |
 | Minutnik, Stoper | minutniki działają w usłudze, mogą na koniec wyłączyć urządzenie |
 | Mochi, Głos, Notatka, Na teraz, Stan systemu | maskotka, mikrofon, własny tekst, co wymaga uwagi, diagnostyka |
 
-Pod ⚙ są ustawienia (zapisują się w `config.toml` albo w układzie panelu):
+Pod ⚙ są ustawienia w czterech grupach (Urządzenia, Mochi — głos i asystent, Ekran, System); strzałka ← w nagłówku wraca do poprzedniego okna. Zapisują się w `config.toml` albo w układzie panelu:
 
 | Pozycja | Co ustawisz |
 |---|---|
@@ -139,8 +139,10 @@ Pod ⚙ są ustawienia (zapisują się w `config.toml` albo w układzie panelu):
 | Ekran i wygaszacz | jasność w dzień i w nocy, godziny nocy, czas do wygaszenia; wygaszacz: **zegar i wiadomości z Poznania**, duży zegar, zegar z Mochi albo czarny ekran |
 | Dźwięk i powiadomienia | głośność z testem, odpowiedzi asystenta na głos, dźwięk minutnika, dźwięk powiadomień (domyślnie wyłączony), ciche godziny |
 | Klawiatura i touchpad | wyłączenie klawiatury i touchpada, żeby obsługiwać tylko dotykiem (ekranu dotykowego nie da się wyłączyć) |
-| Asystent | lokalne polecenia, Claude albo Gemini; przykłady poleceń |
-| Urządzenia i ochrona | nazwa i pokój urządzenia (dla głosu: „zgaś światło w pokoju”), ochrona przed przypadkowym przełączeniem |
+| Asystent i mowa | jak Mochi słucha i rozumie (4 silniki z opisem, zaletami, wadami, szybkością i kosztem), kto odpowiada, model asystenta |
+| Słowa budzące i mikrofon | słowa budzące, mikrofon i głośnik DomHuba, czułość, test |
+| Nazwy, pokoje i ochrona | nazwa i pokój urządzenia (dla głosu: „zgaś światło w pokoju”), ochrona przed przypadkowym przełączeniem, ponowne wczytanie `devices.json` |
+| Tryby i domyślne światła | tryby dla wszystkich żarówek i domyślne światło po zapaleniu; jedną żarówkę (jej domyślne i tryby tylko dla niej) ustawisz też ⚙ na jej module |
 
 **Wygaszacz z wiadomościami:** po czasie bezczynności panel pokazuje zegar, pogodę i nagłówki ze zdjęciami (domyślnie epoznan.pl i Radio Poznań; kanały RSS zmienisz w `[news]`). Dotknięcie wiadomości otwiera artykuł na cały ekran: sam tekst i zdjęcia, bez reklam. „✕ Wróć” zamyka artykuł, a dotknięcie poza wiadomościami budzi panel. W nocy ekran się wyłącza (da się to zmienić). Te same wiadomości pokazuje moduł „Wiadomości”.
 
@@ -174,9 +176,20 @@ Polecenia rozumiane **lokalnie** (bez internetu, za darmo, od razu):
 Pytania, których lokalny parser nie rozumie (np. „co zrobić na obiad”, „czy lodówka zużyła więcej niż w zeszłym miesiącu”), mogą trafić do modelu językowego. Oba modele dostają te same narzędzia: przełączanie (z poszanowaniem blokad), zużycie, koszty z arkusza i minutnik; listę urządzeń widzą w kontekście, więc zwykle wystarcza jedno zapytanie.
 - **Gemini** (darmowy limit dzienny): `hubctl gemini-key` i klucz z aistudio.google.com. Model `gemini-3.1-flash-lite`. W darmowym planie Google może wykorzystywać treść rozmów. Po wyczerpaniu limitu asystent to mówi, a polecenia lokalne działają dalej.
 - **Claude**: `hubctl assistant-key` i klucz z console.anthropic.com. API jest płatne za użycie, osobno od abonamentu claude.ai (Haiku 5.5: 0,10 USD za milion tokenów wejścia i 0,50 USD za milion wyjścia; ok. 1–3 zł miesięcznie).
-- Wybór: ⚙ → Asystent (automatycznie / tylko lokalnie / Gemini / Claude). Bez klucza działają tylko polecenia lokalne.
+- Wybór: ⚙ → Asystent i mowa (automatycznie / Gemini / Claude / bez asystenta). Bez klucza działają tylko polecenia lokalne.
 
-**Słowo budzące i sprzęt** (⚙ → Głos i mikrofon): domyślnie „Hej Mochi” i „Hej domu”, do wyboru też „Komputer” albo własne (1–4 frazy). „Mochi” nie jest polskim słowem, więc DomHub rozpoznaje je przez polskie warianty ze słownika modelu (moczi/moczy/mocy) i pokazuje, które frazy faktycznie słyszy. Powiedz słowo, poczekaj na sygnał, potem polecenie. Mikrofon i głośnik: „Automatycznie” wybiera urządzenie USB, gdy jest podłączone; jest test mikrofonu (nagranie 3 s z oceną poziomu) i test głośnika.
+**Jak Mochi słucha i rozumie** (⚙ → Asystent i mowa; na telefonie „Jak Mochi rozumie”):
+
+| Silnik | Jak działa | Szybkość | Uwagi |
+|---|---|---|---|
+| Przepisanie + asystent (polecane) | nagranie przepisuje `gemini-transcribe-1` (model tylko do mowy, pl-PL, słownik nazw urządzeń), tekst dostaje asystent | 2–5 s | najdokładniejszy tekst; widać, co usłyszał |
+| Jedno zapytanie | nagranie idzie prosto do asystenta z narzędziami | 2–4 s | tylko Gemini; tekst „co usłyszał” podaje sam model |
+| Rozmowa na żywo (Gemini Live) | dźwięk płynie na bieżąco, odpowiedź głosem Gemini od razu | ok. 1 s do pierwszych słów | tylko telefon; darmowo 20 rozmów dziennie; eksperymentalne |
+| Tylko lokalnie | Vosk i parser na Chromebooku | ok. 1 s | bez internetu, proste polecenia |
+
+Bez internetu, po limicie albo przy błędzie Mochi sam schodzi niżej i wraca, gdy znowu się da. Nagranie bez mowy (sam szum) nie jest nigdzie wysyłane, a nagranie zaczyna się zaraz za „Hej Mochi”, więc rozmowa i telewizor sprzed niego nie trafiają do modelu.
+
+**Słowo budzące i sprzęt** (⚙ → Słowa budzące i mikrofon): domyślnie „Hej Mochi” i „Hej domu”, do wyboru też „Komputer” albo własne (1–4 frazy). „Mochi” nie jest polskim słowem, więc DomHub rozpoznaje je przez polskie warianty ze słownika modelu (moczi/moczy/mocy) i pokazuje, które frazy faktycznie słyszy. Powiedz słowo, poczekaj na sygnał, potem polecenie. Mikrofon i głośnik: „Automatycznie” wybiera urządzenie USB, gdy jest podłączone; jest test mikrofonu (nagranie 3 s z oceną poziomu) i test głośnika.
 
 Gdy odpowiedź zajmuje dłużej niż ok. 2 s, asystent najpierw mówi „Chwileczkę, sprawdzam.”.
 

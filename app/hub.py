@@ -1027,7 +1027,7 @@ class Hub:
             await self.broadcast()
         added = [a["name"] for a in res.get("added", [])]
         if added:
-            await self.notify("➕ Dodano: " + ", ".join(added) + ". Nazwę i pokój zmienisz w „Urządzenia i ochrona”.", "info")
+            await self.notify("➕ Dodano: " + ", ".join(added) + ". Nazwę i pokój zmienisz w ⚙ → „Nazwy, pokoje i ochrona”.", "info")
         elif res.get("updated"):
             await self.notify("🔑 Odświeżono klucze: " + ", ".join(res["updated"]), "info")
         log.info("Automatyczne dodawanie: dodano %d, odswiezono %d", len(added), len(res.get("updated", [])))
@@ -1222,7 +1222,7 @@ class Hub:
         return {"devices": self.entities(), "demo": self.devices.demo,
                 "timers": self.timers.list(), "flash": self.flash,
                 "version": self.updater.current[:7], "update": self.updater.brief(),
-                "weather": self.weather.data, "voice": dict(self.voice, engine=self.engine_status()),
+                "weather": self.weather.data, "voice": dict(self.voice, engine=self.engine_status(), mic_silent=self.mic_silent()),
                 "screen": {"idle_seconds": sc["idle_seconds"], "asleep": self.backlight.asleep,
                            "saver": sc.get("saver", "news"), "saver_night_off": bool(sc.get("saver_night_off", True)),
                            "slides": {k: sc.get(k) for k in SCREEN_KEYS if k.startswith("saver_")},
@@ -1832,6 +1832,11 @@ class Hub:
             e = "local"
         return e
 
+    def mic_silent(self) -> bool:
+        """Mikrofon DomHuba od 3 minut nie slyszy niczego (martwy albo wyciszony) - podpowiedz w panelu."""
+        lis = self.listener
+        return bool(lis and hasattr(lis, "silent_for") and lis.silent_for() > 180)
+
     def engine_status(self) -> dict:
         return {"engine": self.voice_engine(), "now_phone": self.engine_now("phone"), "now_home": self.engine_now("home"),
                 "live_error": self.live_error, "pending": bool(self.pending and time.time() < self.pending["until"])}
@@ -2259,7 +2264,7 @@ class Hub:
                 model, built = self._phone_model
         if not built.get("map"):
             raise RuntimeError("Żadnego słowa budzącego nie ma w słowniku rozpoznawania mowy. "
-                               "Wybierz inne w Ustawieniach → Głos i mikrofon.")
+                               "Wybierz inne w Ustawieniach → Słowa budzące i mikrofon.")
         return speech.StreamWake(model, built, level)
 
     async def restart_listener(self):
@@ -2292,7 +2297,7 @@ class Hub:
                 "input_device": str(v.get("input_device", "auto")), "output_device": str(v.get("output_device", "auto")),
                 "inputs": audio.list_inputs(), "outputs": sinks["sinks"], "listen_seconds": v.get("listen_seconds", 7),
                 "wake_sensitivity": str(v.get("wake_sensitivity", "high")), "stt": self.stt.status(),
-                "phones": len(self.phone_wakes), "engine": self.engine_status()}
+                "phones": len(self.phone_wakes), "engine": self.engine_status(), "mic_silent": self.mic_silent()}
 
     async def save_voice(self, body: dict) -> dict:
         changes = {}

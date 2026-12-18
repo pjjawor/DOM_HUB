@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import wave
+from array import array
 from collections import deque
 from pathlib import Path
 
@@ -356,6 +357,9 @@ class VoiceListener(threading.Thread):
         self.muted = False
         self.problem = ""
         self.report: dict = {"active": {}, "missing": [], "device": ""}
+        # czy mikrofon w ogole cos slyszy: martwy mikrofon (Yoga 11e, 2026-12-17) daje sama cisze - panel to pokazuje
+        self.started_at = 0.0
+        self.heard_at = 0.0
         self.allow_wake = lambda: True   # Hub.claim_wake: czy inne urzadzenie (telefon) juz nie odpowiada
         self.last_pcm = b""        # nagranie ostatniego pytania (Hub wysyla je do Gemini, Vosk to zapas)
         self.model = None          # zaladowany model Vosk - korzysta z niego tez nasluch z telefonu (StreamWake)
@@ -374,6 +378,12 @@ class VoiceListener(threading.Thread):
             self.problem = f"brak bibliotek glosu: {exc}"
             return False
         return True
+
+    def silent_for(self) -> float:
+        """Ile sekund mikrofon daje sama cisze (0, gdy cos slychac albo nasluch nie dziala)."""
+        if not self.started_at:
+            return 0.0
+        return max(0.0, time.time() - self.heard_at)
 
     def push_to_talk(self):
         self._ptt.set()
@@ -422,6 +432,7 @@ class VoiceListener(threading.Thread):
             log.info("Nasluch aktywny (%s), slowa budzace: %s", self.report["device"],
                      ", ".join(f"{k} = {'/'.join(v)}" for k, v in built["active"].items()) or "brak (tylko przycisk)")
             self.callback("ready")
+            self.started_at = self.heard_at = time.time()
             utt: Utterance | None = None
             recent: deque[bytes] = deque(maxlen=max(1, int(PRE_FINAL_SECONDS * RATE / 4000)))   # bloki po 0,25 s
             while not self._halt.is_set():
@@ -429,6 +440,9 @@ class VoiceListener(threading.Thread):
                     data = audio.get(timeout=1)
                 except queue.Empty:
                     continue
+                pk = array("h", data[: len(data) - len(data) % 2])
+                if pk and max(max(pk), -min(pk)) > 330:          # ok. -40 dBFS: cokolwiek slychac (glos, kroki, szum)
+                    self.heard_at = time.time()
                 if self.muted:
                     continue
                 if utt is None:

@@ -354,7 +354,7 @@ async function openEstimates(msg) {
   h += oskHtml();
   showModal('Szacowanie zużycia', h, '<span style="flex:1"></span><button class="btn" data-close>Zamknij</button><button class="btn primary" id="est-add">➕ Dodaj urządzenie</button>');
   const body = $('modal-body');
-  oskBind(body);
+  oskBind(body, true);
   const err = (res) => { $('est-msg').innerHTML = '<div class="err-box">' + esc(res.error || 'Nie udało się zapisać') + '</div>'; };
   body.querySelectorAll('[data-est-on]').forEach((el) => { el.onchange = async () => {
     const res = await api('/api/estimates/device', {id: el.dataset.estOn, on: el.checked}, 'PUT');
@@ -561,7 +561,7 @@ async function openNewsSources(msg) {
       '<button class="btn small danger" data-ns-del="' + i + '" type="button">Usuń</button></div>').join('') : '<p class="muted">Brak — dodaj poniżej.</p>';
   };
   drawCustom();
-  oskBind($('modal-body'));
+  oskBind($('modal-body'), true);
   $('ns-custom').onclick = (ev) => { const b = ev.target.closest('[data-ns-del]'); if (b) { S.newsCustom.splice(Number(b.dataset.nsDel), 1); drawCustom(); } };
   $('ns-add').onclick = async () => {
     const url = $('ns-url').value.trim(), name = $('ns-name').value.trim();
@@ -1480,8 +1480,9 @@ async function openLightModes(msg) {
     if (d && !match) o += '<option value="__cur" selected>' + esc('Własne: ' + (d.name ? d.name + ' — ' : '') + lightSummary(d)) + '</option>';
     return o;
   };
-  let h = (msg || '') + '<div class="info-box">Tryb to zapisane światło: jasność i barwa (albo kolor). Ustawienie domyślne żarówka dostaje przy każdym ' +
-    'zapaleniu — z panelu, telefonu, głosem i minutnikiem. Inne tryby wybierasz jak dotąd.</div>';
+  let h = (msg || '') + '<div class="info-box">Tryb to zapisane światło: jasność i barwa (albo kolor). Tutaj są tryby dla wszystkich żarówek; jedną żarówkę ' +
+    '(jej domyślne i tryby tylko dla niej) ustawisz też przyciskiem ⚙ na jej module. Ustawienie domyślne żarówka dostaje przy każdym ' +
+    'zapaleniu — z panelu, telefonu, głosem i minutnikiem.</div>';
   h += '<h4>Domyślnie po zapaleniu</h4>';
   h += bulbs.length ? '<div class="def-list">' + bulbs.map((e) => '<div class="def-row"><b>' + esc(e.name) + '</b><select data-defsel="' + esc(e.id) + '">' + opt(e) +
     '</select><label class="def-pow"><input type="checkbox" data-defpow="' + esc(e.id) + '"' + (e.default_power ? ' checked' : '') + '> także po włączeniu prądu przełącznikiem</label></div>').join('') + '</div>'
@@ -1550,9 +1551,9 @@ function openPresetEdit(p, opts = {}) {
       '<label for="pe-def">Domyślne</label><select id="pe-def"><option value="">— nie zmieniaj —</option><option value="bulbs">ustaw jako domyślne dla wszystkich żarówek</option>' +
       bulbs.map((e) => '<option value="' + esc(e.id) + '">ustaw jako domyślne: ' + esc(e.name) + '</option>').join('') + '</select>') +
       '</div><div id="pe-msg"></div>' + oskHtml();
-    showModal((isNew ? 'Nowy tryb' : 'Edytuj tryb') + ' światła' + (devE ? ' · ' + devE.name : ''), h, '<button class="btn" id="pe-back">← Wstecz</button><button class="btn" id="pe-try">💡 Wypróbuj</button><span style="flex:1"></span>' +
+    showModal((isNew ? 'Nowy tryb' : 'Edytuj tryb') + ' światła' + (devE ? ' · ' + devE.name : ''), h, '<button class="btn" id="pe-try">💡 Wypróbuj</button><span style="flex:1"></span>' +
       '<button class="btn" data-close>Anuluj</button><button class="btn primary" id="pe-save">Zapisz tryb</button>');
-    oskBind($('modal-body'));
+    oskBind($('modal-body'), true);
     const body = $('modal-body');
     body.oninput = (ev) => {
       const el = ev.target;
@@ -1576,7 +1577,6 @@ function openPresetEdit(p, opts = {}) {
     };
     const value = () => mode === 'color' ? {on: true, brightness: st.bri, color: st.color} : {on: true, brightness: st.bri, temp: st.temp};
     const back = () => (S.nav.length > 1 ? navBack() : dev ? navRoot(openDevice, dev) : navRoot(openLightModes));
-    $('pe-back').onclick = back;
     $('pe-try').onclick = () => (dev ? setDevice(dev, value()) : setLights('bulbs', value()));
     $('pe-save').onclick = async () => {
       const name = $('pe-n').value.trim() || 'Mój tryb';
@@ -1901,7 +1901,7 @@ async function openPresence(msg) {
     '<div id="pr-msg"></div>';
   showModal('Obecność w domu', h, '<button class="btn" id="pr-check">↻ Sprawdź teraz</button><span style="flex:1"></span><button class="btn" data-close>Anuluj</button><button class="btn primary" id="pr-save">Zapisz</button>');
   bindSteppers($('modal-body'));
-  oskBind($('modal-body'));
+  oskBind($('modal-body'), true);
   const say = (cls, t) => { $('pr-msg').innerHTML = '<div class="' + cls + '">' + t + '</div>'; };
   const drawPhones = () => {
     $('pr-phones').innerHTML = P.phones.length ? P.phones.map((p, i) => {

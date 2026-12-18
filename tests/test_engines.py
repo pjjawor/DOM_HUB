@@ -373,6 +373,16 @@ async def main():
                ("Live nie dziala: odpowiada jedno zapytanie", evs[-1], h.live_error))
             h.live_block_until = 0
 
+        # --- martwy mikrofon DomHuba: panel podpowiada, zeby mowic przez telefon ----------------------------
+        lis = speech.VoiceListener({"wake_words": ["hej mochi"], "model_dir": "/brak"}, lambda *a: None)
+        lis.started_at = time.time() - 600
+        lis.heard_at = time.time() - 400
+        h.listener = lis
+        ok(h.mic_silent() and h.voice_info and (await h.voice_info())["mic_silent"] is True, "od kilku minut cisza -> podpowiedz")
+        lis.heard_at = time.time() - 10
+        ok(not h.mic_silent(), "cos slychac -> bez podpowiedzi")
+        h.listener = None
+
         # --- ustawienia przez API --------------------------------------------------------------------
         async with ClientSession() as cs:
             async with cs.get("http://127.0.0.1:18690/api/settings") as rr:

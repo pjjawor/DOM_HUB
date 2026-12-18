@@ -2,15 +2,18 @@
 
 Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Piotra i co dalej. Aktualizowany przy każdej większej zmianie (zasada w `CLAUDE.md`). Szczegóły techniczne („jak to jest zbudowane”) są w `CLAUDE.md`, a pełna historia zmian w historii commitów na GitHubie.
 
-## Stan na 2026-12-16
+## Stan na 2026-12-18
 
-**Etap:** DomHub działa na co dzień na Chromebooku (panel kiosk, światła i gniazdka Tuya, pomiar prądu, Mochi głosem, dostęp z telefonu). Ostatnie dni to dopracowanie: koszty w złotówkach i nowy arkusz, dodawanie urządzeń bez konta dewelopera Tuya, Mochi na telefonie. Kilka rzeczy jest gotowych w kodzie, ale czeka na wgranie albo sprawdzenie na prawdziwym sprzęcie (lista niżej).
+**Etap:** DomHub działa na co dzień na Chromebooku (panel kiosk, światła i gniazdka Tuya, pomiar prądu, Mochi głosem przez telefon, dostęp z telefonu). 2026-12-18: głos przebudowany pod jakość rozpoznawania (cztery silniki do wyboru, model Google tylko do mowy, bramka ciszy, potwierdzanie głosem), porządek w ustawieniach (grupy, Wstecz, profil urządzenia). Mikrofon Chromebooka nie działa — cały głos idzie przez telefon.
 
-**Testy:** wszystkie testy z `CLAUDE.md` przechodzą lokalnie i w GitHub Actions (ostatnio dla commita `cdf3eb0`). Testy działają na udawanym sprzęcie: atrapy gniazdek Tuya, chmury Tuya, Vosk, rozpoznawania mowy Google i Apps Script. Nie mogą zależeć od tego, co jest zainstalowane na Chromebooku (modele mowy, `/etc/domhub`), bo aktualizacja z panelu uruchamia je właśnie tam.
+**Testy:** wszystkie testy z `CLAUDE.md` przechodzą lokalnie (2026-12-18, nowy `tests/test_engines.py`). Testy działają na udawanym sprzęcie: atrapy gniazdek Tuya, chmury Tuya, Vosk, Gemini (generateContent i Live WebSocket), Google w przeglądarce i Apps Script. Nie mogą zależeć od tego, co jest zainstalowane na Chromebooku (modele mowy, `/etc/domhub`), bo aktualizacja z panelu uruchamia je właśnie tam.
 
 ### Czeka na Piotra (ręcznie)
 
-1. **Arkusz kosztów, nowy panel:** w arkuszu Rozszerzenia → Apps Script:
+1. **Aktualizacja DomHuba** (Ustawienia → Aktualizacje), potem odświeżenie panelu na telefonie.
+2. **Głos:** ⚙ → Asystent i mowa — przeczytaj opisy silników i wybierz (domyślnie „Przepisanie + asystent”). Na telefonie „Jak Mochi rozumie” ustawia to samo. Gniazdka z ochroną „Pytaj” (domyślnie wszystkie) Mochi przełącza głosem dopiero po „tak” — urządzenia bez ryzyka (np. komputer) możesz ustawić na „Bez ochrony”.
+3. **Mikrofon Chromebooka** nie działa: w ⚙ → Słowa budzące i mikrofon odznacz „Mikrofon DomHuba słucha” (oszczędza procesor; telefon dalej działa) albo podłącz mikrofon USB.
+4. **Arkusz kosztów, nowy panel:** w arkuszu Rozszerzenia → Apps Script:
    1. wklej nowy `sheets/odbior.gs`;
    2. dodaj plik `panel` z `sheets/panel.gs`;
    3. po lewej **Usługi (+) → Google Sheets API → Dodaj** (bez tego błąd 403 SERVICE_DISABLED);
@@ -18,16 +21,21 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
    5. dopiero potem Wdróż → Nowa wersja.
 
    Opis: `sheets/README.md`.
-2. **Cennik w arkuszu:** opcjonalnie wpisz w żółte pola zużycie i kwotę z faktury, żeby sprawdzić stawki. Zapytaj ENEA, czy przedział opłaty mocowej pasuje do rocznego zużycia.
-3. **Aktualizacja DomHuba** (Ustawienia → Aktualizacja), potem odświeżenie panelu na telefonie.
-4. **Sprawdzić na prawdziwym sprzęcie:**
+5. **Cennik w arkuszu:** opcjonalnie wpisz w żółte pola zużycie i kwotę z faktury, żeby sprawdzić stawki. Zapytaj ENEA, czy przedział opłaty mocowej pasuje do rocznego zużycia.
+6. **Sprawdzić na prawdziwym sprzęcie:**
    - logowanie kodem QR z aplikacji Tuya;
-   - Mochi na telefonie: nasłuch „Hej Mochi”, dalsza rozmowa, tryb „DomHub”, minutniki.
-5. **Mochi:** pliki prawdziwej maskotki (stany: spokój, radość, sen, słuchanie, mówienie).
+   - silniki głosu na prawdziwym kluczu Gemini (lista niżej).
+7. **Mochi:** pliki prawdziwej maskotki (stany: spokój, radość, sen, słuchanie, mówienie).
 
 ### Zrobione, ale nieprzetestowane na prawdziwym sprzęcie
 
-- Gemini do przepisywania mowy na prawdziwym kluczu i modelu `gemini-3.1-flash-lite` (format zapytania z dokumentacji; sprawdzone na atrapie serwera), czas odpowiedzi, jakość dla polskiego.
+- **Silniki głosu (2026-12-18) na prawdziwym kluczu Gemini.** Formaty zapytań wzięte z dokumentacji Gemini API (grudzień 2026), sprawdzone tylko na atrapach serwera:
+  - `gemini-transcribe-1` z nagraniem w `inlineData` (dokumentacja pokazuje tylko `fileData`; gdy Google odrzuci, DomHub sam przechodzi na ogólny model z poleceniem „przepisz” i zapisuje powód w ⚙ → Asystent i mowa → Zaawansowane), `customVocabulary`, jakość dla polskiego;
+  - „Jedno zapytanie”: czy model zawsze zaczyna od „Usłyszałam: …”;
+  - Gemini Live: adres z `?key=`, `setupComplete`, ręczne `activityStart/End`, głos `Kore` po polsku, odtwarzanie PCM 24 kHz na telefonie, echo z głośnika telefonu, limit 20 rozmów dziennie;
+  - bramka ciszy (próg -38/-52 dBFS) na prawdziwym mikrofonie telefonu; przycięcie nagrania za „Hej Mochi” (czasy słów z Vosk);
+  - mikrofon telefonu w kontekście 16 kHz (Chrome na Androidzie), potwierdzenie „tak/nie” w prawdziwej rozmowie.
+- Gemini do przepisywania mowy ogólnym modelem `gemini-3.1-flash-lite` (zapas), czas odpowiedzi.
 - Nowe kończenie pytania (zapas 0,7 s, przedłużanie) na prawdziwym mikrofonie i telefonie.
 
 - Wyłączanie wyświetlacza przez `xset dpms force off` na Yoga 11e: **obraz nie wrócił po dotyku** (2026-12-15), domyślnie wyłączone; pobór prądu w obu trybach.
@@ -158,10 +166,20 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 - **Głos: pytanie jednym tchem po „Hej Mochi” traciło początek** (zostawało np. samo „zużycie”). Po wykryciu słowa budzącego usługa robiła przerwę i wyrzucała nagrany dźwięk. Teraz pytanie rozpoznaje się od ok. 2 s przed wykryciem, a słowo budzące jest odcinane z tekstu (dom i telefon w trybie „DomHub”). Ograniczenie zostaje: mały polski model Vosk myli ok. 17–18% słów.
 - Ekran: domyślnie znowu tylko podświetlenie (DPMS na Yoga 11e nie wracał), `hubctl screen-on`, potwierdzenie połączenia z aplikacją Tuya, `hubctl tuya-status`.
 
+## Zrobione 2026-12-18
+
+- **Diagnoza (log 2026-12-17):** „włącz odkurzacz” bez słowa budzącego to dalsza rozmowa po odpowiedzi z „?”: telefon słuchał jeszcze 8 s, Gemini dostało ciszę i listę urządzeń w poleceniu i „usłyszało” polecenie; ochrona „Pytaj” działała tylko w panelu, nie głosem. Słabe rozpoznawanie: ogólny model z poleceniem, do 6 s dźwięku sprzed „Hej Mochi” (rozmowa, telewizor), mikrofon telefonu zmniejszany do 16 kHz uśrednianiem.
+- **Cztery silniki do wyboru** (⚙ → Asystent i mowa, opis działania, zalety, wady, szybkość, koszt; telefon: „Jak Mochi rozumie”): Przepisanie + asystent (`gemini-transcribe-1`, pl-PL, słownik nazw urządzeń; polecane), Jedno zapytanie (nagranie prosto do asystenta), Rozmowa na żywo (Gemini Live, głos Gemini, tylko telefon, eksperymentalne), Tylko lokalnie. Bez internetu / po limicie / przy błędzie silnik sam schodzi niżej i wraca.
+- **Bramka ciszy:** nagranie bez mowy (sam szum) nie idzie do żadnego modelu. **Przycięcie nagrania** tuż za „Hej Mochi” (czasy słów z Vosk). **Potwierdzanie głosem:** urządzenia z ochroną „Pytaj” Mochi przełącza dopiero po „tak” (lokalnie, przez model i w Gemini Live).
+- Telefon: mikrofon w kontekście audio 16 kHz (filtr przeglądarki zamiast uśredniania), odpowiedź „Jednego zapytania” od razu z DomHuba, głos Gemini Live odtwarzany w trakcie generowania.
+- **Ustawienia:** grupy (Urządzenia, Mochi — głos i asystent, Ekran, System), strzałka ← Wstecz między oknami, „Zastosuj” wraca do listy, krótsze i jaśniejsze opisy, godzina aktualizacji na dotyk (bez AM/PM), klawiatura ekranowa dopiero po dotknięciu pola, „Domyślny układ panelu” nie kasuje już trybów i motywu.
+- **Profil urządzenia** (⚙ na module żarówki, przytrzymanie kafla, telefon „⚙ Ustawienia”): domyślne światło po zapaleniu wybrane z listy trybów albo „obecne światło”, tryby tylko tej żarówki, nazwa, pokój i ochrona w jednym oknie. Na module: „⭐ Domyślne” i tryby tej żarówki na początku.
+- Mikrofon DomHuba: panel pokazuje, gdy od 3 min nic nie słyszy („mów przez telefon albo podłącz mikrofon USB”). `hubctl diag`: silnik, telefony, Live, czekające potwierdzenie.
+
 ## Następne (propozycja kolejności)
 
 1. **Mochi**: podmiana zastępczej postaci na prawdziwą maskotkę (pliki od Piotra, stany: spokój, radość, sen, słuchanie, mówienie).
-2. **Lepsze rozpoznawanie mowy:** Vosk mały model PL myli słowa; do sprawdzenia whisper.cpp (model tiny/base) na Celeronie: czas vs jakość. Słowo budzące: jeśli warianty „Mochi” w Vosk będą zawodne, do rozważenia openWakeWord z własnym modelem (trening poza Chromebookiem).
+2. **Rozpoznawanie mowy po wgraniu:** porównać na prawdziwym telefonie silniki (dokładność, czas). Gdy Gemini Live sprawdzi się, rozważyć strumieniowe przepisywanie `gemini-transcribe-live-1` (podgląd słów na bieżąco). Bez internetu Vosk mały model PL myli słowa; do sprawdzenia whisper.cpp (tiny/base) na Celeronie. Słowo budzące: jeśli warianty „Mochi” w Vosk będą zawodne, openWakeWord z własnym modelem.
 2a. **Polecenie zaraz po słowie budzącym** („Hej Mochi, zgaś światło” jednym tchem): na telefonie działa w trybie „DomHub” (2026-12-14). Do zrobienia na głośniku w domu.
 2b. **Mochi na telefonie w tle** (przy zablokowanym ekranie): przeglądarka na to nie pozwala; wymagałoby osobnej aplikacji na Androida z własnym słowem budzącym (jak aplikacja Home Assistant).
 3. **Moduł „Na teraz”** z regułami: długo włączony piekarnik, urządzenie offline, nietypowo wysokie stałe zużycie, brak wysyłki do arkusza.

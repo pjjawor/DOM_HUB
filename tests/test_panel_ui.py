@@ -135,9 +135,10 @@ async def main():
             await pg.screenshot(path=str(SHOTS / "ui-dom.png"))
 
         # przesuniecie palcem w lewo -> strona Prad
-        await pg.mouse.move(700, 600)
+        # w miejscu bez przyciskow (zegar) - przycisk pod palcem nie przesuwa strony
+        await pg.mouse.move(400, 130)
         await pg.mouse.down()
-        await pg.mouse.move(450, 605, steps=5)
+        await pg.mouse.move(150, 135, steps=5)
         await pg.mouse.up()
         await pg.wait_for_timeout(1500)
         ok(await pg.inner_text("#pages button.on") == "Prąd", "przesuniecie zmienia strone")

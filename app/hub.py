@@ -1567,7 +1567,11 @@ class Hub:
             if shutil.which(cmd[0]):
                 proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.DEVNULL,
                                                             stderr=asyncio.subprocess.DEVNULL)
-                await proc.wait()
+                try:
+                    await asyncio.wait_for(proc.wait(), 8)       # wpctl bez PipeWire potrafi czekac
+                except asyncio.TimeoutError:
+                    proc.kill()
+                    continue
                 if proc.returncode == 0:
                     return True
         return False
@@ -2308,12 +2312,13 @@ class Hub:
         v = self.cfg["voice"]
         rep_ = self.listener.report if self.listener else {"active": {}, "missing": [], "device": ""}
         sinks = await audio.list_sinks()
+        inputs = await audio.list_inputs_async()
         return {"ok": True, "enabled": bool(v["enabled"]), "running": bool(self.listener),
                 "state": self.voice["state"], "problem": self.voice.get("error", ""),
                 "wake_words": [wake.canonical(w) for w in v["wake_words"]], "presets": ["hej mochi", "hej domu", "komputer"],
                 "wake_active": rep_["active"], "wake_missing": rep_["missing"], "mic_in_use": rep_.get("device", ""),
                 "input_device": str(v.get("input_device", "auto")), "output_device": str(v.get("output_device", "auto")),
-                "inputs": audio.list_inputs(), "outputs": sinks["sinks"], "listen_seconds": v.get("listen_seconds", 7),
+                "inputs": inputs, "outputs": sinks["sinks"], "listen_seconds": v.get("listen_seconds", 7),
                 "wake_sensitivity": str(v.get("wake_sensitivity", "high")), "stt": self.stt.status(),
                 "phones": len(self.phone_wakes), "engine": self.engine_status(), "mic_silent": self.mic_silent()}
 
@@ -2927,7 +2932,7 @@ def make_app(hub: Hub) -> web.Application:
     @r.post("/api/voice/test-mic")
     async def voice_test_mic(_):
         import tempfile
-        dev = audio.pick_input(str(hub.cfg["voice"].get("input_device", "auto")), audio.list_inputs())
+        dev = audio.pick_input(str(hub.cfg["voice"].get("input_device", "auto")), await audio.list_inputs_async())
         out = Path(tempfile.gettempdir()) / "domhub-mic-test.wav"
         if hub.listener:
             hub.listener.muted = True

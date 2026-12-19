@@ -40,6 +40,20 @@ c3 = {"0": "normal", "2": "normal"}
 ok(rotation.rotation_for(2, c3) == "normal", "sprzecznosc: nowsza probka")
 
 
+async def audio_hang():
+    """Zawieszona lista mikrofonow (PortAudio) nie zatrzymuje uslugi: po limicie ostatnia znana lista."""
+    import audio
+    first = await audio.list_inputs_async(2)
+    ok(first and first[0]["name"].startswith("Atrapa mikrofonu"), first)
+    keep = audio.list_inputs
+    audio.list_inputs = lambda query=None: time.sleep(30) or []
+    t0 = time.monotonic()
+    again = await audio.list_inputs_async(0.5)
+    ok(time.monotonic() - t0 < 2 and again == first, ("limit czasu listy mikrofonow", again))
+    audio.list_inputs = keep
+asyncio.run(audio_hang())
+
+
 async def main():
     h, runner, d = await panel_demo.start(18671, days=1)
     api = "http://127.0.0.1:18671"

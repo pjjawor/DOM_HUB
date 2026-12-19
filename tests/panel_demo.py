@@ -97,6 +97,28 @@ class FakeDevice:
 tinytuya.Device = FakeDevice
 import energy  # noqa: E402
 import hub  # noqa: E402
+import audio  # noqa: E402
+
+# Dzwiek bez prawdziwego sprzetu (2026-12-19): test aktualizacji na Chromebooku zawiesil sie na liscie urzadzen
+# PortAudio (sounddevice), a audio_loop co 30 s wolal prawdziwe pw-dump/wpctl (mogl zmienic glosnik w domu).
+_real_list_inputs = audio.list_inputs
+AUDIO_CALLS: list = []
+
+
+def fake_list_inputs(query=None):
+    sd = sys.modules.get("sounddevice")
+    if query is None and sd is not None and getattr(sd, "__file__", None) is None:   # atrapa sounddevice z testu
+        return _real_list_inputs()
+    return _real_list_inputs(query or (lambda: [{"name": "Atrapa mikrofonu: USB Audio (hw:1,0)", "max_input_channels": 1},
+                                                {"name": "sysdefault", "max_input_channels": 2}]))
+
+
+async def fake_audio_run(*cmd, timeout=8):
+    AUDIO_CALLS.append(cmd)
+    return 127, ""
+
+
+audio.list_inputs, audio._run = fake_list_inputs, fake_audio_run
 
 WEATHER = {"city": "Poznań", "temp": 3, "feels": -1, "desc": "lekki deszcz", "icon": "🌦️", "wind": 14, "code": 61, "is_day": True,
            "humidity": 81, "air": {"aqi": 47, "pm25": 18.4, "pm10": 27.0, "label": "umiarkowane", "color": "#ffcc00"},
@@ -363,6 +385,12 @@ version_file = "{d / 'VERSION'}"
     h.updater._get = fake_github
     h.news._get = fake_get
     h.inputs._run = fake_xinput
+    h.volume_calls = []
+
+    async def fake_volume():                       # bez prawdziwego wpctl/amixer (glosnik w domu)
+        h.volume_calls.append(h.cfg["sound"].get("volume"))
+        return True
+    h.apply_volume = fake_volume
     h.tuya.fetch, h.tuya.scan, h.tuya.keys_call = fake_cloud_fetch, fake_cloud_scan, fake_keys_call
     h.tuya.keys = {"url": "https://script.google.com/demo", "secret": "demo"}
     # ekran i siec: test na Chromebooku (aktualizacja z panelu) nie moze gasic prawdziwego ekranu

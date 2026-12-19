@@ -156,3 +156,7 @@
   opoznienie delay), obrot = (znak*raw + przesuniecie) mod 4 dopasowane do nauki calib {raw: obrot} (fit; remis = nowsza probka).
   Tryby auto_landscape (domyslny; na boku zostaje poziomo) | auto (pion -> widok prosty: mobileWanted na kiosku) | fixed | off.
   xrandr --rotate + xinput map-to-output (dotyk); co 15 s sprawdzenie (restart X). Testy: panel_demo.fake_rotation (ROT), bez X.
+- Dzwiek w testach: panel_demo podmienia audio.list_inputs (atrapa, chyba ze test ma wlasna atrape sounddevice), audio._run
+  (pw-dump/wpctl) i h.apply_volume - na Chromebooku prawdziwy PortAudio zawiesil test aktualizacji (2026-12-19).
+  W usludze lista mikrofonow przez audio.list_inputs_async (watek demon, limit 4 s). update-runner: test pod
+  `timeout -s ABRT 600` + `-X faulthandler` (stos w logu przy zawieszeniu), PYTHONUNBUFFERED.

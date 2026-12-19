@@ -63,8 +63,18 @@ cd "$NEW" || fail "Brak katalogu $NEW"
 for t in ${DOMHUB_TESTS:-tests/test_energy.py tests/test_hub.py tests/test_devices_sp6.py tests/test_panel.py tests/test_assistant.py tests/test_remote.py tests/test_tuya_cloud.py tests/test_tuya_app.py tests/test_voice.py tests/test_discovery.py tests/test_kiosk.py tests/test_extras.py tests/test_estimates.py tests/test_presence.py tests/test_commands.py tests/test_stt.py tests/test_engines.py tests/test_status.py}; do
   [ -f "$t" ] || continue
   echo "--- $t"
-  timeout 900 "${LOW[@]}" runuser -u "$HUB_USER" -- "$PY" -I "$t" > "$NEW.test.log" 2>&1 \
-    || { tail -n 30 "$NEW.test.log"; fail "Test $t nie przeszedł - zostaje wersja ${prev:0:7}"; }
+  # Zawieszony test (2026-12-19: lista mikrofonow PortAudio) po 600 s dostaje SIGABRT: faulthandler wypisuje stos
+  # wszystkich watkow, wiec w logu widac, GDZIE stanal. Wyjscie bez bufora - log konczy sie na ostatniej linii testu.
+  rc=0
+  timeout -k 20 900 "${LOW[@]}" runuser -u "$HUB_USER" -- timeout -k 15 -s ABRT 600 \
+    env PYTHONUNBUFFERED=1 "$PY" -I -X faulthandler "$t" > "$NEW.test.log" 2>&1 || rc=$?
+  if [ "$rc" != 0 ]; then
+    tail -n 40 "$NEW.test.log"
+    case "$rc" in
+      124|134|137|143) fail "Test $t zawiesił się (limit czasu) - zostaje wersja ${prev:0:7}" ;;
+      *) fail "Test $t nie przeszedł - zostaje wersja ${prev:0:7}" ;;
+    esac
+  fi
   tail -n 1 "$NEW.test.log"
 done
 cd / || exit 1

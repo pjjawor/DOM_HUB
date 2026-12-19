@@ -47,6 +47,29 @@ def list_inputs(query=None) -> list[dict]:
     return out
 
 
+_LAST_INPUTS: list[dict] = []
+
+
+async def list_inputs_async(timeout: float = 4.0) -> list[dict]:
+    """list_inputs w osobnym watku z limitem czasu (2026-12-19: PortAudio na Chromebooku potrafil zawiesic sie na
+    liscie urzadzen ALSA, a wtedy stalo cale asyncio - panel i testy aktualizacji). Watek demon: zawieszony nie
+    blokuje wyjscia z programu. Po przekroczeniu czasu: ostatnia znana lista."""
+    import threading
+    global _LAST_INPUTS
+    loop = asyncio.get_running_loop()
+    fut = loop.create_future()
+
+    def work():
+        res = list_inputs()
+        loop.call_soon_threadsafe(lambda: fut.done() or fut.set_result(res))
+    threading.Thread(target=work, name="lista-mikrofonow", daemon=True).start()
+    try:
+        _LAST_INPUTS = await asyncio.wait_for(fut, timeout)
+    except asyncio.TimeoutError:
+        log.warning("Lista mikrofonow: brak odpowiedzi PortAudio po %.0f s - ostatnia znana lista", timeout)
+    return list(_LAST_INPUTS)
+
+
 def pick_input(setting: str, inputs: list[dict]):
     """Wartosc dla sounddevice: None = domyslne PipeWire, inaczej fragment nazwy."""
     s = (setting or "").strip()

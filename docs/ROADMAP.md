@@ -188,6 +188,10 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 - Głos: koniec pytania także wtedy, gdy Vosk nie kończy zdania w hałasie (tekst stoi, a od 1,5 s w dźwięku nie ma głosu) — wcześniej mogło czekać do 20 s.
 - Porządki: długie nazwy urządzeń w całości (moc w drugiej linii), aktywny minutnik widać zawsze, wersja plików panelu uwzględnia `panel2.js` (przeglądarka nie trzyma starej wersji), „Stan systemu” w ⚙ → System.
 
+## Zrobione 2026-12-19
+
+- **Aktualizacja do paska stanu zatrzymana na Chromebooku:** testy zawieszały się (raz `test_assistant`, raz `test_engines`) i po 900 s były zabijane. Przyczyna: test pytał o listę mikrofonów prawdziwy PortAudio (na GitHubie go nie ma, więc tam przechodziło), a pętla głośnika co 30 s wołała prawdziwe `pw-dump`/`wpctl`. Teraz testy mają atrapę dźwięku, lista mikrofonów w usłudze ma limit 4 s (zawieszony PortAudio nie zatrzymuje panelu), głośność ma limit 8 s. `update-runner.sh`: zawieszony test po 600 s dostaje SIGABRT i w logu jest stos wywołań (miejsce zawieszenia), wyjście testów bez bufora, komunikat „zawiesił się”.
+
 ## Następne (propozycja kolejności)
 
 1. **Mochi**: podmiana zastępczej postaci na prawdziwą maskotkę (pliki od Piotra, stany: spokój, radość, sen, słuchanie, mówienie).

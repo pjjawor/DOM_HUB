@@ -33,7 +33,7 @@ sh("git", "config", "user.name", "t", cwd=work)
 (work / "tests").mkdir()
 SHAS = {}
 for name, test_ok, healthy in (("A", True, "yes"), ("B-zle-testy", False, "yes"), ("C-nie-wstaje", True, "no"), ("D", True, "yes")):
-    (work / "tests" / "t.py").write_text(f"import sys; print('test {name}'); sys.exit({0 if test_ok else 1})\n")
+    (work / "tests" / "t.py").write_text(f"import sys, tempfile; print('test {name}', tempfile.mkdtemp()); sys.exit({0 if test_ok else 1})\n")
     (work / "install.sh").write_text(f'#!/bin/bash\necho "install {name} dla $SUDO_USER"\n'
                                      f'echo {healthy} > "$DOMHUB_OPT/healthy"\necho {name} > "$DOMHUB_OPT/installed"\n')
     sh("git", "add", "-A", cwd=work)
@@ -83,6 +83,16 @@ ok(rc == 1 and st["state"] == "error" and "nie przeszedł" in st["msg"] and head
 ok(not (state / "update.request").exists(), "zlecenie usuniete")
 ok((opt / "installed").exists() is False, "bez instalacji przy czerwonych testach")
 
+
+def leftovers():
+    """(katalogi testow wypisane w logu, te z nich, ktore zostaly na dysku)"""
+    used = [ln.split()[-1] for ln in (state / "update.log").read_text().splitlines() if ln.startswith("test ")]
+    return used, [p for p in used if Path(p).exists() or Path(p).parent.name.startswith("domhub-testy.") and Path(p).parent.exists()]
+
+
+used, left = leftovers()
+ok(used and all("/domhub-testy." in p for p in used) and left == [], ("po czerwonym tescie nic nie zostaje w /tmp", used, left))
+
 rc, st, head = run(SHAS["C"])
 ok(rc == 1 and st["state"] == "error" and "przywrócono" in st["msg"] and head == SHAS["A"], (rc, st, head))
 ok((opt / "installed").read_text().strip() == "A" and (opt / "REVISION").read_text().strip() == SHAS["A"],
@@ -91,6 +101,8 @@ ok((opt / "installed").read_text().strip() == "A" and (opt / "REVISION").read_te
 rc, st, head = run(SHAS["D"])
 ok(rc == 0 and st["state"] == "ok" and head == SHAS["D"] and st["version"] == SHAS["D"][:7], (rc, st))
 ok((opt / "REVISION").read_text().strip() == SHAS["D"] and "wersja D" in (opt / "VERSION").read_text(), "REVISION i VERSION")
+used, left = leftovers()
+ok(len(used) >= 3 and left == [], ("po aktualizacji nic nie zostaje w /tmp", used, left))
 ok("install D dla root" in (state / "update.log").read_text(), "log instalacji")
 
 rc, st, head = run("")

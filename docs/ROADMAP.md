@@ -227,6 +227,7 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 - Panel: animacje (Mochi, pogoda) działały pod wygaszaczem i przy zgaszonym ekranie; Chromium i Xorg brały wtedy razem ok. 50% rdzenia. Teraz stoją (na komputerze: 4,2% → 1,4% rdzenia przy tym samym układzie; na Chromebooku do zmierzenia po aktualizacji).
 - Pasek stanu: jeden zgubiony pakiet pokazywał „błąd DNS” na 30 s (kilka razy dziennie). Teraz druga próba po 3 s.
 - Bluetooth: przy stałym nasłuchu czujników lista urządzeń z okolicy rosła bez końca (adresy losowe). Teraz najwyżej 200.
+- Aktualizacja z panelu: testy zostawiały katalogi w `/tmp`, czyli w pamięci RAM (170 sztuk, 59 MB). Teraz mają własny katalog, usuwany po testach, także nieudanych.
 
 **Sprawdzone na prawdziwym sprzęcie:** wbudowana karta Bluetooth (Intel 8087:0a2a) działa i skanuje (`bluetoothctl`, 8 urządzeń w 15 s); „Szukaj w domu” (sam skaner, bez panelu): 12 urządzeń w 5 s, telewizor przez mDNS i router przez SSDP rozpoznane; czujnik obrotu z nauką działa.
 

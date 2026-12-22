@@ -60,6 +60,10 @@ status running "Testy nowej wersji na Chromebooku" "$new"
 LOW=(nice -n 19)
 command -v ionice >/dev/null 2>&1 && LOW+=(ionice -c 3)
 cd "$NEW" || fail "Brak katalogu $NEW"
+# Wlasny katalog tymczasowy testow, usuwany takze po bledzie: /tmp to w Debianie 13 pamiec RAM, a po kilku
+# aktualizacjach zostalo w niej 170 katalogow po testach (59 MB, 2026-12-22).
+TMPT="$(runuser -u "$HUB_USER" -- mktemp -d /tmp/domhub-testy.XXXXXX)" || fail "Nie można utworzyć katalogu dla testów"
+trap 'rm -rf -- "$TMPT"' EXIT
 for t in ${DOMHUB_TESTS:-tests/test_energy.py tests/test_hub.py tests/test_devices_sp6.py tests/test_panel.py tests/test_assistant.py tests/test_remote.py tests/test_tuya_cloud.py tests/test_tuya_app.py tests/test_voice.py tests/test_discovery.py tests/test_kiosk.py tests/test_extras.py tests/test_estimates.py tests/test_presence.py tests/test_commands.py tests/test_stt.py tests/test_engines.py tests/test_status.py tests/test_lan.py tests/test_bluetooth.py tests/test_automations.py}; do
   [ -f "$t" ] || continue
   echo "--- $t"
@@ -67,7 +71,7 @@ for t in ${DOMHUB_TESTS:-tests/test_energy.py tests/test_hub.py tests/test_devic
   # wszystkich watkow, wiec w logu widac, GDZIE stanal. Wyjscie bez bufora - log konczy sie na ostatniej linii testu.
   rc=0
   timeout -k 20 900 "${LOW[@]}" runuser -u "$HUB_USER" -- timeout -k 15 -s ABRT 600 \
-    env PYTHONUNBUFFERED=1 "$PY" -I -X faulthandler "$t" > "$NEW.test.log" 2>&1 || rc=$?
+    env PYTHONUNBUFFERED=1 TMPDIR="$TMPT" "$PY" -I -X faulthandler "$t" > "$NEW.test.log" 2>&1 || rc=$?
   if [ "$rc" != 0 ]; then
     tail -n 40 "$NEW.test.log"
     case "$rc" in
@@ -77,6 +81,7 @@ for t in ${DOMHUB_TESTS:-tests/test_energy.py tests/test_hub.py tests/test_devic
   fi
   tail -n 1 "$NEW.test.log"
 done
+rm -rf -- "$TMPT"
 cd / || exit 1
 
 status running "Instaluję" "$new"

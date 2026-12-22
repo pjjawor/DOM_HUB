@@ -61,7 +61,7 @@ async def main():
     # "zgas wszystko" (panel i glos) nie moze wylaczyc lodowki ani komputera
     from aiohttp.test_utils import TestClient, TestServer
     h = hub.Hub.__new__(hub.Hub); h.devices = dm; h.ws = set(); h.broadcast = lambda: asyncio.sleep(0)
-    app = hub.make_app(h); app.on_startup.clear(); app.on_cleanup.clear()
+    app = hub.make_app(h); app.on_startup.clear(); app.on_shutdown.clear(); app.on_cleanup.clear()
     async with TestClient(TestServer(app)) as cl:
         written.clear()
         r = await (await cl.post("/api/all", json={"on": False})).json()

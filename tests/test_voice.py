@@ -58,7 +58,7 @@ print("wolanie Mochi na poczatku polecenia (telefon: rozpoznawanie mowy Google)"
 W = ["hej mochi", "hej domu"]
 for heard, want in [("emoji Ile prądu Zużyłem", "Ile prądu Zużyłem"), ("Hej Mochi, zgaś światło", "zgaś światło"),
                     ("hey moczi która godzina", "która godzina"), ("Mochi! włącz lampę", "włącz lampę"),
-                    ("Hej, Mochi. Hej Mochi zgaś", "zgaś"), ("hej domu, zapal", "zapal"), ("hej moczy", ""), ("emoji", ""),
+                    ("Hej, Mochi. Hej Mochi zgaś", "zgaś"), ("hej domu, zapal", "zapal"), ("hej moczy", ""), ("emoji", ""), ("hej mafii która jest godzina", "która jest godzina"), ("mafii nie ma", "mafii nie ma"),
                     ("Moc teraz", "Moc teraz"), ("emotikony w telefonie", "emotikony w telefonie"),
                     ("ile prądu zużył komputer", "ile prądu zużył komputer"), ("hej, zgaś światło", "hej, zgaś światło")]:
     ok(wake.strip_wake(heard, W) == want, f"{heard!r} -> {wake.strip_wake(heard, W)!r}")

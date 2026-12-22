@@ -622,6 +622,13 @@ function mascotHtml(m, c) {
   const art = file ? '<img class="mochi-img" src="/mascot/' + encodeURIComponent(file) + '" alt="Mochi">' : svg.replace('data-s=""', 'data-s="' + st + '"');
   return '<div class="mochi-wrap" data-a="mochi">' + art + (cap ? '<div class="mochi-say">' + esc(line) + '</div>' : '') + '</div>';
 }
+/* Mrugniecie co 20 s zamiast ciaglej animacji; spiaca, zajeta i zaslonieta Mochi nie mruga. */
+function mochiBlink() {
+  if (document.hidden || document.body.classList.contains('screen-off')) return;
+  document.querySelectorAll('.mochi[data-s=idle]').forEach((el) => { el.classList.add('blinks'); setTimeout(() => el.classList.remove('blinks'), 320); });
+}
+setInterval(mochiBlink, 20000);
+
 /* Zastepcza Mochi (wlasny rysunek). Prawdziwa grafike wgraj do /var/lib/domhub/mascot:
    idle.png, happy.png, listening.png, thinking.png, speaking.png, sleep.png (albo .gif/.webp/.svg). */
 const MOCHI_SVG = '<svg class="mochi" data-s="" viewBox="0 0 200 190" aria-label="Mochi">' +

@@ -237,13 +237,18 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 28px;
 .row-btns .btn { flex: 1; }
 
 /* --- Mochi ----------------------------------------------------------------- */
+/* W spoczynku stoi (mruga co 20 s, mochiBlink), rusza sie tylko, gdy slucha, mysli, mowi albo sie cieszy: ciagla animacja
+   brala na Chromebooku ok. 40% rdzenia (strona Dom: 53% z ruchem, 11% bez; 2026-12-22). */
 .mochi-wrap { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 0; }
 .mochi { width: 100%; height: 100%; max-height: 100%; min-height: 0; flex: 1; }
 .mochi-img { max-width: 100%; max-height: 100%; object-fit: contain; flex: 1; min-height: 0; }
 .mochi-say { font-size: 14px; color: var(--muted); text-align: center; margin-top: 4px; min-height: 18px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-.mochi .body { animation: bob 3.2s ease-in-out infinite; transform-origin: 100px 160px; }
-.mochi .eye { animation: blink 4.6s infinite; transform-box: fill-box; transform-origin: center; }
+.mochi .body { transform-origin: 100px 160px; }
+.mochi .eye { transform-box: fill-box; transform-origin: center; }
+.mochi[data-s=listening] .body, .mochi[data-s=thinking] .body, .mochi[data-s=speaking] .body { animation: bob 3.2s ease-in-out infinite; }
+.mochi[data-s=listening] .eye, .mochi[data-s=thinking] .eye, .mochi[data-s=speaking] .eye { animation: blink 4.6s infinite; }
+.mochi.blinks .eye { animation: blinks .3s 1; }
 .mochi .mouth-o { opacity: 0; }
 .mochi .zz, .mochi .dots, .mochi .waves { opacity: 0; }
 .mochi[data-s=listening] .waves { opacity: 1; animation: pulseW 1.2s infinite; }
@@ -256,8 +261,7 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 28px;
 .mochi[data-s=speaking] .mouth { opacity: 0; }
 .mochi[data-s=speaking] .mouth-o { opacity: 1; animation: talk .32s infinite alternate; transform-box: fill-box; transform-origin: center; }
 .mochi[data-s=sleep] .eye { animation: none; transform: scaleY(.12); }
-.mochi[data-s=sleep] .zz { opacity: 1; animation: zz 2.6s infinite; }
-.mochi[data-s=sleep] .body { animation-duration: 5s; }
+.mochi[data-s=sleep] .zz { opacity: .85; }
 .mochi[data-s=happy] .body { animation: hop .5s ease-out 2; }
 .mochi[data-s=happy] .eye { animation: none; transform: scaleY(.55); }
 .mochi[data-s=happy] .blush { opacity: 1; }
@@ -267,7 +271,7 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 28px;
 @keyframes blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.1); } }
 @keyframes talk { from { transform: scaleY(.45); } to { transform: scaleY(1.05); } }
 @keyframes dot { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
-@keyframes zz { 0% { opacity: 0; transform: translate(0, 6px); } 40% { opacity: 1; } 100% { opacity: 0; transform: translate(8px, -12px); } }
+@keyframes blinks { 50% { transform: scaleY(.1); } }
 @keyframes pulseW { 0% { opacity: .9; } 100% { opacity: .2; } }
 
 /* --- glos, notatka, stan --------------------------------------------------- */
@@ -472,9 +476,10 @@ body.covered .sbar *, body.covered .bar *, body.screen-off *, body.screen-off *:
 .info-box b { color: var(--text); }
 
 /* Mochi pixel art */
-.mochi.px .body { animation: bobpx 1.6s steps(2) infinite; transform-origin: 8px 13px; }
+.mochi.px .body { transform-origin: 8px 13px; }
+.mochi.px[data-s=listening] .body, .mochi.px[data-s=thinking] .body, .mochi.px[data-s=speaking] .body { animation: bobpx 1.6s steps(2) infinite; }
 @keyframes bobpx { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-.5px); } }
-.mochi.px .eye-px { animation: blinkpx 4.2s steps(1) infinite; }
+.mochi.px.blinks .eye-px { opacity: 0; }
 @keyframes blinkpx { 0%, 94% { opacity: 1; } 95%, 100% { opacity: 0; } }
 .mochi.px[data-s=sleep] .eye-px { opacity: .15; animation: none; }
 .mochi.px[data-s=happy] .body { animation: hoppx .5s steps(3) 2; }

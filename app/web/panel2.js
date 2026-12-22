@@ -767,7 +767,7 @@ function mbSet(k, v) {
 /* Poczatek pytania, ktory jest tylko wolaniem Mochi (Google pisze "hej mochi" jako "Hej Moczi", "hey mochi", "emoji"...).
    To samo robi wake.strip_wake po stronie DomHuba. */
 const WAKE_LEAD = /^\s*(?:(?:hej|hey|hejka|ej|hi|hello|halo)[\s,.!?]*)?(?:mochi|mocchi|moczi|moczy|mocy|moci|moji|mochy|moshi|mohi|motchi|mo chi)(?=$|[\s,.!?:;])[\s,.!?:;]*/i;
-const WAKE_MISHEARD = /^\s*(?:emoji|emotki|emocji|emoci|emotji)(?=$|[\s,.!?:;])[\s,.!?:;]*/i;
+const WAKE_MISHEARD = /^\s*(?:emoji|emotki|emocji|emoci|emotji|(?:hej|hey|hejka|ej)[\s,.!?]+mafii?)(?=$|[\s,.!?:;])[\s,.!?:;]*/i;
 function wakeStrip(text, words) {
   let t = String(text || '').trim(), prev = null;
   const own = (words || []).map((w) => new RegExp('^\\s*' + String(w).trim().split(/\s+/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))

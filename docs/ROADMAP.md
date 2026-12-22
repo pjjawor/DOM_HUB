@@ -18,7 +18,7 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 - wyszukiwanie wersji protokołu i czujniki Tuya na prawdziwych urządzeniach;
 - płynność nowych motywów na Celeronie (oceniona okiem).
 
-**Sprawdzone na Chromebooku po aktualizacji do `3bc5d08` (2026-12-22):** `dbus-fast` zainstalowany, skan Bluetooth z panelu znalazł 11 urządzeń (w tym termometr Xiaomi LYWSD03MMC bez odczytów); strona „Centrum” ok. 11% rdzenia i 0,8 GB zajętej pamięci w całym systemie; próba „Witaj w domu”: napis i wpis w dzienniku są, mowa bez błędu (nie potwierdzone słuchem). Strona „Dom” przy włączonym ekranie ok. 60% rdzenia — najpewniej ciągła animacja Mochi, do poprawy.
+**Sprawdzone na Chromebooku po aktualizacji do `3bc5d08` (2026-12-22):** `dbus-fast` zainstalowany, skan Bluetooth z panelu znalazł 11 urządzeń (w tym termometr Xiaomi LYWSD03MMC bez odczytów); strona „Centrum” ok. 11% rdzenia i 0,8 GB zajętej pamięci w całym systemie; próba „Witaj w domu”: napis i wpis w dzienniku są, mowa bez błędu (nie potwierdzone słuchem). Pytania o godzinę, pogodę, zużycie i koszty, minutnik, lista zakupów, wiadomości i odmowa zdalnego dostępu bez hasła (401) działają. Głos drogą telefonu (nagranie z Pipera zamiast człowieka): „Hej Mochi” wykryte, pytanie dobrze zapisane przez `gemini-transcribe-1` w 1,3 s, zwykła rozmowa nie budzi.
 
 ## Poprzedni stan (2026-12-18)
 
@@ -231,6 +231,8 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 - Bluetooth: przy stałym nasłuchu czujników lista urządzeń z okolicy rosła bez końca (adresy losowe). Teraz najwyżej 200.
 - Aktualizacja z panelu: testy zostawiały katalogi w `/tmp`, czyli w pamięci RAM (170 sztuk, 59 MB). Teraz mają własny katalog, usuwany po testach, także nieudanych.
 - Instalator: przy wolnym internecie `dbus-fast` się nie zainstalował (pip próbował raz), więc po aktualizacji do `3463c0e` skan i czujniki Bluetooth nie działały. Teraz trzy próby z dłuższym limitem, a panel podaje czytelny powód.
+- Mochi stoi w spoczynku i mruga co 20 s, a rusza się tylko, gdy słucha, myśli, mówi albo się cieszy. Ciągły ruch zabierał ok. 40% rdzenia (strona „Dom”: 53% z ruchem, 11% bez).
+- Głos: Vosk zapisał „Hej Mochi” jako „hej mafii”; takie wołanie też jest teraz ucinane (DomHub i telefon).
 
 **Zmierzone po aktualizacji do `3463c0e`:** zgaszony ekran: Chromium i Xorg ok. 13% rdzenia (było 50–58%); usługa bez nasłuchu mikrofonu ok. 3% (było 16%); wiadomości bez błędów; „Szukaj w domu” z panelu: 13 adresów.
 

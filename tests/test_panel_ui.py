@@ -259,6 +259,17 @@ async def main():
         await pg.wait_for_timeout(100)
         ok(await pg.evaluate("document.body.classList.contains('covered') || document.body.classList.contains('screen-off')") is False, "po dotyku animacje znow dzialaja")
 
+        # Mochi stoi w spoczynku (ciagly ruch bral ok. 40% rdzenia Chromebooka), rusza sie przy reakcji, mruga raz na 20 s
+        mochi = """(px) => { const box = document.createElement('div'); box.innerHTML = px ? MOCHI_PIXEL : MOCHI_SVG; document.body.appendChild(box);
+          const el = box.firstChild, n = (s) => { el.dataset.s = s; return el.getAnimations({subtree: true}).filter((a) => a.effect.getTiming().iterations === Infinity).length; };
+          const r = {}; for (const s of ['idle', 'sleep', 'happy', 'listening', 'thinking', 'speaking']) r[s] = n(s);
+          el.dataset.s = 'idle'; mochiBlink(); r.blink = el.classList.contains('blinks');
+          return new Promise((done) => setTimeout(() => { r.after = el.classList.contains('blinks'); box.remove(); done(r); }, 500)); }"""
+        for px in (False, True):
+            r = await pg.evaluate(mochi, px)
+            ok(r["idle"] == r["sleep"] == r["happy"] == 0 and min(r["listening"], r["thinking"], r["speaking"]) >= 1, ("Mochi rusza sie tylko przy reakcji", px, r))
+            ok(r["blink"] and not r["after"], ("mrugniecie jest krotkie", px, r))
+
         # wygaszacz po czasie BEZ dotyku, choc stan z uslugi przychodzi co chwile (dawniej kazdy stan odkladal wygaszanie)
         sc["idle_seconds"] = 3
         await pg.evaluate("touched(); wake(false)")

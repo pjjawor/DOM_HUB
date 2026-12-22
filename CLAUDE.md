@@ -188,4 +188,4 @@
   restart w czasie nieobecnosci nie daje falszywego powitania. Prawdziwych godzin i adresow nie wpisuj do repo (publiczne).
 - panel3.js/panel3.css (laduja sie po panel2.js): nowe moduly, style wlacznikow (theme.sw, modul switches), motywy, tla (theme.bg), motyw
   nocny (theme.night), gotowe strony PAGE_TPL, migratePanel3 (panel.mig: jednorazowo strona "Centrum"). Akcje dotyku: ACT3.
-  Celeron: bez ciaglych animacji i duzych rozmyc; pod wygaszaczem animacje stoja (coverSync: body.covered / body.screen-off). Pola tekstowe tylko w oknach (moduly przerysowuja sie co stan), z data-osk.
+  Celeron: bez ciaglych animacji i duzych rozmyc (Mochi w spoczynku stoi, mochiBlink co 20 s: ciagly ruch bral 40% rdzenia); pod wygaszaczem animacje stoja (coverSync: body.covered / body.screen-off). Pola tekstowe tylko w oknach (moduly przerysowuja sie co stan), z data-osk.

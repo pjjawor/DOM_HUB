@@ -49,6 +49,7 @@ async def run_cmd(*args: str, timeout: float = 3.0) -> str:
 
 class Health:
     INTERVAL = 30          # s miedzy sprawdzeniami
+    RETRY = 3              # s: jeden zgubiony pakiet (DNS czeka 5 s) to jeszcze nie awaria - druga proba przed zmiana stanu
     IW_EVERY = 120         # nazwe sieci (iw) czytamy rzadziej
 
     def __init__(self, sys_net: str = "/sys/class/net", proc_net: str = "/proc/net",
@@ -148,6 +149,9 @@ class Health:
             inet, ms = "down", None
         else:
             inet, ms = await self.internet()
+            if inet != "ok" and self.state.get("internet") == "ok":
+                await asyncio.sleep(self.RETRY)
+                inet, ms = await self.internet()
         old = self.state.get("internet")
         since = self.state["since"] if old == inet else int(time.time())
         if old != inet and old != "unknown":

@@ -247,11 +247,17 @@ async def main():
                h.backlight.mode, h.backlight.asleep)
         ok(await pg.evaluate("S.sleepMode") == "off" and await pg.locator(".saver.show.dark").count() == 1
            and h.backlight.mode == "dim" and h.backlight.asleep, ("noc: zgaszony ekran zamiast wygaszacza", dbg))
+        run = "document.getAnimations().filter(a => a.playState === 'running' && a.effect.getTiming().iterations === Infinity).length"
+        ok(await pg.evaluate(run) == 0, "zgaszony ekran: zadna animacja nie dziala w tle")
         sc.update(night_start="23:59", night_end="23:59")
         await h.broadcast(); await pg.wait_for_timeout(400)
+        ok(await pg.evaluate("[...document.querySelectorAll('.stage *')].flatMap(e => e.getAnimations()).filter(a => a.playState === 'running').length") == 0,
+           "wygaszacz: animacje zaslonietego panelu stoja")
         ok(await pg.evaluate("S.sleepMode") == "news" and await pg.locator(".saver.show.dark").count() == 0
            and await pg.locator(".saver.show").count() == 1, "koniec nocy: wraca wygaszacz z wiadomosciami")
         await pg.evaluate("wake()")
+        await pg.wait_for_timeout(100)
+        ok(await pg.evaluate("document.body.classList.contains('covered') || document.body.classList.contains('screen-off')") is False, "po dotyku animacje znow dzialaja")
 
         # wygaszacz po czasie BEZ dotyku, choc stan z uslugi przychodzi co chwile (dawniej kazdy stan odkladal wygaszanie)
         sc["idle_seconds"] = 3

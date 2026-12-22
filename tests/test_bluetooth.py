@@ -103,6 +103,26 @@ async def presence_test():
 
 
 # --- udawany BlueZ na prawdziwej szynie ----------------------------------------------------------------
+def prune_test():
+    """Staly nasluch: telefony z okolicy zmieniaja adres losowy, lista nie rosnie bez konca."""
+    class Sens:
+        cfg = {"ble:A4:C1:38:00:00:01": {"added": True}}
+
+        def added(self, _):
+            return list(self.cfg)
+    bt = B.Bluetooth({}, Sens())
+    bt._merge("/org/bluez/hci0/dev_A4_C1_38_00_00_01", {"RSSI": -60})
+    bt._merge("/org/bluez/hci0/dev_00_11_22_33_44_55", {"Paired": True, "Name": "Glosnik"})
+    for i in range(3000):
+        bt._merge(f"/org/bluez/hci0/dev_5A_00_00_00_{i // 256:02X}_{i % 256:02X}", {"RSSI": -80})
+    ok(len(bt.devices) <= B.KEEP_DEVICES + 1, ("lista urzadzen ograniczona", len(bt.devices)))
+    ok("A4:C1:38:00:00:01" in bt.devices and "00:11:22:33:44:55" in bt.devices, "dodany czujnik i sparowany glosnik zostaja")
+    ok(f"5A:00:00:00:{2999 // 256:02X}:{2999 % 256:02X}" in bt.devices, "ostatnio slyszane zostaja")
+
+
+prune_test()
+
+
 async def bus_test():
     exe = shutil.which("dbus-daemon")
     try:

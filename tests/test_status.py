@@ -98,6 +98,20 @@ async def main():
             h.stt.stats["last_error"] = "brak polaczenia"
             items = {i["id"]: i for i in h.state()["status"]["items"]}
             ok(items["voice"]["level"] == "warn" and "brak internetu" in items["voice"]["short"], items["voice"])
+            panel_demo.NET.update(internet=True)
+            await h.health.check()
+            # jeden zgubiony pakiet: druga proba po chwili, pasek nie miga na zolto
+            h.health.RETRY, real, tries = 0.01, h.health.connect, []
+
+            async def once(host, port, *a, **k):
+                tries.append(host)
+                if len(tries) == 1:
+                    raise OSError("zgubiony pakiet")
+                return await real(host, port, *a, **k)
+            h.health.connect = once
+            await h.health.check()
+            ok(h.health.state["internet"] == "ok" and len(tries) == 3, ("jedna nieudana proba nie zmienia stanu", h.health.state, tries))
+            h.health.connect = real
             # DNS nie dziala, a IP tak
             panel_demo.NET.update(internet=True, dns=False)
             await h.health.check()

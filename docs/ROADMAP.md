@@ -8,13 +8,13 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 
 **Testy:** wszystkie testy z `CLAUDE.md` przechodzą lokalnie (nowe: `test_lan`, `test_bluetooth`, `test_automations`, `test_home_ui`) — na udawanym sprzęcie.
 
-**Czeka na Piotra:** (1) aktualizacja z panelu; (2) ⚙ → Obecność w domu: telefon w Wi-Fi i/lub adres Bluetooth telefonu — bez tego powitanie nie ruszy; (3) ⚙ → Szukaj w domu, gdy pojawi się Shelly albo czujnik Bluetooth.
+**Czeka na Piotra:** (1) aktualizacja z panelu; (2) ⚙ → Obecność w domu: usunąć zapisany telefon (od 2026-12-19 niewidoczny pod starym adresem), w telefonie ustawić stały adres dla domowej sieci i wybrać go ponownie, i/lub dodać adres Bluetooth — bez tego powitanie nie ruszy; (3) ⚙ → Szukaj w domu, gdy pojawi się Shelly albo czujnik Bluetooth.
 
 **Nieprzetestowane na prawdziwym sprzęcie (2026-12-22):**
 
 - pytanie telefonu przez Bluetooth bez parowania (`bt_present`): czy konkretny telefon i zegarek odpowiadają, gdy ekran jest zgaszony;
-- skan BLE, czujniki BTHome/ATC i głośnik Bluetooth na karcie w Yoga 11e; adapter USB ASUS BT540 (RTL8761CU) zależy od wersji jądra — `hubctl diag`, sekcja „Bluetooth”;
-- prawdziwe Shelly, WLED, Tasmota, WiZ (formaty z dokumentacji producentów) i mDNS w domowej sieci;
+- skan BLE z panelu (przez `dbus-fast`; sama karta działa), czujniki BTHome/ATC i głośnik Bluetooth na karcie w Yoga 11e; adapter USB ASUS BT540 (RTL8761CU) zależy od wersji jądra — `hubctl diag`, sekcja „Bluetooth”;
+- prawdziwe Shelly, WLED, Tasmota, WiZ (formaty z dokumentacji producentów; w sieci nie ma żadnego);
 - wyszukiwanie wersji protokołu i czujniki Tuya na prawdziwych urządzeniach;
 - płynność nowych motywów i strony „Centrum” na Celeronie.
 
@@ -218,6 +218,17 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 - Złe zapytania do API dawały błąd 500 (56 przypadków) — teraz 400 z opisem. Shelly po zmianie adresu mogło zapisać błędny odczyt. Pytanie o prąd żarówki zwracało zero. Ikona słońca w nocy.
 - Panel: dotyk urządzenia, które nie odpowiada, nic nie mówił; przy wielu stronach zakładki były ucięte; formularze bez klawiatury ekranowej; możliwy wyścig przy starcie panelu; minutniki na telefonie nie odliczały; po czytaniu artykułu ekran mógł zgasnąć.
 - Dwa testy używały prawdziwego `/var/lib/domhub`.
+- Wiadomości: kanały RSS i strony artykułów pobierały się ucięte (tylko pierwszy kawałek odpowiedzi), stąd ok. 600 ostrzeżeń „zly XML” na dobę i brak wiadomości m.in. z CHIP, AntyWeb i Telepolis. Teraz pobierają się w całości (do 3 MB). Zauważone w logu na Chromebooku.
+
+**Poprawki po sprawdzeniu na prawdziwym Chromebooku (przez SSH, wersja `aa98013`)**
+
+- Obecność: telefon ze zmienionym adresem Wi-Fi był bez końca „dowodem”, że nikogo nie ma, więc ekran gasł przy domownikach, a „Witaj w domu” witałoby kogoś, kto nie wychodził. Teraz telefon niewidziany od ponad doby, mimo dotyku panelu albo rozmowy z Mochi, nie decyduje o obecności, a panel prosi o ponowne wybranie telefonu.
+- Obecność: moc komputera skacząca wokół progu przełączała „ktoś jest / nikogo” po kilkanaście razy dziennie. Urządzenie liczy się jeszcze 10 min po spadku poniżej progu.
+- Panel: animacje (Mochi, pogoda) działały pod wygaszaczem i przy zgaszonym ekranie; Chromium i Xorg brały wtedy razem ok. 50% rdzenia. Teraz stoją (na komputerze: 4,2% → 1,4% rdzenia przy tym samym układzie; na Chromebooku do zmierzenia po aktualizacji).
+- Pasek stanu: jeden zgubiony pakiet pokazywał „błąd DNS” na 30 s (kilka razy dziennie). Teraz druga próba po 3 s.
+- Bluetooth: przy stałym nasłuchu czujników lista urządzeń z okolicy rosła bez końca (adresy losowe). Teraz najwyżej 200.
+
+**Sprawdzone na prawdziwym sprzęcie:** wbudowana karta Bluetooth (Intel 8087:0a2a) działa i skanuje (`bluetoothctl`, 8 urządzeń w 15 s); „Szukaj w domu” (sam skaner, bez panelu): 12 urządzeń w 5 s, telewizor przez mDNS i router przez SSDP rozpoznane; czujnik obrotu z nauką działa.
 
 **Nowe**
 

@@ -1,7 +1,7 @@
 """Obecnosc w domu i zachowanie ekranu: presence.py (telefon w ARP, dotyk, urzadzenia, harmonogram),
 wylaczanie wyswietlacza (xset na atrapie), reakcja na wyjscie/powrot, API /api/presence, oraz wiadomosci:
 nowinki technologiczne domyslnie, przeniesienie starych ustawien, przeplatanie grup, filtr przykrych."""
-import asyncio, json, sys, time
+import asyncio, json, sys, tempfile, time
 from datetime import datetime
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
@@ -124,6 +124,50 @@ async def unit():
 
 
 asyncio.run(unit())
+
+
+async def stale_phone():
+    """Prawdziwy przypadek 2026-12-22: telefon zmienil adres Wi-Fi, a moc komputera skacze wokol progu."""
+    cfg = dict(presence.PRESENCE_DEFAULTS, phones=["Pixel|da:a1:19:00:00:01"], devices=["tuya:komp|123"])
+    power, f = {"tuya:komp": 140.0}, Path(tempfile.mkdtemp(prefix="domhub-pres-")) / "presence.json"
+    p = presence.Presence(cfg, neighbors=NB(), power_of=power.get, names=lambda u: "KOMPUTER", state_file=f)
+    t0, mac = p.boot, "da:a1:19:00:00:01"
+    hour = 3600
+    ok(p.evaluate(t0 + hour)["home"], "komputer dziala")
+    power["tuya:komp"] = 110.0
+    st = p.evaluate(t0 + hour + 60)
+    ok(st["home"] and st["reasons"] == ["KOMPUTER — praca przed chwilą"], ("spadek ponizej progu na chwile = dalej ktos jest", st))
+    ok(not p.evaluate(t0 + hour + 11 * 60)["home"], "po 10 min bez pracy komputera nikogo nie ma")
+    ok(p.left_at == t0 + hour, ("nieobecnosc liczona od ostatniego znaku, nie od konca zapasu", p.left_at - t0))
+    # dotyk po 5 h nie wystarczy (domownik bez telefonu), po ponad dobie to juz zly adres
+    p.touch(t0 + 5 * hour)
+    ok(not p.stale(mac) and not p.evaluate(t0 + 6 * hour)["home"], "5 h bez telefonu: telefon dalej jest dowodem")
+    p.touch(t0 + 25 * hour)
+    st = p.evaluate(t0 + 30 * hour)
+    ok(p.stale(mac) and st["home"] and st["stale"] == ["Pixel"] and st["away_reasons"] == [], ("zly adres telefonu to nie dowod nieobecnosci", st))
+    ok(p.phone_status()[0]["stale"] is True, "panel dostaje ostrzezenie przy telefonie")
+    # drugi, dzialajacy telefon dalej decyduje
+    cfg["phones"] = ["Pixel|" + mac, "Galaxy|a4:5e:60:12:34:56"]
+    p.seen["a4:5e:60:12:34:56"] = {"ts": t0 + 26 * hour, "ip": "192.168.1.21"}
+    st = p.evaluate(t0 + 30 * hour)
+    ok(not st["home"] and st["away_reasons"] == ["telefon Galaxy poza siecią"], ("liczy sie tylko telefon z dobrym adresem", st))
+    cfg["phones"] = ["Pixel|" + mac]
+    # telefon wraca (ten sam adres): znowu dowod; ostatnie widzenie przezywa restart
+    nb = NB()
+    nb.rows = [{"ip": "192.168.1.20", "mac": mac, "state": "REACHABLE"}]
+    p.nb, p.probe_wait, p.last_touch, p._stored = nb, 0.01, time.time(), 0.0       # zapis najwyzej raz na godzine
+    await p.probe()
+    ok(not p.stale(mac) and json.loads(f.read_text(encoding="utf-8"))["seen"].get(mac), "telefon widoczny: adres dobry i zapisany")
+    d = json.loads(f.read_text(encoding="utf-8"))
+    d["seen"][mac] = time.time() - 50 * hour
+    f.write_text(json.dumps(d), encoding="utf-8")
+    p2 = presence.Presence(cfg, neighbors=NB(), power_of=power.get, state_file=f)
+    ok(not p2.stale(mac), "po restarcie bez dotyku: nic nie wiadomo")
+    p2.touch()
+    ok(p2.stale(mac), "po restarcie i dotyku: od razu wiadomo, ze adres jest zly (bez czekania kolejnej doby)")
+
+
+asyncio.run(stale_phone())
 
 # --- wiadomosci: domyslne, przeniesienie ustawien, przeplatanie, filtr --------------------------
 d = news.merged_config(None)

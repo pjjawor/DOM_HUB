@@ -30,6 +30,7 @@ UUID_BTHOME, UUID_ENV = "0000fcd2-0000-1000-8000-00805f9b34fb", "0000181a-0000-1
 UUID_TUYA = ("0000fd50-0000-1000-8000-00805f9b34fb", "0000a201-0000-1000-8000-00805f9b34fb")
 UUID_MIBEACON = "0000fe95-0000-1000-8000-00805f9b34fb"
 AGENT_PATH = "/pl/domhub/agent"
+KEEP_DEVICES = 200         # przy stalym nasluchu telefony z okolicy co kwadrans maja nowy adres losowy: lista nie moze rosnac bez konca
 MAC_RE = re.compile(r"^[0-9A-F]{2}(:[0-9A-F]{2}){5}$")
 
 # BTHome v2: id -> (dlugosc, ze znakiem, mnoznik, miara DomHuba albo None = pomin)
@@ -290,10 +291,21 @@ class Bluetooth:
             d["rssi"] = int(v["RSSI"])
         if heard:
             d["seen"] = time.time()
+        if len(self.devices) > KEEP_DEVICES:
+            self._prune(mac)
         for uuid, val in (v.get("ServiceData") or {}).items():
             raw = bytes(getattr(val, "value", val))
             d["service"][uuid.lower()] = raw
             self._sensor(mac, d, uuid.lower(), raw)
+
+    def _prune(self, keep: str = ""):
+        """Zostaje polowa listy: ostatnio slyszane oraz sparowane, polaczone i dodane czujniki."""
+        def fixed(m, d):
+            return m == keep or d.get("paired") or d.get("connected") or bool(self.sensors and (self.sensors.cfg.get("ble:" + m) or {}).get("added"))
+        loose = sorted((m for m, d in self.devices.items() if not fixed(m, d)), key=lambda m: self.devices[m]["seen"])
+        for m in loose[:max(0, len(self.devices) - KEEP_DEVICES // 2)]:
+            self.devices.pop(m, None)
+            self._pids.pop(m, None)
 
     def _sensor(self, mac: str, d: dict, uuid: str, raw: bytes):
         vals = parse_bthome(raw) if uuid == UUID_BTHOME else parse_atc(raw) if uuid == UUID_ENV else None

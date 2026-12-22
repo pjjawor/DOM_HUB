@@ -58,6 +58,8 @@
   "Nikogo" tylko z dowodem (telefon niewidoczny away_minutes albo harmonogram) i bez sygnalu obecnosci. Hub.presence_loop co
   30 s -> presence_changed: away_off -> screen_sleep; powrot: arrive saver|panel|dark. Panel: presenceScreen() w onState.
   Atrapa tablicy ARP: panel_demo.FakeNeighbors (testy nie szturchaja prawdziwej sieci).
+  Telefon niewidziany > 24 h mimo dotyku/glosu (Presence.stale) = zly adres, nie dowod nieobecnosci (state.presence.stale ->
+  ostrzezenie w panelu). Urzadzenie ponad progiem liczy sie jeszcze DEVICE_HOLD (10 min) po spadku mocy.
 - panel2.js (laduje sie po panel.js, uzywa jego funkcji): nowe moduly (zegary w stylach i wskazowkowy, zegary swiata,
   kalendarz ze swietami PL, odliczanie, powietrze, prognoza godzinowa, slonce, ciekawostka, koszt pradu), przycisk
   lights_toggle (Zgas/Zapal w jednym miejscu; migratePanel zmienia stary domyslny przycisk), wybor modulow w kategoriach,
@@ -65,6 +67,7 @@
   ?view=simple|full, localStorage domhub.view).
 - Koszty w zl: Hub.cost_loop co 30 min pyta arkusz akcja "koszt" (bez zmian w Apps Script) o dzis/miesiac/poprzedni;
   prognoza = miesiac / ulamek miesiaca. Stan: state.costs.
+- Pobieranie z limitem w aiohttp: nie content.read(n) (oddaje tylko pierwszy kawalek), tylko iter_chunked az do limitu.
 - Wiadomosci: news.CATALOG (sprawdzone kanaly), w config.toml [news] sources = [id] i custom = ["Nazwa|URL"];
   domyslnie Poznan + technologie (news.DEFAULT_SOURCES). news.merged_config przenosi stara liste feeds i raz dopisuje
   TECH_DEFAULT do zapisanych sources (tech_added = true; zapis z panelu tez je ustawia). Grupy na zmiane (interleave),
@@ -148,7 +151,8 @@
 - Pasek stanu (app/status.py -> state.status, panel2.js renderStatusBar/openStatus; #sbar na dole, #mb-status na telefonie):
   pozycje net/dev/voice/listen/sheet/sys z level ok|warn|bad|off|busy, value (okno), short (pasek), detail, fix, go (ekran ustawien).
   Siec: app/health.py (trasa domyslna z /proc/net/route, Wi-Fi z /sys/class/net/X/wireless, sygnal /proc/net/wireless, SSID `iw`,
-  internet: TCP do generativelanguage.googleapis.com:443, zapasowo 1.1.1.1:443 -> ok|dns|down; co 30 s, POST /api/health/check).
+  internet: TCP do generativelanguage.googleapis.com:443, zapasowo 1.1.1.1:443 -> ok|dns|down; co 30 s, POST /api/health/check;
+  ze stanu ok schodzi dopiero po drugiej nieudanej probie, Health.RETRY 3 s).
   Zapasowy silnik glosu z powodem: status.engine_reason. Wyjatek w status.build nie psuje state (status = None).
   Testy: atrapy /sys i /proc w panel_demo.fake_net (NET), tests/test_status.py.
 - Obracanie ekranu (app/rotation.py, /var/lib/domhub/rotation.json, ⚙ -> Ekran -> Obracanie ekranu, hubctl rotate):
@@ -184,4 +188,4 @@
   restart w czasie nieobecnosci nie daje falszywego powitania. Prawdziwych godzin i adresow nie wpisuj do repo (publiczne).
 - panel3.js/panel3.css (laduja sie po panel2.js): nowe moduly, style wlacznikow (theme.sw, modul switches), motywy, tla (theme.bg), motyw
   nocny (theme.night), gotowe strony PAGE_TPL, migratePanel3 (panel.mig: jednorazowo strona "Centrum"). Akcje dotyku: ACT3.
-  Celeron: bez ciaglych animacji i duzych rozmyc. Pola tekstowe tylko w oknach (moduly przerysowuja sie co stan), z data-osk.
+  Celeron: bez ciaglych animacji i duzych rozmyc; pod wygaszaczem animacje stoja (coverSync: body.covered / body.screen-off). Pola tekstowe tylko w oknach (moduly przerysowuja sie co stan), z data-osk.

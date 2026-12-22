@@ -312,8 +312,13 @@ class News:
         async with self.session.get(url, headers=UA, timeout=ClientTimeout(total=20)) as r:
             if r.status != 200:
                 raise RuntimeError(f"HTTP {r.status}")
-            data = await r.content.read(limit)
-            return data.decode(r.charset or "utf-8", "replace")
+            # content.read(n) oddaje tylko to, co juz doszlo (czesto pierwszy kawalek) - czytamy do konca albo do limitu
+            data = bytearray()
+            async for part in r.content.iter_chunked(65536):
+                data += part
+                if len(data) >= limit:
+                    break
+            return bytes(data[:limit]).decode(r.charset or "utf-8", "replace")
 
     async def refresh(self) -> list[dict]:
         items = []

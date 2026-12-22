@@ -1969,6 +1969,14 @@ function saverMode() {
 /* Obecnosc w domu (usluga: presence.py): "poza domem" tylko, gdy wykrywanie jest ustawione. */
 function isAway() { const p = S.state && S.state.presence; return !!(p && p.configured && p.home === false); }
 /* Wygaszacz -> po saver_minutes ekran calkowicie wylaczony (usluga: podswietlenie 0 + DPMS off). */
+/* Zasloniety panel nie moze pracowac w tle: animacje pod wygaszaczem stoja, przy zgaszonym ekranie stoi wszystko
+   (Chromebook, 2026-12-22: przy zgaszonym ekranie Chromium i X bralo razem ok. pol rdzenia). */
+function coverSync() {
+  const c = $('saver').classList, show = c.contains('show');
+  document.body.classList.toggle('covered', show);
+  document.body.classList.toggle('screen-off', show && c.contains('dark'));
+}
+new MutationObserver(coverSync).observe($('saver'), {attributes: true, attributeFilter: ['class']});
 function goDark() {
   if (S.reader || S.edit) return;
   clearInterval(S.saverTimer); clearTimeout(S.saverOffTimer); clearTimeout(S.idleTimer);

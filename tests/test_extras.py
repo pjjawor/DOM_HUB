@@ -10,7 +10,7 @@ import panel_demo  # noqa: E402
 import hub  # noqa: E402
 import news  # noqa: E402
 import tomllib  # noqa: E402
-from aiohttp import ClientSession  # noqa: E402
+from aiohttp import ClientSession, web  # noqa: E402
 
 N = 0
 
@@ -125,6 +125,32 @@ async def main():
             async with s.post(api + "/api/news/test", json={"url": url}) as r:
                 t = await r.json()
             ok(t["ok"] is good and (not good or (t["count"] == 2 and t["first"] == "Pierwsza")), (url, t))
+
+        # --- kanal przychodzi z sieci w kawalkach: pobrany w calosci, a nie tylko pierwszy kawalek ---------
+        async def chunked(request):
+            resp = web.StreamResponse(headers={"Content-Type": "application/rss+xml; charset=utf-8"})
+            await resp.prepare(request)
+            await resp.write("<rss><channel>".encode())
+            for i in range(5):
+                await asyncio.sleep(0.05)
+                await resp.write(f"<item><title>Część {i}</title><link>https://k/{i}</link></item>".encode())
+            await resp.write("</channel></rss>".encode())
+            return resp
+        rss_app = web.Application()
+        rss_app.router.add_get("/rss", chunked)
+        srv = web.AppRunner(rss_app)
+        await srv.setup()
+        site = web.TCPSite(srv, "127.0.0.1", 0)
+        await site.start()
+        rss_url = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}/rss"
+        try:
+            n = news.News({})
+            n.session = s
+            got = news.parse_feed(await n._get(rss_url), "kawalki")
+            ok([i["title"] for i in got] == [f"Część {i}" for i in range(5)], ("kanal w kawalkach pobrany w calosci", got))
+            ok(await n._get(rss_url, limit=20) == "<rss><channel><item>", "limit rozmiaru (w bajtach) dalej dziala")
+        finally:
+            await srv.cleanup()
 
         # --- jeden czesto piszacy kanal nie zagluszy innych ---------------------------------------
         many = "".join(f"<item><title>Duzo {i}</title><link>https://d/{i}</link><pubDate>Sun, 13 Dec 2026 {10 + i // 60:02d}:{i % 60:02d}:00 +0100</pubDate></item>" for i in range(40))

@@ -392,6 +392,8 @@ body[data-theme="terminal"] .mod-body { font-size: 1.12em; }
   font-family: var(--font); }
 .saver.show { display: flex; }
 .saver.dark { background: #000; }
+body.covered .stage *, body.covered .stage *::before, body.covered .stage *::after,
+body.covered .sbar *, body.covered .bar *, body.screen-off *, body.screen-off *::before, body.screen-off *::after { animation-play-state: paused !important; }
 .saver.blank > * { visibility: hidden; }   /* ekran wylaczony: nic do rysowania */
 .saver .sv-left { width: 38%; display: flex; flex-direction: column; justify-content: center; }
 .saver .sv-clock { font-size: 128px; font-weight: 200; letter-spacing: -.04em; line-height: .9; color: #d7dde7; }

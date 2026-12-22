@@ -15,6 +15,10 @@ Bez dodatkowego sprzetu i bez uprawnien roota. Sygnaly:
   zostawiony w domu nigdy nie znaczy, ze ktos jest.
 Kto i kiedy wrocil (jak dlugo go nie bylo, z ktorego okna) trafia do automatyzacji: presence.last_away.
 
+Telefon, ktorego nie widac od ponad doby, choc ktos w tym czasie dotykal panelu albo mowil do Mochi, nie jest juz dowodem
+nieobecnosci (zwykle zmienil prywatny adres Wi-Fi) - panel prosi o ponowne wybranie telefonu. Urzadzenie ponad progiem W
+liczy sie jeszcze DEVICE_HOLD s po spadku mocy (komputer skacze wokol progu).
+
 Zasada: "poza domem" wymaga dowodu nieobecnosci (telefon zniknal z sieci albo trwa harmonogram) i braku
 jakiegokolwiek sygnalu obecnosci. Bez skonfigurowanego telefonu ani harmonogramu wykrywanie jest wylaczone
 i ekran zachowuje sie jak dotad.
@@ -48,6 +52,8 @@ PRESENCE_DEFAULTS = {
     "watch_hours": 3,
     "probe_seconds": 30,
 }
+STALE_PHONE = 24 * 3600     # s: tyle bez telefonu, a ktos dotykal panelu = zly adres telefonu, a nie nieobecnosc
+DEVICE_HOLD = 10 * 60       # s: urzadzenie, ktore przed chwila pobieralo ponad prog, dalej znaczy "ktos jest"
 MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 SCHED_RE = re.compile(r"^\s*([1-7](?:\s*[-,]\s*[1-7])*)\s+([01]\d|2[0-3]):([0-5]\d)\s*-\s*([01]\d|2[0-3]):([0-5]\d)\s*$")
 DAY_NAMES = ["pn", "wt", "śr", "cz", "pt", "sb", "nd"]
@@ -230,8 +236,12 @@ class Presence:
         self.names = names
         self.motion = motion              # -> [nazwy czujnikow, ktore teraz widza czlowieka]
         self.started = time.time()
+        self.boot = self.started          # started bywa 0 po odtworzeniu nieobecnosci, boot zawsze = start uslugi
         self.last_touch = 0.0
         self.seen: dict[str, dict] = {}   # mac -> {ts, ip}
+        self.known: dict[str, float] = {}    # mac -> kiedy ostatnio widziany (przezywa restart; tylko do oceny "zly adres")
+        self.power_seen: dict[str, float] = {}   # id urzadzenia -> kiedy ostatnio pobieralo ponad prog
+        self._stored = 0.0
         self.last_sweep = 0.0
         self.state: dict = {"configured": False, "home": True, "since": int(self.started), "reasons": []}
         self.changed_at = self.started
@@ -253,6 +263,8 @@ class Presence:
             d = json.loads(self.state_file.read_text(encoding="utf-8")) if self.state_file else {}
         except (OSError, ValueError):
             return
+        if isinstance(d, dict) and isinstance(d.get("seen"), dict):
+            self.known = {str(k): float(v) for k, v in d["seen"].items() if isinstance(v, (int, float))}
         if isinstance(d, dict) and d.get("home") is False and time.time() - float(d.get("saved") or 0) < 14 * 86400:
             self.started = 0.0
             self.left_at, self.window = float(d.get("left_at") or 0), str(d.get("window") or "")
@@ -262,10 +274,13 @@ class Presence:
     def _store(self):
         if not self.state_file:
             return
+        self._stored = time.time()
+        macs = {p["mac"] for p in self.phones() + self.bt_phones()}
         try:
             self.state_file.parent.mkdir(parents=True, exist_ok=True)
             self.state_file.write_text(json.dumps({"home": self.state.get("home"), "left_at": self.left_at, "window": self.window,
-                                                   "since": self.changed_at, "saved": time.time()}), encoding="utf-8")
+                                                   "since": self.changed_at, "saved": time.time(),
+                                                   "seen": {m: round(t) for m, t in self.known.items() if m in macs}}), encoding="utf-8")
         except OSError as exc:
             log.warning("Obecnosc: nie zapisano stanu (%s)", exc)
 
@@ -287,6 +302,18 @@ class Presence:
 
     def touch(self, ts: float | None = None):
         self.last_touch = ts or time.time()
+
+    def _saw(self, mac: str, ts: float):
+        """Telefon odpowiedzial; na dysk najwyzej raz na godzine."""
+        self.known[mac] = ts
+        if ts - self._stored > 3600:
+            self._store()
+
+    def stale(self, mac: str) -> bool:
+        """Telefonu nie widac od ponad doby, a ktos byl przy panelu: to zly adres telefonu, nie dowod nieobecnosci."""
+        last = max((self.seen.get(mac) or {}).get("ts") or 0.0, (self.bt_seen.get(mac) or {}).get("ts") or 0.0,
+                   self.known.get(mac) or self.boot)
+        return self.last_touch - last > STALE_PHONE
 
     # --- telefony ----------------------------------------------------------------------------
     async def probe(self, wait: float | None = None) -> dict:
@@ -310,6 +337,7 @@ class Presence:
         for r in table:
             if r["mac"] in phones and r["state"] in ("REACHABLE", "PERMANENT", "NOARP"):
                 self.seen[r["mac"]] = {"ts": time.time(), "ip": r["ip"]}
+                self._saw(r["mac"], time.time())
         return {m: self.seen.get(m) for m in phones}
 
     async def probe_bt(self, force: bool = False):
@@ -334,6 +362,8 @@ class Presence:
                     if role == "watch" and s["ts"] and t - s["ts"] >= hours * 3600:
                         self.watch_back = t
                     s["ts"] = t
+                    if role == "phone":
+                        self._saw(p["mac"], t)
                 s.update(res=res, at=t)
 
     def bt_status(self) -> list[dict]:
@@ -343,6 +373,7 @@ class Presence:
             for p in items:
                 s = self.bt_seen.get(p["mac"]) or {}
                 out.append(dict(p, role=role, last=int(s.get("ts") or 0), result=s.get("res") or "", checked=int(s.get("at") or 0),
+                                stale=role == "phone" and self.stale(p["mac"]),
                                 here=bool(s.get("ts")) and time.time() - s["ts"] < away))
         return out
 
@@ -351,8 +382,8 @@ class Presence:
         out = []
         for p in self.phones():
             s = self.seen.get(p["mac"])
-            last = s["ts"] if s else 0
-            out.append(dict(p, ip=s["ip"] if s else "", last=int(last), random=is_random_mac(p["mac"]),
+            last = s["ts"] if s else self.known.get(p["mac"], 0)
+            out.append(dict(p, ip=s["ip"] if s else "", last=int(last), random=is_random_mac(p["mac"]), stale=self.stale(p["mac"]),
                             here=bool(s) and time.time() - last < away))
         return out
 
@@ -360,7 +391,7 @@ class Presence:
     def evaluate(self, now: float | None = None) -> dict:
         now = now or time.time()
         if not self.configured():
-            st = {"configured": False, "home": True, "reasons": [], "away_reasons": []}
+            st = {"configured": False, "home": True, "reasons": [], "away_reasons": [], "stale": []}
         else:
             home, away, sign = [], [], 0.0
             touch_s = max(1, int(self.cfg.get("touch_minutes", 30))) * 60
@@ -369,13 +400,15 @@ class Presence:
             sign = max(sign, self.last_touch)
             away_s = max(1, int(self.cfg.get("away_minutes", 15))) * 60
             phones = self.phones()
-            gone, unknown = [], 0
+            gone, unknown, stale = [], 0, []
             for p in self.bt_phones():
                 s = self.bt_seen.get(p["mac"]) or {}
                 last = s.get("ts") or self.started
                 sign = max(sign, s.get("ts") or 0.0)
                 if s.get("res") == "error" and now - last >= away_s:
                     unknown += 1                        # Bluetooth nie dziala: to nie jest dowod nieobecnosci
+                elif now - last >= away_s and self.stale(p["mac"]):
+                    stale.append(p["name"] + " (Bluetooth)")
                 elif now - last < away_s:
                     home.append(f"{p['name']} w zasięgu Bluetooth" + (" " + _ago(now - s["ts"]) if s.get("ts") else " (sprawdzam)"))
                 else:
@@ -386,9 +419,11 @@ class Presence:
                 sign = max(sign, s["ts"] if s else 0.0)
                 if now - last < away_s:
                     home.append(f"telefon {p['name']} w sieci" + (" " + _ago(now - s["ts"]) if s else " (sprawdzam)"))
+                elif self.stale(p["mac"]):
+                    stale.append(p["name"])
                 else:
                     gone.append(p["name"])
-            if gone and not unknown and len(gone) == len(phones) + len(self.bt_phones()):
+            if gone and not unknown and len(gone) + len(stale) == len(phones) + len(self.bt_phones()):
                 away.append(("telefon " if len(gone) == 1 else "telefony ") + ", ".join(gone) + (" poza siecią" if phones else " poza zasięgiem"))
             if self.watch_back and now - self.watch_back < 20 * 60:
                 home.append("zegarek wrócił do domu " + _ago(now - self.watch_back))
@@ -396,8 +431,11 @@ class Presence:
             for d in parse_devices(self.cfg.get("devices")):
                 w = self.power_of(d["id"])
                 if w is not None and w > d["watts"]:
-                    sign = now
+                    sign = self.power_seen[d["id"]] = now
                     home.append(f"{self.names(d['id'])} pobiera {round(w)} W")
+                elif now - self.power_seen.get(d["id"], 0.0) < DEVICE_HOLD:
+                    sign = max(sign, self.power_seen[d["id"]])
+                    home.append(f"{self.names(d['id'])} — praca {_ago(now - self.power_seen[d['id']])}")
             seen = self.motion() if self.cfg.get("motion", True) else []
             if seen:
                 sign = now
@@ -412,7 +450,7 @@ class Presence:
                 away.append("harmonogram " + (rule.get("name") or schedule_text(rule)))
             if sign:
                 self.last_sign = max(self.last_sign, min(sign, now))
-            st = {"configured": True, "home": bool(home) or not away, "reasons": home, "away_reasons": away}
+            st = {"configured": True, "home": bool(home) or not away, "reasons": home, "away_reasons": away, "stale": stale}
         flipped = st["home"] != self.state.get("home")
         if st["configured"]:
             rule = in_schedule(datetime.fromtimestamp(now), self.schedule())

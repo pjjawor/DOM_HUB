@@ -300,8 +300,8 @@ def test_voice():
 
 
 async def main():
-    h, runner, d = await panel_demo.start(18691, days=16)
-    api = "http://127.0.0.1:18691"
+    h, runner, d = await panel_demo.start(18793, days=16)
+    api = "http://127.0.0.1:18793"
     try:
         ok(h.battery.armed is False, "test nie steruje prawdziwa bateria")
         fake_power(d / "power_supply", 100, 1)
@@ -412,8 +412,27 @@ async def main():
             ok(x["drive"] == "ok" and not any(i["id"].startswith("backup:") for i in h.attention.items), x)
             st, x = await call("POST", "/api/backup/restore", {"source": "drive", "check": True})
             ok(x["ok"] and x["what"], x)
+            # restart uslugi: otwarty panel nie wstrzymuje zamykania (systemd zabijal usluge po 20 s, zanim zapisala dane)
+            ws = await s.ws_connect(api + "/ws")
+            reader = asyncio.create_task(ws.receive())
+            await asyncio.sleep(0.2)
+            done = []
+            stop = h.energy.stop
+
+            async def energy_stop():
+                await stop()
+                done.append("energia")
+            h.energy.stop = energy_stop
+            h.battery.release = lambda: done.append("bateria")
+            t0 = time.monotonic()
+            await runner.cleanup()
+            ok(time.monotonic() - t0 < 6 and done == ["bateria", "energia"], ("zamykanie z otwartym panelem", time.monotonic() - t0, done))
+            reader.cancel()
+            await ws.close()
+            runner = None
     finally:
-        await runner.cleanup()
+        if runner:
+            await runner.cleanup()
 
 
 for t in (test_battery, test_perms_script, test_imgw, test_report, test_attention, test_backup, test_voice):

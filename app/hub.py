@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 import tomllib
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -1001,6 +1002,7 @@ class Hub(home.HomeMixin, care.CareMixin):
         self._wake_claim = ("", 0.0)           # kto ostatnio uslyszal slowo budzace (dom / telefon)
         self._wake_claim_lock = threading.Lock()
         self.ws: set[web.WebSocketResponse] = set()
+        self.ws_open: weakref.WeakSet = weakref.WeakSet()      # wszystkie polaczenia (panel i nasluch telefonu) - do zamkniecia
         self.voice = {"state": "off", "heard": "", "said": "", "error": ""}
         self.history: list[dict] = []
         self.session: ClientSession | None = None
@@ -2629,6 +2631,16 @@ class Hub(home.HomeMixin, care.CareMixin):
             await asyncio.sleep(1.5)       # chwila na zaladowanie modelu i raport slow budzacych
         return await self.voice_info()
 
+    async def on_shutdown(self, app):
+        """Zamyka polaczenia paneli i telefonow. Bez tego aiohttp czekal na nie dluzej niz TimeoutStopSec (20 s) i systemd zabijal
+        usluge, zanim on_cleanup cokolwiek zapisal (tak bylo przy prawie kazdym restarcie do 2026-12-23)."""
+        async def bye(ws):
+            try:
+                await asyncio.wait_for(ws.close(code=1001, message=b"restart"), 2)
+            except Exception:  # noqa: BLE001  (martwe polaczenie telefonu)
+                pass
+        await asyncio.gather(*(bye(ws) for ws in list(self.ws_open)))
+
     async def on_cleanup(self, app):
         for t in app["tasks"]:
             t.cancel()
@@ -2678,6 +2690,7 @@ def make_app(hub: Hub) -> web.Application:
 
     app = web.Application(middlewares=([rem.middleware()] if rem else []) + [safe_api])
     app.on_startup.append(hub.on_startup)
+    app.on_shutdown.append(hub.on_shutdown)
     app.on_cleanup.append(hub.on_cleanup)
     r = web.RouteTableDef()
 
@@ -2747,6 +2760,7 @@ def make_app(hub: Hub) -> web.Application:
     @r.get("/ws")
     async def ws_handler(request):
         ws = web.WebSocketResponse(heartbeat=30)
+        hub.ws_open.add(ws)
         await ws.prepare(request)
         hub.ws.add(ws)
         kiosk = not (rem and rem.is_remote(request)) and remote.Remote.client_ip(request) in ("127.0.0.1", "::1")
@@ -2906,6 +2920,7 @@ def make_app(hub: Hub) -> web.Application:
         live_done {q, a} (koniec odpowiedzi), live_end (sesja zamknieta).
         Od telefonu (tekst): {"op": "pause" | "resume" | "listen", "seconds": 8}."""
         ws = web.WebSocketResponse(heartbeat=30, max_msg_size=1 << 16)
+        hub.ws_open.add(ws)
         await ws.prepare(request)
         if len(hub.phone_wakes) >= 3:
             await ws.send_json({"ev": "error", "error": "Nasłuchuje już 3 telefony – to najwięcej naraz."})
@@ -3680,7 +3695,7 @@ def main():
 async def serve(hub: Hub):
     """Port lokalny (kiosk, bez hasla) i - gdy [remote] enabled - osobny port zdalny z logowaniem."""
     cfg = hub.cfg
-    runner = web.AppRunner(make_app(hub), access_log=None)
+    runner = web.AppRunner(make_app(hub), access_log=None, shutdown_timeout=5)
     await runner.setup()
     await web.TCPSite(runner, cfg["general"]["bind"], cfg["general"]["port"]).start()
     log.info("Panel: http://%s:%s", cfg["general"]["bind"], cfg["general"]["port"])

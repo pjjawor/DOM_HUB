@@ -18,7 +18,11 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 
 **Czeka na Piotra:** (1) aktualizacja DomHuba; (2) kopia na Dysku: w arkuszu „DomHub - klucze” wkleić nowy `sheets/klucze.gs` i wdrożyć nową wersję (instrukcja w ⚙ → Kopia ustawień); (3) punkty z 2026-12-22 niżej.
 
-**Nieprzetestowane na prawdziwym sprzęcie:** wstrzymywanie ładowania i schodzenie do 80% na Yoga 11e (`charge_behaviour` jest w jądrze, zapis jeszcze nie był próbowany); prawdziwy brak prądu; zapis kopii na prawdziwym Dysku.
+**Sprawdzone na Chromebooku po aktualizacji do `81010bb` (2026-12-23):** jądro przyjmuje przełączenie na pracę z baterii, a ładowarka przy tym nie „znika”; raport za 14–20 grudnia powstał z prawdziwych pomiarów i z kwotami z arkusza; kopia zapisała się na Chromebooku bez haseł, a stary skrypt na Dysku został rozpoznany; IMGW odpowiada; 22 okna ustawień i 4 strony otwierają się bez błędów.
+
+**Naprawione przy okazji:** usługa przy zamykaniu czekała na otwarte panele dłużej niż 20 s, więc system ją zabijał, zanim zapisała dane (prawie każdy restart od 15 grudnia). Teraz najpierw zamyka połączenia (`Hub.on_shutdown`).
+
+**Nieprzetestowane na prawdziwym sprzęcie:** zatrzymanie baterii przy 80% i doładowanie od 75%; prawdziwy brak prądu; zapis kopii na prawdziwym Dysku; prawdziwe ostrzeżenie dla Poznania.
 
 ## Poprzedni stan (2026-12-22)
 

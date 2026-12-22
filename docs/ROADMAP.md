@@ -8,7 +8,7 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 
 **Testy:** wszystkie testy z `CLAUDE.md` przechodzą lokalnie (nowe: `test_lan`, `test_bluetooth`, `test_automations`, `test_home_ui`) — na udawanym sprzęcie.
 
-**Czeka na Piotra:** (1) aktualizacja z panelu; (2) ⚙ → Obecność w domu: Wi-Fi w telefonie musi być włączone (od 2026-12-19 do 22 było wyłączone; po włączeniu telefon widoczny od razu) i/lub dodać adres Bluetooth telefonu, który działa także bez Wi-Fi; (3) ⚙ → Szukaj w domu, gdy pojawi się Shelly albo czujnik Bluetooth.
+**Czeka na Piotra:** (1) aktualizacja z panelu (doinstaluje `dbus-fast`); (2) ⚙ → Obecność w domu: Wi-Fi w telefonie musi być włączone (od 2026-12-19 do 22 było wyłączone; po włączeniu telefon widoczny od razu) i/lub dodać adres Bluetooth telefonu, który działa także bez Wi-Fi; (3) ⚙ → Szukaj w domu, gdy pojawi się Shelly albo czujnik Bluetooth.
 
 **Nieprzetestowane na prawdziwym sprzęcie (2026-12-22):**
 
@@ -228,6 +228,9 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 - Pasek stanu: jeden zgubiony pakiet pokazywał „błąd DNS” na 30 s (kilka razy dziennie). Teraz druga próba po 3 s.
 - Bluetooth: przy stałym nasłuchu czujników lista urządzeń z okolicy rosła bez końca (adresy losowe). Teraz najwyżej 200.
 - Aktualizacja z panelu: testy zostawiały katalogi w `/tmp`, czyli w pamięci RAM (170 sztuk, 59 MB). Teraz mają własny katalog, usuwany po testach, także nieudanych.
+- Instalator: przy wolnym internecie `dbus-fast` się nie zainstalował (pip próbował raz), więc po aktualizacji do `3463c0e` skan i czujniki Bluetooth nie działały. Teraz trzy próby z dłuższym limitem, a panel podaje czytelny powód.
+
+**Zmierzone po aktualizacji do `3463c0e`:** zgaszony ekran: Chromium i Xorg ok. 13% rdzenia (było 50–58%); usługa bez nasłuchu mikrofonu ok. 3% (było 16%); wiadomości bez błędów; „Szukaj w domu” z panelu: 13 adresów.
 
 **Sprawdzone na prawdziwym sprzęcie:** wbudowana karta Bluetooth (Intel 8087:0a2a) działa i skanuje (`bluetoothctl`, 8 urządzeń w 15 s); „Szukaj w domu” (sam skaner, bez panelu): 12 urządzeń w 5 s, telewizor przez mDNS i router przez SSDP rozpoznane; czujnik obrotu z nauką działa.
 

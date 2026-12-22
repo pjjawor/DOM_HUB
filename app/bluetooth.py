@@ -214,7 +214,7 @@ class Bluetooth:
             from dbus_fast import BusType, Message
             from dbus_fast.aio import MessageBus
         except ImportError:
-            self.problem = "brak biblioteki dbus-fast (zaktualizuj DomHub: hubctl update)"
+            self.problem = "brak biblioteki dbus-fast (instalacja jej nie pobrała — sprawdź internet i uruchom przez SSH: hubctl update)"
             return False
         try:
             bus = MessageBus(bus_address=self.bus_address) if self.bus_address else MessageBus(bus_type=BusType.SYSTEM)
@@ -337,7 +337,6 @@ class Bluetooth:
 
     async def apply(self):
         """Dopasowuje skanowanie do potrzeb; wolane co kilka sekund i po zmianach."""
-        from dbus_fast import Variant
         async with self._lock:
             w = self.want()
             if w == self.discovering and (not w or (self.bus and self.bus.connected)):
@@ -351,6 +350,7 @@ class Bluetooth:
                     pass
                 self.discovering = ""
             if w:
+                from dbus_fast import Variant        # dopiero po connect(): bez biblioteki ma byc czytelny powod, nie wyjatek
                 filt = {"Transport": Variant("s", w), "DuplicateData": Variant("b", True)}
                 try:
                     await self.call(self.adapter, ADAPTER_IF, "SetDiscoveryFilter", "a{sv}", [filt])

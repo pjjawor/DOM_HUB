@@ -123,6 +123,26 @@ def prune_test():
 prune_test()
 
 
+async def no_library_test():
+    """Instalacja bez dbus-fast (wolny internet, 2026-12-22): panel dostaje czytelny powod zamiast bledu importu."""
+    old = {k: sys.modules.pop(k) for k in list(sys.modules) if k.split(".")[0] == "dbus_fast"}
+    sys.modules["dbus_fast"] = None
+    try:
+        bt = B.Bluetooth({})
+        try:
+            await bt.scan(0.01)
+            ok(False, "skan bez biblioteki powinien zglosic problem")
+        except B.BluetoothError as exc:
+            ok("dbus-fast" in str(exc) and "hubctl update" in str(exc), ("czytelny powod", exc))
+        ok(not bt.status()["powered"] and "dbus-fast" in bt.status()["problem"], bt.status())
+    finally:
+        del sys.modules["dbus_fast"]
+        sys.modules.update(old)
+
+
+asyncio.run(no_library_test())
+
+
 async def bus_test():
     exe = shutil.which("dbus-daemon")
     try:

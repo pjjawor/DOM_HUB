@@ -63,18 +63,27 @@ install -d /etc/chromium/policies/managed
 install -m 644 "$SRC/kiosk/chromium-policy.json" /etc/chromium/policies/managed/domhub.json
 install -m 755 "$SRC/hubctl" /usr/local/bin/hubctl
 [ -x /opt/domhub/venv/bin/python ] || python3 -m venv /opt/domhub/venv
-/opt/domhub/venv/bin/pip install --quiet --upgrade pip
-/opt/domhub/venv/bin/pip install --quiet aiohttp "tinytuya>=1.17" \
+# Wolny internet (2026-12-22: 40 KB/s): pip po przerwanym pobieraniu listy wersji mowi "from versions: none" i konczy.
+pip_get() {
+  local i
+  for i in 1 2 3; do
+    /opt/domhub/venv/bin/pip install --quiet --timeout 60 --retries 5 "$@" && return 0
+    [ "$i" = 3 ] || { echo "pip: proba $i nieudana ($*), ponawiam"; sleep 5; }
+  done
+  return 1
+}
+pip_get --upgrade pip
+pip_get aiohttp "tinytuya>=1.17" \
   || die "Nie udalo sie zainstalowac bibliotek Pythona (brak internetu?)"
-/opt/domhub/venv/bin/pip install --quiet zeroconf \
+pip_get zeroconf \
   || warn "Nie zainstalowano zeroconf - gniazdka Shelly trzeba bedzie wpisac recznie ([energy.shelly] hosts)"
-/opt/domhub/venv/bin/pip install --quiet "dbus-fast>=2.24" \
+pip_get "dbus-fast>=2.24" \
   || warn "Nie zainstalowano dbus-fast - bez czujnikow i glosnika Bluetooth (obecnosc telefonu dziala)"
-/opt/domhub/venv/bin/pip install --quiet vosk sounddevice \
+pip_get vosk sounddevice \
   || warn "Nie zainstalowano bibliotek glosu (vosk/sounddevice) - panel zadziala bez glosu"
-/opt/domhub/venv/bin/pip install --quiet piper-tts \
+pip_get piper-tts \
   || warn "Nie zainstalowano Piper - mowa pojdzie przez espeak-ng"
-/opt/domhub/venv/bin/pip install --quiet trafilatura \
+pip_get trafilatura \
   || warn "Nie zainstalowano trafilatura - czytnik artykulow uzyje prostszego parsera"
 
 # --------------------------------------------------------------------------

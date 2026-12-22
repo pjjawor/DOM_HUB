@@ -25,6 +25,8 @@
   -> opcjonalnie Claude API albo Gemini (darmowy limit) z tymi samymi narzedziami (assistant.TOOLS).
   Gemini: tresc modelu (thoughtSignature) wraca bez zmian, functionResponse z id wywolania. Klucze tylko w config.toml
   (hubctl assistant-key / hubctl gemini-key).
+- intents.question: pytanie o stan ("czy X jest wlaczony") -> kind "state"/"status", zdania o przelaczaniu, ktore nie sa poleceniem -> model.
+  Obecnosc ("czy ktos jest w domu") -> kind "presence" -> HomeMixin.presence_text (tez w llm_context).
 - Glos: slowa budzace w wake.py (Mochi -> polskie warianty ze slownika Vosk, fraza z brakujacym slowem nie wchodzi do
   gramatyki); mikrofon/glosnik w audio.py ("auto" = USB, gdy podlaczony; glosnik przez wpctl set-default).
 - Nowe urzadzenia Tuya: tuya_cloud.py - sejf (scrypt + AES-GCM) z Access ID/Secret, haslo wpisywane przy kazdym

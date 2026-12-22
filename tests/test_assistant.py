@@ -54,6 +54,19 @@ ok(P("ile w tym miesiącu kosztowała mnie lodówka") == {"kind": "energy", "met
 ok(P("ile pieniędzy zabrał mi piekarnik w tym tygodniu")["period"] == "week", "piekarnik w tygodniu")
 ok(P("ile prądu zużyłem dzisiaj") == {"kind": "energy", "metric": "kwh", "period": "today", "targets": []}, "kwh dzis")
 ok(P("ile teraz pobiera komputer")["metric"] == "power", "moc teraz")
+# pytania i opowiadanie o stanie to nie polecenia (2026-12-22: "czy komputer jest wylaczony" wylaczalo komputer)
+for t, tg in [("czy komputer jest wyłączony", ["kom"]), ("czy lodówka jest włączona", ["lod"]), ("czy światło jest zapalone", ["led"]),
+              ("czy wyłączyłem piekarnik", ["pie"]), ("czy zgasiłam światło", ["led"])]:
+    ok(P(t) == {"kind": "state", "targets": tg}, ("pytanie o stan nic nie przelacza", t, P(t)))
+for t in ("zapomniałem wyłączyć piekarnik", "komputer jest włączony", "wyłączyłem już piekarnik", "kto wyłączył lodówkę", "jak włączyć piekarnik",
+          "czy mam wyłączyć lodówkę", "czy warto wyłączać lodówkę na noc", "przypomnij mi żeby wyłączyć piekarnik", "czy telewizor jest włączony"):
+    ok(P(t)["kind"] == "unknown", ("to nie jest polecenie", t, P(t)))
+ok(P("co jest wyłączone") == {"kind": "status", "on": False} and P("czy wszystko jest wyłączone")["kind"] == P("co jest włączone")["kind"] == "status", "stan calego domu")
+for t, on in [("czy możesz wyłączyć komputer", False), ("wyłącz komputer", False), ("czy mogłabyś włączyć komputer", True), ("za 10 minut wyłącz komputer", False)]:
+    ok(P(t)["kind"] == "lights" and P(t)["targets"] == ["kom"] and P(t)["on"] is on, ("polecenie dziala dalej", t, P(t)))
+for t in ("czy ktoś jest w domu", "czy jestem w domu", "od kiedy nikogo nie ma", "czy dom jest pusty", "kiedy ktoś był ostatnio w domu"):
+    ok(P(t) == {"kind": "presence"}, ("pytanie o obecnosc", t, P(t)))
+ok(P("czy w domu jest ciepło")["kind"] == "unknown" and P("jestem w domu")["kind"] == "unknown", "to nie sa pytania o obecnosc")
 ok(P("ile zapłacę za prąd w zeszłym miesiącu")["period"] == "last_month", "zeszly miesiac")
 ok(P("włącz tryb film")["color"] == "#3a4dff" and P("ustaw ciepłe światło na 40 procent")["brightness"] == 40, "tryby i barwa")
 ok(P("ustaw minutnik na 10 minut") == {"kind": "timer", "seconds": 600} and P("minutnik pół godziny")["seconds"] == 1800, "minutnik")

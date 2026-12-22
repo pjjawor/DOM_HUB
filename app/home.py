@@ -171,6 +171,19 @@ class HomeMixin:
     def is_home(self) -> bool:
         return bool(self.presence.state.get("home", True))
 
+    def presence_text(self) -> str:
+        """Odpowiedz na "czy ktos jest w domu" (Mochi, kontekst modelu): to, co wie presence.py, bez zgadywania."""
+        st = self.presence.state
+        if not st.get("configured"):
+            return "Nie wiem, czy ktoś jest w domu, bo wykrywanie obecności nie jest ustawione."
+        if st.get("home", True):
+            why = st.get("reasons") or []
+            return f"Ktoś jest w domu: {why[0]}." if why else "Zakładam, że ktoś jest w domu, ale nie mam świeżego sygnału."
+        t = datetime.fromtimestamp(self.presence.left_at or st.get("since") or time.time())
+        days = (datetime.now().date() - t.date()).days
+        when = "" if days == 0 else "wczoraj, od " if days == 1 else f"{t.day}.{t.month:02d}, od "
+        return f"Nikogo nie ma w domu od {when}{t.hour}:{t.minute:02d}."
+
     def away_minutes(self) -> int:
         p = self.presence
         if not self.is_home():

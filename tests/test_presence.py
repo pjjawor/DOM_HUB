@@ -291,6 +291,14 @@ async def main():
             ok(not st2["home"] and h.backlight.mode == "off" and h.xset_calls == ["dpms force off"], ("wyjscie: ekran wylaczony", st2, h.xset_calls))
             st = await get("/api/state")
             ok(st["presence"]["home"] is False and st["screen"]["mode"] == "off", "panel dostaje stan 'nikogo'")
+            r = (await send("/api/command", {"text": "czy ktoś jest w domu", "speak": False}))[1]["reply"]
+            ok(r.startswith("Nikogo nie ma w domu od ") and r in h.llm_context(), ("Mochi i model wiedza, ze nikogo nie ma", r))
+            ok(h.presence.state["home"] is False, "samo pytanie nie udaje obecnosci")
+            on = {e["id"]: e["on"] for e in h.entities()}
+            sw = next(e for e in h.entities() if e["kind"] == "switch" and e.get("online", True))
+            r = (await send("/api/command", {"text": f"czy {sw['name']} jest {'wyłączony' if sw['on'] else 'włączony'}", "speak": False}))[1]["reply"]
+            ok(r == f"{'Włączone' if sw['on'] else 'Wyłączone'}: {sw['name']}." and h.pending is None
+               and on == {e["id"]: e["on"] for e in h.entities()}, ("pytanie o stan: odpowiedz bez przelaczania", r))
             # wygaszacz w czasie nieobecnosci nie zapala ekranu
             await send("/api/screen", {"action": "dim"})
             ok(h.backlight.mode == "off", "wygaszacz przy nieobecnosci = ekran wylaczony")

@@ -233,6 +233,9 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 - Instalator: przy wolnym internecie `dbus-fast` się nie zainstalował (pip próbował raz), więc po aktualizacji do `3463c0e` skan i czujniki Bluetooth nie działały. Teraz trzy próby z dłuższym limitem, a panel podaje czytelny powód.
 - Mochi stoi w spoczynku i mruga co 20 s, a rusza się tylko, gdy słucha, myśli, mówi albo się cieszy. Ciągły ruch zabierał ok. 40% rdzenia (strona „Dom”: 53% z ruchem, 11% bez).
 - Głos: Vosk zapisał „Hej Mochi” jako „hej mafii”; takie wołanie też jest teraz ucinane (DomHub i telefon).
+- Pytania to nie polecenia: „czy komputer jest wyłączony” albo „zapomniałem wyłączyć piekarnik” przełączało urządzenie (gniazdka po „czy na pewno?”, żarówkę od razu). Teraz na pytanie o stan Mochi odpowiada, a reszta idzie do modelu.
+- „Czy ktoś jest w domu”: Mochi zgadywała po włączonych urządzeniach. Teraz odpowiada z wykrywania obecności, a model dostaje tę informację w kontekście.
+- Ekran włączony ze zdalnego panelu nie liczy się jako dotyk w domu.
 
 **Zmierzone po aktualizacji do `3463c0e`:** zgaszony ekran: Chromium i Xorg ok. 13% rdzenia (było 50–58%); usługa bez nasłuchu mikrofonu ok. 3% (było 16%); wiadomości bez błędów; „Szukaj w domu” z panelu: 13 adresów.
 

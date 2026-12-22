@@ -2191,6 +2191,8 @@ class Hub(home.HomeMixin):
             return f"Jest {now.hour}:{now.minute:02d}."
         if kind == "weather":
             return self.weather.spoken()
+        if kind == "presence":
+            return self.presence_text()
         if kind == "energy":
             names = {e["id"]: e["name"] for e in self.entities()}
             if intent["metric"] == "cost":
@@ -2201,7 +2203,16 @@ class Hub(home.HomeMixin):
             await self.broadcast()
             m, sec = divmod(int(intent["seconds"]), 60)
             return f"Minutnik na {m} min{f' {sec} s' if sec else ''} uruchomiony." if m else f"Minutnik na {sec} sekund."
+        if kind == "state":                                      # "czy komputer jest wylaczony": sama odpowiedz
+            ents = [e for e in self.entities() if e["id"] in intent["targets"]]
+            groups = [("Włączone", [e["name"] for e in ents if e.get("online", True) and e["on"]]),
+                      ("Wyłączone", [e["name"] for e in ents if e.get("online", True) and not e["on"]]),
+                      ("Nie odpowiada", [e["name"] for e in ents if not e.get("online", True)])]
+            return " ".join(f"{k}: {', '.join(v)}." for k, v in groups if v)
         if kind == "status":
+            if intent.get("on") is False:                       # "co jest wylaczone"
+                off = [e["name"] for e in self.entities() if not e["on"]]
+                return ("Wyłączone: " + ", ".join(off) + ".") if off else "Wszystko jest włączone."
             on = [e["name"] for e in self.entities() if e["on"]]
             return ("Włączone: " + ", ".join(on) + ".") if on else "Wszystko jest wyłączone."
         if kind == "lights" and intent["targets"]:
@@ -2260,7 +2271,8 @@ class Hub(home.HomeMixin):
     def _llm_extra(self) -> str:
         sens = "; ".join(f"{s['name']}: " + ", ".join(s["text"].values()) for s in self.sensors.list() if s["online"] and s["text"])
         scenes = ", ".join(s["name"] for s in self.auto.scenes)
-        return (f"\nCzujniki: {sens}" if sens else "") + (f"\nSceny (narzędzie uruchom_scene): {scenes}" if scenes else "")
+        return (f"\nObecność (jedyne źródło, nie wnioskuj z włączonych urządzeń): {self.presence_text()}"
+                + (f"\nCzujniki: {sens}" if sens else "") + (f"\nSceny (narzędzie uruchom_scene): {scenes}" if scenes else ""))
 
     def _uid_map(self) -> dict[str, str]:
         """encja panelu -> identyfikator w bazie pradu (Tuya, Shelly albo szacunek zarowki)."""
@@ -3235,10 +3247,10 @@ def make_app(hub: Hub) -> web.Application:
         elif body.get("action") == "dim":
             hub.screen_dim()
         else:
-            was_home = hub.presence.state.get("home", True)
-            hub.interaction()
+            was_home, away = hub.presence.state.get("home", True), bool(rem and rem.is_remote(request))
+            hub.interaction("remote" if away else "touch")     # ekran wlaczony zdalnie nie znaczy, ze ktos jest w domu
             hub.screen_wake()
-            if not was_home:
+            if not was_home and not away:
                 await hub.presence_tick(probe=False)
         if "brightness" in body:
             hub.backlight.set_percent(int(body["brightness"]))
@@ -3278,7 +3290,9 @@ def make_app(hub: Hub) -> web.Application:
         return web.json_response(hub.presence_info())
 
     @r.post("/api/presence/touch")
-    async def presence_touch(_):
+    async def presence_touch(request):
+        if rem and rem.is_remote(request):
+            return web.json_response({"ok": True})
         was = hub.presence.state.get("home", True)
         hub.interaction()
         if not was:                      # dotyk pierwszy zauwazyl powrot: powitanie i automatyzacje jak przy telefonie

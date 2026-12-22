@@ -105,6 +105,13 @@ async def main():
             ok(r.status == 403, "CSRF: zmiana z obcej strony odrzucona")
         async with s.post(R + "/api/device/bf_test_room_led", json={"on": True}, headers=O) as r:
             ok(r.status == 200 and panel_demo.STATE["bf_test_room_led"]["20"] is True, "sterowanie zdalne")
+        t0 = h.presence.last_touch
+        for p, b in (("/api/screen", {"action": "wake"}), ("/api/presence/touch", {})):
+            async with s.post(R + p, json=b, headers=O) as r:
+                ok(r.status == 200 and h.presence.last_touch == t0, ("panel zdalny nie udaje dotyku w domu", p))
+        async with ClientSession() as local:
+            async with local.post("http://127.0.0.1:18640/api/presence/touch", json={}) as r:
+                ok(r.status == 200 and h.presence.last_touch > t0, "dotyk na ekranie DomHuba liczy sie dalej")
         try:
             async with s.ws_connect(R + "/ws", headers={"Origin": "https://zla.strona"}):
                 ok(False, "WebSocket z obcej strony")

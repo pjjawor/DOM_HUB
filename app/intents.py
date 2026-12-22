@@ -249,6 +249,47 @@ def match_named(words: list[str], entities: list[dict]) -> list[str]:
     return out
 
 
+# Pytania i opowiadanie o stanie to nie polecenia. Dawniej "czy komputer jest wylaczony" i "zapomnialem wylaczyc piekarnik"
+# przelaczaly urzadzenie (gniazdka po "czy na pewno?", zarowke od razu; 2026-12-22).
+ORDER = re.compile(r"\b(?:wlacz|wylacz|zapal|zgas|zaswiec|odpal|zalacz|gasimy|wlaczyc|wylaczyc|zapalic|zgasic|zaswiecic|odpalic|zalaczyc)\b"
+                   r"|\b(?:ustaw|zrob|zmien|daj)\b")
+STATE_FORM = re.compile(r"\b(?:wlaczon|wylaczon|zapalon|zgaszon|zaswiecon|zalaczon)\w*")
+PAST_FORM = re.compile(r"\b(?:wlaczy|wylaczy|zapali|zgasi|zaswieci|zalaczy|odpali)l\w*")
+TALK = re.compile(r"^(?:a |hej )?(?:jak|czemu|dlaczego|kiedy|kto|co|czy (?:warto|mam|mamy|trzeba|powin\w*|moge|mozna|nalezy|oplaca))\b"
+                  r"|\b(?:zapomnia\w+|przypomnij\w*|pamieta\w*)\b")
+
+
+def question(n: str, words: list[str], entities: list[dict]) -> dict | None:
+    """Pytanie o stan -> {"kind": "state", "targets"} / {"kind": "status"}; zdanie, ktore nie jest poleceniem ->
+    {"kind": "unknown"} (odpowie model); polecenie -> None."""
+    state, past = STATE_FORM.search(n), PAST_FORM.search(n)
+    if (state or past) and not ORDER.search(n):
+        off = (state or past).group(0).startswith(("wylacz", "zgas"))
+        if {"co", "ktore", "cos"} & set(words) or ("czy" in words and any(w.startswith(ALL_WORDS) for w in words)):
+            return {"kind": "status", "on": False} if off and "czy" not in words else {"kind": "status"}
+        if "czy" in words:
+            targets = match_targets(words, entities)
+            return {"kind": "state", "targets": targets} if targets else {"kind": "unknown"}
+        if past or {"jest", "sa", "byl", "byla", "bylo", "juz", "ile", "zostal", "zostalo"} & set(words):
+            return {"kind": "unknown"}
+    if TALK.search(n) and any(w.startswith(OFF_WORDS + ON_WORDS) for w in words):
+        return {"kind": "unknown"}
+    return None
+
+
+# "czy ktos jest w domu", "od kiedy nikogo nie ma": tylko zdania zlozone z tych slow (reszta, np. "czy w domu jest
+# cieplo", idzie dalej). Dawniej odpowiadal model i zgadywal po wlaczonych urzadzeniach (2026-12-22).
+PRESENCE_WORDS = set("a czy kto ktos ktokolwiek nikt nikogo jest jestem jestesmy sa ma nie mnie nas w domu mieszkaniu dom pusty tam tu teraz "
+                     "aktualnie obecnie od kiedy dawna jak dlugo byl byla ostatnio juz jeszcze sprawdz powiedz mi prosze".split())
+
+
+def is_presence(words: list[str]) -> bool:
+    w = set(words)
+    return (w <= PRESENCE_WORDS and bool(w & {"czy", "kto", "kiedy", "dlugo", "dawna", "sprawdz", "powiedz"})
+            and ({"dom", "pusty"} <= w or (bool(w & {"domu", "mieszkaniu"}) or {"nikogo", "ma"} <= w)
+                 and bool(w & {"kto", "ktos", "ktokolwiek", "nikt", "nikogo", "jestem", "jestesmy", "mnie", "nas"})))
+
+
 def parse(text: str, entities: list[dict]) -> dict:
     n = norm(text)
     words = n.split()
@@ -259,6 +300,11 @@ def parse(text: str, entities: list[dict]) -> dict:
     lst = parse_list(text)
     if lst:
         return lst
+    if is_presence(words):
+        return {"kind": "presence"}
+    q = question(n, words, entities)
+    if q:
+        return q
     has = lambda group: any(w.startswith(g) for w in words for g in group)  # noqa: E731
 
     if len(words) <= 2 and (has(SILENT) or words[0] == "stop"):

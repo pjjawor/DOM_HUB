@@ -8,15 +8,17 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 
 **Testy:** wszystkie testy z `CLAUDE.md` przechodzą lokalnie (nowe: `test_lan`, `test_bluetooth`, `test_automations`, `test_home_ui`) — na udawanym sprzęcie.
 
-**Czeka na Piotra:** (1) aktualizacja z panelu (doinstaluje `dbus-fast`); (2) ⚙ → Obecność w domu: Wi-Fi w telefonie musi być włączone (od 2026-12-19 do 22 było wyłączone; po włączeniu telefon widoczny od razu) i/lub dodać adres Bluetooth telefonu, który działa także bez Wi-Fi; (3) ⚙ → Szukaj w domu, gdy pojawi się Shelly albo czujnik Bluetooth.
+**Czeka na Piotra:** (1) adres Bluetooth telefonu i zegarka do próby bez parowania; (2) ⚙ → Obecność w domu: Wi-Fi w telefonie musi być włączone (od 2026-12-19 do 22 było wyłączone; po włączeniu telefon widoczny od razu) i/lub dodać adres Bluetooth telefonu, który działa także bez Wi-Fi; (3) ⚙ → Szukaj w domu, gdy pojawi się Shelly albo czujnik Bluetooth.
 
 **Nieprzetestowane na prawdziwym sprzęcie (2026-12-22):**
 
 - pytanie telefonu przez Bluetooth bez parowania (`bt_present`): czy konkretny telefon i zegarek odpowiadają, gdy ekran jest zgaszony;
-- skan BLE z panelu (przez `dbus-fast`; sama karta działa), czujniki BTHome/ATC i głośnik Bluetooth na karcie w Yoga 11e; adapter USB ASUS BT540 (RTL8761CU) zależy od wersji jądra — `hubctl diag`, sekcja „Bluetooth”;
+- czujniki BTHome/ATC i głośnik Bluetooth na karcie w Yoga 11e; adapter USB ASUS BT540 (RTL8761CU) zależy od wersji jądra — `hubctl diag`, sekcja „Bluetooth”;
 - prawdziwe Shelly, WLED, Tasmota, WiZ (formaty z dokumentacji producentów; w sieci nie ma żadnego);
 - wyszukiwanie wersji protokołu i czujniki Tuya na prawdziwych urządzeniach;
-- płynność nowych motywów i strony „Centrum” na Celeronie.
+- płynność nowych motywów na Celeronie (oceniona okiem).
+
+**Sprawdzone na Chromebooku po aktualizacji do `3bc5d08` (2026-12-22):** `dbus-fast` zainstalowany, skan Bluetooth z panelu znalazł 11 urządzeń (w tym termometr Xiaomi LYWSD03MMC bez odczytów); strona „Centrum” ok. 11% rdzenia i 0,8 GB zajętej pamięci w całym systemie; próba „Witaj w domu”: napis i wpis w dzienniku są, mowa bez błędu (nie potwierdzone słuchem). Strona „Dom” przy włączonym ekranie ok. 60% rdzenia — najpewniej ciągła animacja Mochi, do poprawy.
 
 ## Poprzedni stan (2026-12-18)
 

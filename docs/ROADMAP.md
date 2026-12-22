@@ -2,7 +2,23 @@
 
 Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Piotra i co dalej. Aktualizowany przy każdej większej zmianie (zasada w `CLAUDE.md`). Szczegóły techniczne („jak to jest zbudowane”) są w `CLAUDE.md`, a pełna historia zmian w historii commitów na GitHubie.
 
-## Stan na 2026-12-18
+## Stan na 2026-12-22
+
+**Etap:** duży przegląd całości i „dom działa sam”: automatyzacje z edytorem w panelu, sceny, powitanie po powrocie, urządzenia Shelly/WLED/Tasmota/WiZ, czujniki i Bluetooth, 12 nowych modułów, 7 stylów włączników, 9 motywów, gotowe strony. Naprawione błędy: lista niżej, w „Zrobione według dni”.
+
+**Testy:** wszystkie testy z `CLAUDE.md` przechodzą lokalnie (nowe: `test_lan`, `test_bluetooth`, `test_automations`, `test_home_ui`) — na udawanym sprzęcie.
+
+**Czeka na Piotra:** (1) aktualizacja z panelu; (2) ⚙ → Obecność w domu: telefon w Wi-Fi i/lub adres Bluetooth telefonu — bez tego powitanie nie ruszy; (3) ⚙ → Szukaj w domu, gdy pojawi się Shelly albo czujnik Bluetooth.
+
+**Nieprzetestowane na prawdziwym sprzęcie (2026-12-22):**
+
+- pytanie telefonu przez Bluetooth bez parowania (`bt_present`): czy konkretny telefon i zegarek odpowiadają, gdy ekran jest zgaszony;
+- skan BLE, czujniki BTHome/ATC i głośnik Bluetooth na karcie w Yoga 11e; adapter USB ASUS BT540 (RTL8761CU) zależy od wersji jądra — `hubctl diag`, sekcja „Bluetooth”;
+- prawdziwe Shelly, WLED, Tasmota, WiZ (formaty z dokumentacji producentów) i mDNS w domowej sieci;
+- wyszukiwanie wersji protokołu i czujniki Tuya na prawdziwych urządzeniach;
+- płynność nowych motywów i strony „Centrum” na Celeronie.
+
+## Poprzedni stan (2026-12-18)
 
 **Etap:** 2026-12-18 (druga tura): pasek stanu na dole panelu i automatyczne obracanie ekranu z nauką pozycji czujnika. DomHub działa na co dzień na Chromebooku (panel kiosk, światła i gniazdka Tuya, pomiar prądu, Mochi głosem przez telefon, dostęp z telefonu). 2026-12-18: głos przebudowany pod jakość rozpoznawania (cztery silniki do wyboru, model Google tylko do mowy, bramka ciszy, potwierdzanie głosem), porządek w ustawieniach (grupy, Wstecz, profil urządzenia). Mikrofon Chromebooka nie działa — cały głos idzie przez telefon.
 
@@ -192,6 +208,24 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 
 - **Aktualizacja do paska stanu zatrzymana na Chromebooku:** testy zawieszały się (raz `test_assistant`, raz `test_engines`) i po 900 s były zabijane. Przyczyna: test pytał o listę mikrofonów prawdziwy PortAudio (na GitHubie go nie ma, więc tam przechodziło), a pętla głośnika co 30 s wołała prawdziwe `pw-dump`/`wpctl`. Teraz testy mają atrapę dźwięku, lista mikrofonów w usłudze ma limit 4 s (zawieszony PortAudio nie zatrzymuje panelu), głośność ma limit 8 s. `update-runner.sh`: zawieszony test po 600 s dostaje SIGABRT i w logu jest stos wywołań (miejsce zawieszenia), wyjście testów bez bufora, komunikat „zawiesił się”.
 
+## Zrobione 2026-12-22
+
+**Naprawione błędy**
+
+- Głos: „nie włączaj światła” włączało światło; „godzinę i 20 minut” = 20 godzin, „2 godziny 30 minut” = 2 godziny, „półtorej godziny” = godzina; „za 10 minut zgaś” i „o 22:30 wyłącz” działały od razu; „włącz na 15 minut” nigdy nie gasło; „jasność na 40 procent” zmieniała też barwę; „światło w kuchni” trafiało w gniazdko o podobnej nazwie; „wyłącz światło i komputer” wyłączało tylko komputer.
+- Minutniki (także „wyłącz za 30 minut”) ginęły po restarcie i aktualizacji — zapisują się na dysku, spóźnione wyłączenie wykonuje się po starcie. Aktywny minutnik wysyłał cały stan do paneli co sekundę — teraz co 10 s.
+- Jeden zgubiony pakiet pokazywał urządzenie Tuya jako „brak prądu?” i gubił polecenie. Zła wersja protokołu w `devices.json` nie naprawiała się sama.
+- Złe zapytania do API dawały błąd 500 (56 przypadków) — teraz 400 z opisem. Shelly po zmianie adresu mogło zapisać błędny odczyt. Pytanie o prąd żarówki zwracało zero. Ikona słońca w nocy.
+- Panel: dotyk urządzenia, które nie odpowiada, nic nie mówił; przy wielu stronach zakładki były ucięte; formularze bez klawiatury ekranowej; możliwy wyścig przy starcie panelu; minutniki na telefonie nie odliczały; po czytaniu artykułu ekran mógł zgasnąć.
+- Dwa testy używały prawdziwego `/var/lib/domhub`.
+
+**Nowe**
+
+- **Automatyzacje**: 15 rodzajów „kiedy”, 10 warunków (każdy można odwrócić), 11 akcji, 14 gotowych przykładów, próba, dziennik z powodem pominięcia, ochrona przed zapętleniem. Domyślnie włączone „Witaj w domu”.
+- **Sceny** z hasłem głosowym; polecenia na później; listy zakupów i zadań (panel, telefon, głos).
+- **Szukaj w domu**: Shelly Gen1–4 (także z hasłem), WLED, Tasmota, WiZ; Chromecasty, telewizory i router rozpoznawane z nazwy; czujniki BTHome i ATC, głośnik Bluetooth, telefon i zegarek do obecności.
+- **Panel**: moduły Pokój, Tablica włączników, Sceny, Automatyzacje, Czujniki, Kto w domu, Lista zakupów / zadań, Wskaźnik, Powitanie, Ściemniacz, Kod QR, Ważne daty; style włączników; motywy Las, Ocean, Zachód słońca, Polarny, Kawaii goth, Papier, Cyberpunk, Święta, Wysoki kontrast; tła; motyw nocny; gotowe strony; nowa strona „Centrum” (dodaje się raz, można ją usunąć).
+
 ## Następne (propozycja kolejności)
 
 1. **Mochi**: podmiana zastępczej postaci na prawdziwą maskotkę (pliki od Piotra, stany: spokój, radość, sen, słuchanie, mówienie).
@@ -199,7 +233,7 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 2a. **Polecenie zaraz po słowie budzącym** („Hej Mochi, zgaś światło” jednym tchem): na telefonie działa w trybie „DomHub” (2026-12-14). Do zrobienia na głośniku w domu.
 2b. **Mochi na telefonie w tle** (przy zablokowanym ekranie): przeglądarka na to nie pozwala; wymagałoby osobnej aplikacji na Androida z własnym słowem budzącym (jak aplikacja Home Assistant).
 3. **Moduł „Na teraz”** z regułami: długo włączony piekarnik, urządzenie offline, nietypowo wysokie stałe zużycie, brak wysyłki do arkusza.
-4. **Harmonogramy**: o 23:00 przyciemnij światło, rano barwa zimna, w nocy tryb nocny panelu.
+4. Harmonogramy świateł i motyw nocny: zrobione 2026-12-22 (automatyzacje, ⚙ → Wygląd). Zostaje kopia automatyzacji razem z ustawieniami (punkt 8).
 5. **Widoczność warunkowa** modułów (pora dnia, stan urządzenia).
 6. **Ekran Miasto**: odjazdy tramwajów z najbliższego przystanku i jakość powietrza (Poznań); potrzebna nazwa przystanku.
 7. **Muzyka**: radio internetowe na głośniku Bluetooth; Spotify Connect, jeśli jest Premium.

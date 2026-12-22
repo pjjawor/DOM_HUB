@@ -1,6 +1,7 @@
 aiohttp>=3.9
 tinytuya>=1.17
-zeroconf>=0.130   # opcjonalnie: wykrywanie gniazdek Shelly
+zeroconf>=0.130   # opcjonalnie: wykrywanie Shelly, WLED, Tasmoty i innych (mDNS)
+dbus-fast>=2.24   # opcjonalnie: Bluetooth (czujniki BTHome, glosnik)
 vosk>=0.3.45
 sounddevice>=0.4.6
 piper-tts>=1.3

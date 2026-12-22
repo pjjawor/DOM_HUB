@@ -27,18 +27,23 @@ from pathlib import Path
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
 import assistant
+import automations
 import audio
+import bluetooth
 import discovery
 import energy
 import estimates
 import health
+import home
 import inputs
 import intents
+import lan_devices
 import live
 import news
 import presence
 import remote
 import rotation
+import sensors
 import status as status_mod
 import transcribe
 import tuya_cloud
@@ -81,6 +86,8 @@ DEFAULTS = {
              "discovery": True},   # nasluch rozgloszen: urzadzenie znajduje sie samo po zmianie adresu IP
     "energy": {},
     "devices": {},
+    "lan": {},                # Shelly, WLED, Tasmota, WiZ (scanner.LAN_DEFAULTS)
+    "bluetooth": {},          # bluetooth.BLUETOOTH_DEFAULTS
 }
 
 
@@ -111,6 +118,9 @@ def load_config(path: Path) -> dict:
 # --------------------------------------------------------------------------
 BULB_CATEGORIES = {"dj", "dd", "fwd", "dc", "xdd", "tgq", "tgkg"}
 PLUG_CATEGORIES = {"cz", "pc"}   # gniazdka i listwy - moga miec pomiar mocy
+# czujniki: temperatura, otwarcie, ruch, obecnosc (mmWave), dym, gaz, woda, CO, CO2, swiatlo, powietrze - bez wlacznika
+SENSOR_CATEGORIES = {"wsdcg", "qxj", "mcs", "pir", "hps", "ywbj", "rqbj", "jwbj", "sj", "cobj", "co2bj", "ldcg", "pm2.5",
+                     "hjjcy", "zd"}
 
 
 class TuyaDevice:
@@ -137,9 +147,15 @@ class TuyaDevice:
             self.version = 3.3
         self.dps: dict = {}
         self.online = False
+        self.fresh = False        # ostatni odczyt sie udal (kolektor pradu nie bierze starych wartosci)
+        self.misses = 0           # nieudane odczyty pod rzad (offline dopiero po MISS_LIMIT)
+        self.version_sure = False  # wersja protokolu z rozgloszenia urzadzenia (nie zgadujemy innej)
+        self._version_try = 0.0
+        self.version_found = False  # wersja znaleziona proba - do zapisania w devices.json
         self.key_error = False    # urzadzenie odrzuca klucz (np. po ponownym sparowaniu w aplikacji)
         self.woken = 0.0          # kiedy ostatnio odczyt wymusilo rozgloszenie (discovery)
-        self.kind = self.forced_kind or ("bulb" if self.category in BULB_CATEGORIES else "switch")
+        self.kind = self.forced_kind or ("bulb" if self.category in BULB_CATEGORIES else
+                                         "sensor" if self.category in SENSOR_CATEGORIES else "switch")
         self.bulb_type = "B"
         self._dev = None
         # DPS pomiaru (moc, napiecie, prad) - do prosby o swiezy odczyt przed status()
@@ -172,6 +188,7 @@ class TuyaDevice:
                 v = self.version
             if v != self.version:
                 self.version, changed = v, True
+            self.version_sure = True
         if changed:
             self._dev = None
         return changed
@@ -180,7 +197,11 @@ class TuyaDevice:
         return self.power_dps in self.dps or (not self.dps and self.category in PLUG_CATEGORIES)
 
     # --- wywolania blokujace, uruchamiane w puli watkow -------------------
-    def poll(self):
+    MISS_LIMIT = 2                 # tyle nieudanych odczytow pod rzad (co ok. 20 s) = "nie odpowiada"
+    VERSION_RETRY = 600            # szukanie wersji protokolu najwyzej co 10 min
+    BAD_KEY = ("914", "904")       # 914: zly klucz albo wersja, 904: nieczytelna odpowiedz (zwykle wersja)
+
+    def _status(self):
         try:
             dev = self._device()
             if self.updatedps and self.meter_dps and self._maybe_meter():
@@ -188,24 +209,60 @@ class TuyaDevice:
                     dev.updatedps(self.meter_dps, nowait=True)
                 except Exception:  # noqa: BLE001
                     pass
-            res = dev.status()
+            return dev.status()
         except Exception as exc:  # noqa: BLE001
-            res = {"Error": str(exc)}
-        if isinstance(res, dict) and isinstance(res.get("dps"), dict):
+            return {"Error": str(exc)}
+
+    @staticmethod
+    def _good(res) -> bool:
+        return isinstance(res, dict) and isinstance(res.get("dps"), dict)
+
+    def _find_version(self):
+        """Zly klucz albo zla wersja protokolu (tinytuya nie rozroznia): sprobuj pozostalych wersji."""
+        if self.version_sure or not self.ip or time.monotonic() - self._version_try < self.VERSION_RETRY:
+            return None
+        self._version_try = time.monotonic()
+        old = self.version
+        for v in (3.5, 3.4, 3.3, 3.1):
+            if v == old:
+                continue
+            self.version, self._dev = v, None
+            res = self._status()
+            if self._good(res):
+                log.info("Tuya %s: protokol %.1f (w devices.json byl %.1f)", self.name, v, old)
+                self.version_sure = self.version_found = True
+                return res
+        self.version, self._dev = old, None
+        return None
+
+    def poll(self):
+        res = self._status()
+        if not self._good(res) and self.online:     # zgubiony pakiet na slabym Wi-Fi: od razu druga proba
+            self._dev = None
+            res = self._status()
+        if not self._good(res) and isinstance(res, dict) and str(res.get("Err", "")) in self.BAD_KEY:
+            res = self._find_version() or res
+        if self._good(res):
             self.dps.update({str(k): v for k, v in res["dps"].items()})
-            self.online = True
+            self.online = self.fresh = True
+            self.misses = 0
             self.key_error = False
             self._classify()
         else:
-            self.online = False
+            self.fresh = False
+            self.misses += 1
             # tinytuya Err 914: "Check device key or version" - zly klucz lokalny
             self.key_error = isinstance(res, dict) and str(res.get("Err", "")) == "914"
+            if self.key_error or self.misses >= self.MISS_LIMIT:
+                self.online = False
             self._dev = None
-            log.debug("Tuya %s: brak odpowiedzi: %s", self.name, res)
+            log.debug("Tuya %s: brak odpowiedzi (%d): %s", self.name, self.misses, res)
 
     def _classify(self):
         if self.forced_kind:
             self.kind = self.forced_kind
+        elif self.category in SENSOR_CATEGORIES:
+            self.kind = "sensor"
         elif self.category in PLUG_CATEGORIES:
             self.kind = "switch"
         elif any(isinstance(m, dict) and m.get("code") == "switch_led" for m in self.mapping.values()):
@@ -220,21 +277,32 @@ class TuyaDevice:
             self.bulb_type = "B" if "20" in self.dps else "A"
 
     def write(self, values: dict):
-        try:
-            dev = self._device()
-            if len(values) == 1:
-                (k, v), = values.items()
-                res = dev.set_value(k, v)
-            else:
-                res = dev.set_multiple_values(values)
-            if isinstance(res, dict) and res.get("Error"):
-                raise RuntimeError(res["Error"])
-            self.dps.update({str(k): v for k, v in values.items()})
-            self.online = True
-        except Exception as exc:  # noqa: BLE001
-            self.online = False
-            self._dev = None
-            raise RuntimeError(f"{self.name}: {exc}") from exc
+        err = None
+        for attempt in range(2):              # pierwsza proba potrafi zginac na slabym Wi-Fi (wartosci sa stale, nie "przelacz")
+            try:
+                dev = self._device()
+                if len(values) == 1:
+                    (k, v), = values.items()
+                    res = dev.set_value(k, v)
+                else:
+                    res = dev.set_multiple_values(values)
+                if isinstance(res, dict) and res.get("Error"):
+                    raise RuntimeError(res["Error"])
+                self.dps.update({str(k): v for k, v in values.items()})
+                self.online, self.misses = True, 0
+                return
+            except Exception as exc:  # noqa: BLE001
+                err = exc
+                self._dev = None
+                if attempt == 0:
+                    time.sleep(0.4)
+        self.online = self.fresh = False
+        self.misses = self.MISS_LIMIT
+        raise RuntimeError(f"{self.name}: {err}") from err
+
+    def sensor_values(self) -> dict:
+        """Czujnik Tuya (temperatura, otwarcie, ruch...): wartosci wg "mapping" z devices.json."""
+        return sensors.from_tuya(self.mapping, self.dps) if self.kind == "sensor" else {}
 
     # --- mapowanie na encje panelu ----------------------------------------
     def _bulb_map(self):
@@ -254,7 +322,7 @@ class TuyaDevice:
         return caps
 
     def entities(self) -> list[dict]:
-        if self.hidden:
+        if self.hidden or self.kind == "sensor":      # czujniki pokazuje lista czujnikow (state.sensors), nie wlacznik
             return []
         base = {"device": self.id, "room": self.room, "online": self.online}
         if self.key_error:
@@ -407,6 +475,7 @@ class DeviceManager:
         self.defaults: dict[str, dict] = {}  # encja -> jasnosc/barwa/kolor po wlaczeniu (Hub.apply_prefs)
         self.on_back = None                # wolane, gdy urzadzenie wraca po braku pradu (Hub.device_back)
         self.demo = False
+        self.lan = lan_devices.LanStore(Path((cfg.get("update") or updater.UPDATE_DEFAULTS)["state_dir"]) / "lan_devices.json")
         self.load()
 
     def load(self):
@@ -427,6 +496,7 @@ class DeviceManager:
             dev = TuyaDevice(raw, overrides.get(raw["id"], {}),
                              updatedps=bool(self.cfg["tuya"].get("updatedps", True)))
             self.devices[dev.id] = dev
+        self.devices.update(self.lan.build(overrides))     # Shelly, WLED, Tasmota, WiZ
         self.demo = not self.devices
         if self.demo:
             log.warning("Brak urzadzen w %s - tryb demo", path)
@@ -567,6 +637,8 @@ class Weather:
                 raw = await resp.json()
             cur, daily = raw["current"], raw["daily"]
             desc, icon = WMO.get(cur["weather_code"], ("", "🌡️"))
+            if not cur.get("is_day", 1) and icon in ("☀️", "🌤️"):
+                icon = "🌙"
             days = []
             for i, date in enumerate(daily["time"]):
                 d_desc, d_icon = WMO.get(daily["weather_code"][i], ("", "🌡️"))
@@ -668,10 +740,57 @@ def local_ip() -> str:
 # Minutniki (po stronie uslugi - dzialaja tez po przeladowaniu panelu)
 # --------------------------------------------------------------------------
 class Timers:
-    def __init__(self, hub: "Hub"):
+    """Minutniki i jednorazowe polecenia "za 10 minut...". Zapisane na dysku: restart uslugi albo aktualizacja nie gubi
+    "wylacz piekarnik za 30 minut" (po starcie spozniona akcja wykonuje sie od razu)."""
+    LATE_OFF = 12 * 3600           # spoznione wylaczenie: zawsze (do 12 h)
+    LATE_OTHER = 10 * 60           # spoznione wlaczenie / scena / mowa: tylko, gdy przerwa byla krotka
+    REFRESH = 10                   # co tyle sekund pelny stan do paneli (sekundy panel odlicza sam)
+
+    def __init__(self, hub: "Hub", path: Path | None = None):
         self.hub = hub
+        self.path = path
         self.items: dict[str, dict] = {}
         self.seq = 0
+        self.load()
+
+    def load(self):
+        if not self.path:
+            return
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        now = time.time()
+        for t in data if isinstance(data, list) else []:
+            try:
+                item = {"id": str(t["id"]), "label": str(t["label"])[:60], "duration": int(t["duration"]), "end": float(t["end"]),
+                        "paused": bool(t.get("paused")), "left": float(t.get("left") or 0),
+                        "action": t["action"] if isinstance(t.get("action"), dict) else None}
+            except (KeyError, TypeError, ValueError):
+                continue
+            if not item["paused"] and item["end"] < now:
+                late = now - item["end"]
+                if late > (self.LATE_OFF if self.turns_off(item["action"]) else self.LATE_OTHER):
+                    log.warning("Minutnik %s: minal %d min temu, gdy usluga nie dzialala - pomijam", item["label"], late // 60)
+                    continue
+            self.items[item["id"]] = item
+            num = item["id"][1:]
+            self.seq = max(self.seq, int(num) if num.isdigit() else 0)
+
+    @staticmethod
+    def turns_off(action: dict | None) -> bool:
+        return bool(action) and action.get("on") is False
+
+    def save(self):
+        if not self.path:
+            return
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(list(self.items.values()), ensure_ascii=False), encoding="utf-8")
+            tmp.replace(self.path)
+        except OSError as exc:
+            log.warning("Minutniki: nie zapisano (%s)", exc)
 
     def list(self) -> list[dict]:
         now = time.time()
@@ -686,37 +805,47 @@ class Timers:
         seconds = max(1, min(24 * 3600, int(seconds)))
         self.seq += 1
         tid = f"t{self.seq}"
-        self.items[tid] = {"id": tid, "label": (label or "Minutnik")[:40], "duration": seconds,
+        self.items[tid] = {"id": tid, "label": (label or "Minutnik")[:60], "duration": seconds,
                            "end": time.time() + seconds, "paused": False, "left": seconds,
                            "action": action if isinstance(action, dict) else None}
+        self.save()
         return self.items[tid]
 
     def pause(self, tid: str):
         t = self.items[tid]
         if not t["paused"]:
             t["left"], t["paused"] = max(0.0, t["end"] - time.time()), True
+            self.save()
 
     def resume(self, tid: str):
         t = self.items[tid]
         if t["paused"]:
             t["end"], t["paused"] = time.time() + t["left"], False
+            self.save()
 
     def cancel(self, tid: str):
-        self.items.pop(tid, None)
+        if self.items.pop(tid, None):
+            self.save()
 
     async def loop(self):
+        sent = 0.0
         while True:
             await asyncio.sleep(1)
             now = time.time()
             due = [t for t in self.items.values() if not t["paused"] and t["end"] <= now]
             for t in due:
                 self.items.pop(t["id"], None)
-                await self.hub.timer_done(t)
-            if self.items or due:
+                self.save()
+                try:
+                    await self.hub.timer_done(t)
+                except Exception:  # noqa: BLE001  (jeden zly minutnik nie zatrzymuje pozostalych)
+                    log.exception("Minutnik %s", t["label"])
+            if due or (self.items and now - sent >= self.REFRESH):
+                sent = now
                 await self.hub.broadcast()
 
 
-PANEL_LIMITS = {"cols": 12, "rows": 8, "pages": 12, "modules": 80}
+PANEL_LIMITS = {"cols": 12, "rows": 8, "pages": 16, "modules": 160}
 
 
 def clean_presets(raw) -> list[dict]:
@@ -773,6 +902,8 @@ def validate_panel(data) -> dict:
                           "title": str(p.get("title") or "Strona")[:30], "modules": mods})
     theme = data.get("theme") if isinstance(data.get("theme"), dict) else {}
     out = {"version": 1, "pages": out_pages, "theme": theme, "presets": clean_presets(data.get("presets"))}
+    if data.get("mig"):                   # ktore jednorazowe dodatki do ukladu juz zrobiono (migratePanel w panel3.js)
+        out["mig"] = max(0, min(99, int(data["mig"])))
     if len(json.dumps(out)) > 400_000:
         raise ValueError("uklad za duzy")
     return out
@@ -849,7 +980,7 @@ def system_temps(thermal: str = "/sys/class/thermal", wireless: str = "/proc/net
 # --------------------------------------------------------------------------
 # Aplikacja
 # --------------------------------------------------------------------------
-class Hub:
+class Hub(home.HomeMixin):
     def __init__(self, cfg: dict):
         self.cfg = cfg
         self.devices = DeviceManager(cfg)
@@ -869,8 +1000,8 @@ class Hub:
         self.session: ClientSession | None = None
         self.loop: asyncio.AbstractEventLoop | None = None
         self.ip = local_ip()
-        self.timers = Timers(self)
         self.state_dir = Path(cfg["update"]["state_dir"])
+        self.timers = Timers(self, self.state_dir / "timers.json")
         self.updater = updater.Updater(cfg["update"], notify=self.notify)
         self.remote = remote.Remote(cfg["remote"])
         self.tuya = tuya_cloud.TuyaCloud(cfg)
@@ -916,7 +1047,8 @@ class Hub:
         self.live_url = live.URL                 # testy: atrapa serwera Live
         self.presence = presence.Presence(cfg["presence"], local_ip=lambda: self.ip,
                                           power_of=self._power_of, lights_on=self._lights_on,
-                                          names=self._name_of)
+                                          names=self._name_of, bt=bluetooth.bt_present, motion=lambda: self.motion_now(),
+                                          state_file=self.state_dir / "presence.json")
         self._dpms_off = False
         self._quick_busy = False
         self.quick_timeout = 120
@@ -946,6 +1078,13 @@ class Hub:
                     log.error("Konfiguracja [energy]: %s", e)
                 log.error("Kolektor pradu WYLACZONY do czasu poprawy config.toml (hubctl edit)")
             else:
+                # Shelly odpytuje lan_devices.py (sterowanie i pomiar jednym polaczeniem), nie stary adapter kolektora
+                sh = ecfg.get("shelly") or {}
+                if sh.get("hosts"):
+                    cfg["lan"]["hosts"] = list(dict.fromkeys(list(cfg["lan"].get("hosts") or []) + list(sh["hosts"])))
+                if not sh.get("enabled", True):
+                    cfg["lan"]["auto_add"] = [x for x in cfg["lan"].get("auto_add", ["shelly"]) if x != "shelly"]
+                ecfg = dict(ecfg, shelly={"enabled": False})
                 self.energy = energy.EnergyCollector(
                     ecfg, get_tuya_devices=lambda: self.devices.devices.values(),
                     tuya_overrides=cfg.get("devices", {}))
@@ -954,13 +1093,17 @@ class Hub:
         self.est_source = estimates.EstimateSource(
             self.estimates, self.entities, self._product_of, self._has_meter)
         if self.energy:
+            self.energy.sources.append(lan_devices.LanSource(lambda: self.devices.devices.values()))
             self.energy.sources.append(self.est_source)
+        self.home_init(cfg)
 
     def _product_of(self, dev_id: str) -> str:
         return getattr(self.devices.devices.get(dev_id), "product", "")
 
     def _has_meter(self, dev_id: str) -> bool:
         dev = self.devices.devices.get(dev_id)
+        if isinstance(dev, lan_devices.LanDevice):
+            return bool(dev.meters)
         if dev is None or not hasattr(dev, "dps"):
             return False
         tuya_src = next((s for s in (self.energy.sources if self.energy else []) if s.name == "tuya"), None)
@@ -1219,9 +1362,12 @@ class Hub:
                 e["default_power"] = bool(p.get("default_power"))
         if self.energy:
             for e in ents:
-                lv = self.energy.live.get(f"tuya:{e['device']}")
+                uid = e.get("uid") or f"tuya:{e['device']}"
+                lv = self.energy.live.get(uid)
                 if lv:
                     e["power_w"] = lv["power_w"] if lv["ok"] else None
+                # identyfikator w bazie pradu; urzadzenia bez licznika (zarowki) maja szacunek "szac:"
+                e["uid"] = uid if lv or f"szac:{e['id']}" not in self.energy.live else f"szac:{e['id']}"
         return ents
 
     def state(self) -> dict:
@@ -1256,7 +1402,7 @@ class Hub:
                 "estimates": self.estimates.brief(),
                 "kiosk_qr": self.kiosk_qr if self.kiosk_qr and self.kiosk_qr["until"] > time.time() else None,
                 "costs": self.costs, "health": self.health.state, "rotation": self.rotation.brief(),
-                "ts": int(time.time())}
+                **self.home_state(), "ts": int(time.time())}
 
     async def broadcast(self):
         if not self.ws:
@@ -1281,6 +1427,13 @@ class Hub:
             err = await self.devices.set_many([act["id"]], on=bool(act.get("on", False)))
             name = next((e["name"] for e in self.devices.entities() if e["id"] == act["id"]), act["id"])
             msg += f" {name} {'włączone' if act.get('on') else 'wyłączone'}." if not err else f" Nie udało się przełączyć: {name}."
+        elif act.get("type") == "set" and act.get("ids"):        # "za 10 minut zgas swiatlo", "wlacz na 15 minut"
+            err = await self.devices.set_many(act["ids"], **{k: act[k] for k in ("on", "brightness", "temp", "color") if k in act})
+            names = ", ".join(e["name"] for e in self.entities() if e["id"] in act["ids"])
+            verb = "Wyłączone" if act.get("on") is False else "Włączone"
+            log.info("Zaplanowane: %s %s%s", verb.lower(), names, f" - bledy: {err}" if err else "")
+            await self.notify(f"⏰ {verb}: {names}." if not err else f"⏰ {names}: nie odpowiada, spróbuj jeszcze raz.", "info" if not err else "err")
+            return
         log.info("Minutnik %s zakonczony", t["label"])
         await self.notify(msg, "timer")
         asyncio.create_task(self.sound_beep("timer"))
@@ -1656,8 +1809,8 @@ class Hub:
 
     async def presence_tick(self, probe: bool = True) -> dict:
         was = self.presence.state.get("home", True)
-        if probe and self.presence.phones():
-            await self.presence.probe()
+        if probe and (self.presence.phones() or self.presence.bt_phones() or self.presence.bt_watches()):
+            await asyncio.gather(self.presence.probe(), self.presence.probe_bt())
         st = self.presence.evaluate()
         if st["home"] != was:
             await self.presence_changed(st)
@@ -1678,6 +1831,7 @@ class Hub:
                 elif arrive == "saver":
                     self.screen_dim()
         await self.broadcast()
+        await self.presence_event(st)
 
     async def presence_loop(self):
         await asyncio.sleep(15)
@@ -1699,7 +1853,8 @@ class Hub:
         for d in devs:
             d["watts"] = chosen.get(d["id"])
         return {"ok": True, "state": self.presence.evaluate(), "enabled": bool(pc.get("enabled", True)),
-                "phones": self.presence.phone_status(), "away_minutes": int(pc.get("away_minutes", 15)),
+                "phones": self.presence.phone_status(), "bt": self.presence.bt_status(), "watch_hours": float(pc.get("watch_hours", 3)),
+                "motion": bool(pc.get("motion", True)), "motion_now": self.motion_now(), "away_minutes": int(pc.get("away_minutes", 15)),
                 "touch_minutes": int(pc.get("touch_minutes", 30)), "lights": bool(pc.get("lights")),
                 "schedule": self.presence.schedule(), "devices": devs,
                 "screen": {k: self.cfg["screen"].get(k) for k in ("away_off", "arrive", "saver_minutes", "off_method")}}
@@ -1708,8 +1863,20 @@ class Hub:
         new: dict = {}
         if "enabled" in body:
             new["enabled"] = bool(body["enabled"])
-        if "lights" in body:
-            new["lights"] = bool(body["lights"])
+        for k in ("lights", "motion"):
+            if k in body:
+                new[k] = bool(body[k])
+        if "watch_hours" in body:
+            new["watch_hours"] = max(1, min(48, int(float(body["watch_hours"]))))
+        for k, what in (("bt_phones", "telefonu"), ("bt_watches", "zegarka")):
+            if k in body:
+                lines = []
+                for p in body[k] or []:
+                    mac = presence.norm_mac(p.get("mac", "")) if isinstance(p, dict) else ""
+                    if not mac:
+                        raise ValueError(f"Zły adres Bluetooth {what} (6 par znaków, np. A4:5E:60:12:34:56).")
+                    lines.append(re.sub(r"[|\"\n]", " ", str(p.get("name") or "Telefon")).strip()[:30] + "|" + mac)
+                new[k] = [f"{p['name']}|{p['mac']}" for p in presence.parse_phones(lines)]
         for k, lo, hi in (("away_minutes", 3, 240), ("touch_minutes", 1, 240)):
             if k in body:
                 new[k] = max(lo, min(hi, int(body[k])))
@@ -1729,7 +1896,8 @@ class Hub:
             rules = []
             for r in body["schedule"] or []:
                 days = sorted({int(x) for x in (r.get("days") or []) if str(x).isdigit() and 1 <= int(x) <= 7})
-                line = ",".join(str(x) for x in days) + f" {r.get('start', '')}-{r.get('end', '')}"
+                name = re.sub(r"[|\"\n]", " ", str(r.get("name") or "")).strip()[:24]
+                line = ",".join(str(x) for x in days) + f" {r.get('start', '')}-{r.get('end', '')}" + (f"|{name}" if name else "")
                 parsed = presence.parse_schedule([line])
                 if not parsed:
                     raise ValueError("Harmonogram: wybierz dni i dwie różne godziny (GG:MM).")
@@ -1879,6 +2047,9 @@ class Hub:
     def _ask_confirm(self, ents: list[dict], args: dict) -> str:
         names = ", ".join(e["name"] for e in ents)
         verb = "włączyć" if args.get("on") else "wyłączyć"
+        when = args.get("when")
+        if when:
+            verb = (f"{self.when_seconds(when)[1]} {verb}" if "for" not in when else verb)
         self.pending = {"ids": [e["id"] for e in ents], "args": dict(args), "name": names, "verb": verb,
                         "since": time.time(), "until": time.time() + 45}
         log.info("Glos: potwierdzenie - %s %s?", verb, names)
@@ -1887,11 +2058,18 @@ class Hub:
     async def _do_pending(self) -> str:
         p, self.pending = self.pending, None
         a = p["args"]
+        when = a.get("when")
+        if when and "for" not in when:
+            out = self.schedule(p["ids"], p["name"], a, when)
+            await self.broadcast()
+            return out
         errors = await self.devices.set_many(p["ids"], on=a.get("on"), brightness=a.get("brightness"),
                                              temp=a.get("temp"), color=a.get("color"))
         await self.broadcast()
         if errors:
             return "Urządzenie nie odpowiada."
+        if when and a.get("on"):
+            return self.after_on(p["ids"], p["name"], when["for"])
         return f"Gotowe, {'włączyłam' if a.get('on') else 'wyłączyłam'} {p['name']}."
 
     def _confirmed_by_user(self, ids, on) -> bool:
@@ -1920,6 +2098,9 @@ class Hub:
                 reply = await self._do_pending()
             else:
                 self.pending = None             # inne polecenie = pytanie o potwierdzenie przepada
+                said = self.auto.voice(text)     # haslo automatyzacji albo sceny ("dobranoc")
+                if said:
+                    return await self._voice_rule(said, text, speak)
                 local_only = self.voice_engine() == "local"
                 if (not local_only and self.cfg["assistant"].get("route") == "llm_only"
                         and self.llm.provider() in ("claude", "gemini")):
@@ -1937,6 +2118,18 @@ class Hub:
         except Exception as exc:  # noqa: BLE001
             log.exception("Blad obslugi polecenia")
             reply = f"Wystąpił błąd: {exc}"
+        await self.broadcast()
+        if speak and reply and self.cfg["sound"].get("voice", True):
+            await self.say(reply)
+        else:
+            await self.set_voice(state="idle" if self.listener else "off", said=reply)
+        return reply
+
+    async def _voice_rule(self, item: dict, text: str, speak: bool) -> str:
+        scene = "when" not in item
+        ok = (await self.auto.run_scene(item["id"], f"głos: „{text}”"))["ok"] if scene else self.auto.fire(item, f"głos: „{text}”")
+        talks = any(a["type"] == "say" and a["where"] != "phone" for a in item["do"])
+        reply = ("" if talks and speak else f"Dobrze: {item['name']}.") if ok else f"{item['name']}: warunki nie są teraz spełnione."
         await self.broadcast()
         if speak and reply and self.cfg["sound"].get("voice", True):
             await self.say(reply)
@@ -1989,6 +2182,10 @@ class Hub:
         kind = intent["kind"]
         if kind == "silent":
             return ""
+        if kind == "negated":
+            return "Dobrze, niczego nie zmieniam."
+        if kind == "list":
+            return await self.list_intent(intent)
         if kind == "time":
             now = datetime.now()
             return f"Jest {now.hour}:{now.minute:02d}."
@@ -1998,7 +2195,7 @@ class Hub:
             names = {e["id"]: e["name"] for e in self.entities()}
             if intent["metric"] == "cost":
                 await self.interim("Chwileczkę, sprawdzam koszty w arkuszu.")
-            return await assistant.Energy(self.energy, self.energy.tz if self.energy else None).answer(intent, names)
+            return await assistant.Energy(self.energy, self.energy.tz if self.energy else None, self._uid_map()).answer(intent, names)
         if kind == "timer":
             self.timers.add(int(intent["seconds"]), "Minutnik")
             await self.broadcast()
@@ -2012,10 +2209,17 @@ class Hub:
             targets = [t for t in intent["targets"] if t not in self.devices.locked]
             if not targets:
                 return "To urządzenie jest zablokowane w panelu."
-            ask = self._needs_confirm(targets, intent.get("on"))
+            when, args = intent.get("when"), {k: intent.get(k) for k in ("on", "brightness", "temp", "color")}
+            names = ", ".join(e["name"] for e in self.entities() if e["id"] in targets)
+            # na pozniej: stan za 10 minut moze byc inny, wiec "Pytaj" dotyczy kazdego chronionego urzadzenia
+            ask = [e for e in self.entities() if e["id"] in targets and e["protect"] == "confirm"] if when and "for" not in when \
+                else self._needs_confirm(targets, intent.get("on"))
             if ask:
-                return self._ask_confirm(ask, {"on": intent.get("on"), "brightness": intent.get("brightness"),
-                                               "temp": intent.get("temp"), "color": intent.get("color")})
+                return self._ask_confirm(ask, dict(args, **({"when": when} if when else {})))
+            if when and "for" not in when:
+                out = self.schedule(targets, names, args, when)
+                await self.broadcast()
+                return out
             bri = intent.get("brightness")
             if intent.get("delta"):
                 errors = []
@@ -2029,6 +2233,10 @@ class Hub:
             if errors:
                 log.warning("Bledy urzadzen: %s", errors)
                 return "Część urządzeń nie odpowiada."
+            if when and intent.get("on") is not False:
+                out = self.after_on(targets, names, when["for"])
+                await self.broadcast()
+                return out
             return "Gotowe."
         if use_llm and self.llm.provider() in ("claude", "gemini"):
             return await self.llm.ask(text, self.llm_context()) or "Nie zrozumiałem polecenia."
@@ -2047,11 +2255,32 @@ class Hub:
             + ("" if x.get("online", True) else " NIE ODPOWIADA")
             + (f', {x["power_w"]} W' if x.get("power_w") is not None else "") for x in self.entities())
         return (f"Teraz: {days[now.weekday()]} {now:%Y-%m-%d %H:%M} (Poznań). Pogoda: {self.weather.spoken()} "
-                f"Moc całego domu teraz: {e.get('power_w', 'brak pomiaru')} W.\nUrządzenia:\n{devs}")
+                f"Moc całego domu teraz: {e.get('power_w', 'brak pomiaru')} W.\nUrządzenia:\n{devs}" + self._llm_extra())
+
+    def _llm_extra(self) -> str:
+        sens = "; ".join(f"{s['name']}: " + ", ".join(s["text"].values()) for s in self.sensors.list() if s["online"] and s["text"])
+        scenes = ", ".join(s["name"] for s in self.auto.scenes)
+        return (f"\nCzujniki: {sens}" if sens else "") + (f"\nSceny (narzędzie uruchom_scene): {scenes}" if scenes else "")
+
+    def _uid_map(self) -> dict[str, str]:
+        """encja panelu -> identyfikator w bazie pradu (Tuya, Shelly albo szacunek zarowki)."""
+        return {e["id"]: e["uid"] for e in self.entities() if e.get("uid")}
 
     async def tool_call(self, name: str, args: dict) -> dict:
         """Narzedzia dla modelu jezykowego (assistant.TOOLS)."""
-        en = assistant.Energy(self.energy, self.energy.tz) if self.energy else None
+        en = assistant.Energy(self.energy, self.energy.tz, self._uid_map()) if self.energy else None
+        if name == "uruchom_scene":
+            want = automations.norm_text(str(args.get("nazwa") or ""))
+            s = next((x for x in self.auto.scenes if automations.norm_text(x["name"]) == want or x["id"] == args.get("nazwa")), None)
+            return await self.auto.run_scene(s["id"], "asystent") if s else {"ok": False, "blad": "nie ma takiej sceny",
+                                                                               "sceny": [x["name"] for x in self.auto.scenes]}
+        if name == "lista":
+            op = {"dodaj": "add", "pokaz": "read", "skresl": "done", "wyczysc": "clear"}.get(str(args.get("operacja")), "read")
+            which = "zadania" if args.get("lista") == "zadania" else "zakupy"
+            items = [str(x) for x in args.get("pozycje") or [] if str(x).strip()]
+            if op in ("add", "done") and not items:
+                return {"ok": False, "blad": "podaj pozycje"}
+            return {"ok": True, "wynik": await self.list_intent({"op": op, "list": which, "items": items})}
         if name == "lista_urzadzen":
             return {"urzadzenia": [{"id": e["id"], "nazwa": e["name"], "pokoj": e["room"], "rodzaj": e["kind"],
                                     "wlaczone": e["on"], "zablokowane": e["protect"] == "lock",
@@ -2061,7 +2290,14 @@ class Hub:
                 return {"ok": False, "blad": f"nie ma urządzenia o id {args.get('id')}"}
             if args["id"] in self.devices.locked:
                 return {"ok": False, "bledy": ["urządzenie zablokowane w panelu"]}
-            ask = self._needs_confirm([args["id"]], args.get("on"))
+            when = {"after": max(60, int(float(args["za_minut"]) * 60))} if args.get("za_minut") else None
+            if not when and re.fullmatch(r"\d{1,2}:\d{2}", str(args.get("o_godzinie") or "")):
+                hh, mm = (int(x) for x in args["o_godzinie"].split(":"))
+                when = {"at": (hh, mm)} if hh < 24 and mm < 60 else None
+            if when:
+                args = dict(args, when=when)
+            ask = self._needs_confirm([args["id"]], args.get("on")) if not when else \
+                [e for e in self.entities() if e["id"] == args["id"] and e["protect"] == "confirm"]
             if ask and not self._confirmed_by_user([args["id"]], args.get("on")):
                 question = self._ask_confirm(ask, args)
                 return {"ok": False, "wymaga_potwierdzenia": True,
@@ -2069,6 +2305,11 @@ class Hub:
                                      "i poczekaj na odpowiedź. Nie wołaj tego narzędzia ponownie, zanim powie „tak”."}
             if ask:
                 self.pending = None
+            if when:
+                nm = next(e["name"] for e in self.entities() if e["id"] == args["id"])
+                out = self.schedule([args["id"]], nm, args, when)
+                await self.broadcast()
+                return {"ok": True, "zaplanowano": out}
             err = await self.devices.set_many([args["id"]], on=args.get("on"), brightness=args.get("brightness"),
                                               temp=args.get("temp"), color=args.get("color"))
             await self.broadcast()
@@ -2094,7 +2335,7 @@ class Hub:
         """Wywolywane z watku nasluchu."""
         async def run():
             if event == "wake":
-                self.presence.touch()
+                self.interaction("voice")
                 self.screen_wake()
                 await self.speaker.beep()
                 await self.set_voice(state="listening", heard="", said="")
@@ -2128,6 +2369,11 @@ class Hub:
                 self.ip = local_ip() or self.ip      # adres Chromebooka tez potrafi sie zmienic (Stan systemu)
                 await self.devices.poll_all()
                 self.check_key_errors()
+                self.sensors_from_devices()
+                if any(getattr(d, "version_found", False) for d in self.devices.devices.values()):
+                    for d in self.devices.devices.values():
+                        d.version_found = False
+                    self._schedule_ip_save()          # znaleziona wersja protokolu -> devices.json
                 if self.energy:
                     await self.energy.tick(ts)
                 await self.broadcast()
@@ -2169,6 +2415,7 @@ class Hub:
         if self.discovery:
             await self.discovery.start()
             app["tasks"].append(asyncio.create_task(self.discovery.loop()))
+        await self.home_start(app)
         self.start_listener()
 
     def start_listener(self):
@@ -2360,6 +2607,7 @@ class Hub:
             self.listener.stop()
         if self.discovery:
             self.discovery.stop()
+        self.home_stop()
         if self._ips_task and not self._ips_task.done():   # nowe adresy nie moga przepasc przy restarcie
             self._ips_task.cancel()
             try:
@@ -2373,7 +2621,32 @@ class Hub:
 
 def make_app(hub: Hub) -> web.Application:
     rem = getattr(hub, "remote", None)
-    app = web.Application(middlewares=[rem.middleware()] if rem else [])
+
+    @web.middleware
+    async def safe_api(request, handler):
+        """Zle zapytanie (nie JSON, nie obiekt, tekst zamiast liczby) = 400 z opisem, a nie "500 Server got itself in
+        trouble". Bledy w kodzie trafiaja z pelnym sladem do logu (hubctl logs)."""
+        if not request.path.startswith("/api/"):
+            return await handler(request)
+        try:
+            if request.method in ("POST", "PUT", "DELETE") and request.can_read_body and (await request.read()).strip():
+                if not isinstance(await request.json(), dict):
+                    return web.json_response({"ok": False, "error": "Zapytanie musi być obiektem JSON."}, status=400)
+            return await handler(request)
+        except web.HTTPException:
+            raise
+        except json.JSONDecodeError:
+            return web.json_response({"ok": False, "error": "Zapytanie nie jest poprawnym JSON."}, status=400)
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            log.warning("API %s %s: zle dane (%s: %s)", request.method, request.path, type(exc).__name__, exc, exc_info=True)
+            return web.json_response({"ok": False, "error": f"Niepoprawne dane: {exc}"}, status=400)
+        except (asyncio.CancelledError, ConnectionError):
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.exception("API %s %s", request.method, request.path)
+            return web.json_response({"ok": False, "error": f"Błąd usługi: {exc}"}, status=500)
+
+    app = web.Application(middlewares=([rem.middleware()] if rem else []) + [safe_api])
     app.on_startup.append(hub.on_startup)
     app.on_cleanup.append(hub.on_cleanup)
     r = web.RouteTableDef()
@@ -2381,7 +2654,7 @@ def make_app(hub: Hub) -> web.Application:
     @r.get("/")
     async def index(_):
         web_dir = HERE / "web"
-        ver = str(int(max((web_dir / f).stat().st_mtime for f in ("panel.js", "panel2.js", "panel.css", "wake-worklet.js"))))
+        ver = str(int(max((web_dir / f).stat().st_mtime for f in ("panel.js", "panel2.js", "panel3.js", "panel.css", "panel3.css", "wake-worklet.js"))))
         html = (web_dir / "index.html").read_text(encoding="utf-8").replace("__V__", ver)
         return web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-store"})
 
@@ -2449,6 +2722,8 @@ def make_app(hub: Hub) -> web.Application:
         kiosk = not (rem and rem.is_remote(request)) and remote.Remote.client_ip(request) in ("127.0.0.1", "::1")
         if kiosk:
             hub.kiosk_ws.add(ws)
+        elif rem and rem.is_remote(request):
+            hub.interaction("remote")
         await ws.send_str(json.dumps(hub.state(), ensure_ascii=False))
         try:
             async for msg in ws:
@@ -2960,11 +3235,11 @@ def make_app(hub: Hub) -> web.Application:
         elif body.get("action") == "dim":
             hub.screen_dim()
         else:
-            hub.presence.touch()
             was_home = hub.presence.state.get("home", True)
+            hub.interaction()
             hub.screen_wake()
-            if not was_home and hub.presence.evaluate()["home"]:
-                await hub.broadcast()
+            if not was_home:
+                await hub.presence_tick(probe=False)
         if "brightness" in body:
             hub.backlight.set_percent(int(body["brightness"]))
         return web.json_response({"ok": True, "asleep": hub.backlight.asleep})
@@ -3005,9 +3280,9 @@ def make_app(hub: Hub) -> web.Application:
     @r.post("/api/presence/touch")
     async def presence_touch(_):
         was = hub.presence.state.get("home", True)
-        hub.presence.touch()
-        if not was and hub.presence.evaluate()["home"]:
-            await hub.broadcast()
+        hub.interaction()
+        if not was:                      # dotyk pierwszy zauwazyl powrot: powitanie i automatyzacje jak przy telefonie
+            await hub.presence_tick(probe=False)
         return web.json_response({"ok": True})
 
     @r.post("/api/presence/check")
@@ -3164,6 +3439,8 @@ def make_app(hub: Hub) -> web.Application:
         return web.json_response({"ok": True, "devices": len(hub.devices.devices),
                                   "demo": hub.devices.demo})
 
+    home.add_routes(r, hub, body_of)
+
     # --- kolektor pradu -------------------------------------------------------
     def no_energy():
         return web.json_response({"ok": False, "error": "kolektor pradu wylaczony (sprawdz [energy] i logi)"},
@@ -3284,7 +3561,7 @@ def make_app(hub: Hub) -> web.Application:
         old = hub.load_panel()
         hub.panel_file.unlink(missing_ok=True)
         panel = hub.load_panel()
-        keep = {k: old[k] for k in ("presets", "theme") if old.get(k)}
+        keep = {k: old[k] for k in ("presets", "theme", "mig") if old.get(k)}
         if keep:
             try:
                 panel = hub.save_panel(dict(panel, **keep))

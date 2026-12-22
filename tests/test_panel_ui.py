@@ -83,7 +83,7 @@ async def main():
         pg.on("pageerror", lambda e: errs.append(str(e)))
         await pg.goto(url)
         await pg.wait_for_selector(".mod .dev-tile")
-        ok(await pg.locator("#pages button").count() == 3, "3 strony")
+        ok(await pg.locator("#pages button").count() == 4, "4 strony (Dom, Centrum, Prad, Narzedzia)")
         ok(await pg.locator(".mod").count() == 10, "10 modulow na stronie Dom")
         ok(await pg.locator(".mochi").count() == 1, "Mochi")
         ok("ROOM LED" in await pg.inner_text(".mod[data-mid=d-light]"), "modul swiatla znalazl zarowke (auto:bulb:0)")
@@ -141,7 +141,9 @@ async def main():
         await pg.mouse.move(150, 135, steps=5)
         await pg.mouse.up()
         await pg.wait_for_timeout(1500)
-        ok(await pg.inner_text("#pages button.on") == "Prąd", "przesuniecie zmienia strone")
+        ok(await pg.inner_text("#pages button.on") == "Centrum", "przesuniecie zmienia strone")
+        await pg.click("#pages [data-page='2']")
+        await pg.wait_for_timeout(1200)
         painted = await pg.evaluate("""() => { const c = document.querySelector('canvas[data-chart]');
             const g = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
             let n = 0; for (let i = 0; i < g.length; i += 4) if (g[i + 1] > 150 && g[i] < 120) n++; return n; }""")

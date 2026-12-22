@@ -151,6 +151,20 @@ Złotówki liczy tylko arkusz Google; panel pokazuje W i kWh.
 
 Własna grafika Mochi: `hubctl mascot /folder` z plikami `idle`, `happy`, `listening`, `thinking`, `speaking`, `sleep` (`.png`, `.gif`, `.webp` albo `.svg`; wystarczy `idle`).
 
+## Automatyzacje, sceny i powitanie
+
+⚙ → **Automatyzacje**: reguła ma trzy części — **Kiedy** (ktoś wraca, godzina, zachód słońca, pralka skończyła, czujnik, przycisk, hasło, pierwszy dotyk…), **Tylko jeśli** (godziny, dni, ciemno, minęło tyle czasu, pogoda, stan urządzenia; każdy warunek można odwrócić) i **Zrób** (światło, gniazdko, mowa Mochi w domu lub na telefonie, napis pod zegarem, ekran, minutnik, scena…). „Gotowe przykłady” wypełniają całość za Ciebie, „Wypróbuj akcje” sprawdza ją od razu, a „Dziennik” mówi, dlaczego reguła ruszyła albo nie.
+
+Powitanie „Witaj w domu” jest włączone od razu (po co najmniej godzinie nieobecności, w godzinach 7:00–22:30), ale wymaga ⚙ → **Obecność w domu**: telefonu w Wi-Fi albo przez Bluetooth (bez parowania).
+
+⚙ → **Sceny**: kilka akcji na jeden przycisk albo hasło („dobranoc”, „wychodzę”).
+
+Głosem też na później: „zgaś światło za 10 minut”, „wyłącz komputer o 22:30”, „włącz światło na 15 minut”, „dopisz mleko do listy zakupów”.
+
+## Inne urządzenia: Shelly, WLED, Tasmota, WiZ, Bluetooth
+
+⚙ → **Szukaj w domu** przeszukuje sieć i Bluetooth. Shelly bez hasła dodaje się samo; pozostałe przyciskiem. Sterowanie jest lokalne, bez chmury. Przez Bluetooth: czujniki BTHome (np. Shelly BLU) i Xiaomi z oprogramowaniem ATC/pvvx, głośnik dla Mochi, telefon do wykrywania obecności. WiZ wymaga włączenia „Allow local communication” w aplikacji.
+
 ## Dostęp z komputera (i później z telefonu)
 
 Panel da się otworzyć z komputera w sieci domowej:

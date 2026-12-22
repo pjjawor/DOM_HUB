@@ -91,22 +91,23 @@ def devices(ents: list[dict], demo: bool) -> dict:
     bad_key = [e["name"] for e in ents if e.get("key_error")]
     off = [e["name"] for e in ents if not e.get("online") and not e.get("key_error")]
     n, on = len(ents), sum(1 for e in ents if e.get("online"))
-    val = f"Tuya {on}/{n} odpowiada"
+    brand = "Razem" if any(e.get("brand") for e in ents) else "Tuya"      # sa tez Shelly/WiZ/WLED/Tasmota
+    val = f"{brand} {on}/{n} odpowiada"
     if bad_key:
         return item("dev", "bad", "Urządzenia", f"zły klucz: {', '.join(bad_key)}",
                     f"{', '.join(bad_key)} nie przyjmuje klucza — zwykle po ponownym sparowaniu w aplikacji.",
                     "Ustawienia → Dodaj urządzenia → Napraw.", "tuya", short=f"zły klucz ({len(bad_key)})")
     if on == 0:
-        return item("dev", "bad", "Urządzenia", f"Tuya 0/{n} odpowiada",
+        return item("dev", "bad", "Urządzenia", f"{brand} 0/{n} odpowiada",
                     "Żadne urządzenie nie odpowiada w sieci domowej.",
-                    "Sprawdź Wi-Fi 2,4 GHz na routerze; czy DomHub jest w tej samej sieci.", "cmds", short=f"Tuya 0/{n}")
+                    "Sprawdź Wi-Fi 2,4 GHz na routerze; czy DomHub jest w tej samej sieci.", "cmds", short=f"{brand} 0/{n}")
     if off:
         return item("dev", "warn", "Urządzenia", val,
                     f"Nie odpowiada: {', '.join(off)}. Pozostałe sterowane lokalnie, bez chmury.",
                     "Zwykle to wyłączona listwa albo brak prądu w gniazdku. DomHub sam je znajdzie po włączeniu.",
-                    "devices", short=f"Tuya {on}/{n}")
+                    "devices", short=f"{brand} {on}/{n}")
     return item("dev", "ok", "Urządzenia", val,
-                f"Wszystkie {n} odpowiadają. Sterowanie lokalne (sieć domowa), bez chmury Tuya.", short=f"Tuya {on}/{n}")
+                f"Wszystkie {n} odpowiadają. Sterowanie lokalne (sieć domowa), bez chmury Tuya.", short=f"{brand} {on}/{n}")
 
 
 def engine_reason(hub, chosen: str, now: str, inet: str) -> tuple[str, str]:

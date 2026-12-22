@@ -114,6 +114,10 @@ devices_file = "{d / 'devices.json'}"
 cloud_vault = "{d / 'tuya_cloud.enc'}"
 cloud_state = "{d / 'tuya_cloud.json'}"
 poll_seconds = 60
+[lan]
+enabled = false
+[bluetooth]
+enabled = false
 [energy]
 enabled = false
 [update]
@@ -186,7 +190,9 @@ state_dir = "{d}"
         # --- 4. noc bez pradu: gniazdko znika, rano wraca pod tym samym adresem -> kafelek ozywa od razu
         UNPOWERED.add("bf_pc")
         await h.devices.poll_all()
-        ok(not pc.online, "bez pradu = niedostepne")
+        ok(pc.online and not pc.fresh and pc.misses == 1, "jeden nieudany odczyt (slabe Wi-Fi) to jeszcze nie offline")
+        await h.devices.poll_all()
+        ok(not pc.online, "dwa odczyty z rzedu bez odpowiedzi = niedostepne")
         async with cs.get(api + "/api/state") as r:
             ok(next(x for x in (await r.json())["devices"] if x["device"] == "bf_pc")["online"] is False, "panel: niedostepne")
         send(pkt("bf_pc", "10.0.0.3"))          # jeszcze bez pradu? rozgloszenie, ale odczyt sie nie udaje

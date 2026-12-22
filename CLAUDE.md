@@ -10,7 +10,7 @@
 - Dziennik projektu w repo: docs/ROADMAP.md (stan, zrobione wedlug dni, co czeka na Piotra, co nieprzetestowane, co dalej).
   Po kazdej wiekszej zmianie dopisz ja tam w tym samym commicie i zaktualizuj sekcje "Stan na ...". Bez danych osobowych.
 - Zasady: Chromebook mierzy (parametry fizyczne), arkusz Google interpretuje (zlotowki). Bez dodatkowego serwera.
-- Przed commitem: python -I tests/test_energy.py && python -I tests/test_hub.py && python -I tests/test_devices_sp6.py && python -I tests/test_panel.py && python -I tests/test_assistant.py && python -I tests/test_remote.py && python -I tests/test_tuya_cloud.py && python -I tests/test_tuya_app.py && python -I tests/test_voice.py && python -I tests/test_discovery.py && python -I tests/test_kiosk.py && python -I tests/test_extras.py && python -I tests/test_estimates.py && python -I tests/test_presence.py && python -I tests/test_commands.py && python -I tests/test_stt.py && python -I tests/test_engines.py && python -I tests/test_status.py && python -I tests/test_panel_ui.py && sudo python3 -I tests/test_update_runner.py ; bash -n na skryptach.
+- Przed commitem: python -I tests/test_energy.py && python -I tests/test_hub.py && python -I tests/test_devices_sp6.py && python -I tests/test_panel.py && python -I tests/test_assistant.py && python -I tests/test_remote.py && python -I tests/test_tuya_cloud.py && python -I tests/test_tuya_app.py && python -I tests/test_voice.py && python -I tests/test_discovery.py && python -I tests/test_kiosk.py && python -I tests/test_extras.py && python -I tests/test_estimates.py && python -I tests/test_presence.py && python -I tests/test_commands.py && python -I tests/test_stt.py && python -I tests/test_engines.py && python -I tests/test_status.py && python -I tests/test_panel_ui.py && python -I tests/test_lan.py && python -I tests/test_bluetooth.py && python -I tests/test_automations.py && python -I tests/test_home_ui.py && sudo python3 -I tests/test_update_runner.py ; bash -n na skryptach.
   Te same testy uruchamia GitHub Actions (.github/workflows/testy.yml) przy kazdym pushu.
   Aktualizacja z panelu uruchamia je NA CHROMEBOOKU (update-runner.sh), wiec test nie moze czytac prawdziwych sciezek
   (/var/lib/domhub, /etc/domhub, modele Vosk/Piper): kazda sciezka z DEFAULTS uzyta w tescie musi byc podmieniona
@@ -160,3 +160,28 @@
   (pw-dump/wpctl) i h.apply_volume - na Chromebooku prawdziwy PortAudio zawiesil test aktualizacji (2026-12-19).
   W usludze lista mikrofonow przez audio.list_inputs_async (watek demon, limit 4 s). update-runner: test pod
   `timeout -s ABRT 600` + `-X faulthandler` (stos w logu przy zawieszeniu), PYTHONUNBUFFERED.
+- Automatyzacje i sceny (app/automations.py, /var/lib/domhub/automations.json, UI: panel3.js openAutos/openScenes/openEditor):
+  regula = when (wyzwalacze, wystarczy jeden) + if (warunki, match all|any, kazdy moze miec "not") + do (akcje po kolei) + cooldown.
+  Nowy rodzaj pola: clean_* + describe* w automations.py ORAZ wpis w SPEC w panel3.js (test_home_ui rysuje i czyta kazdy).
+  Wyzwalacz to chwila zmiany: stan zastany po starcie nic nie uruchamia. Zapetlenie (12/min) wylacza regule. Dziennik mowi,
+  dlaczego regula NIE ruszyla. Engine nie zna Hub: uzywa metod z home.HomeMixin (w tescie atrapa Home z przestawianym zegarem).
+- app/home.py (HomeMixin + add_routes): powitanie (state.banner, dotyk po 3 s je chowa), polecenia dla ekranu (state.kiosk_cmd: wake|
+  saver|off|page; panel wykonuje je raz, nie po wczytaniu strony), state.spoken (mowa na telefonie), listy zakupy/zadania,
+  "za 10 minut..." (schedule/after_on -> Timers z akcja {"type":"set"}). Zle zapytanie API -> 400 (hub.safe_api), nigdy 500.
+- Timers zapisuja sie w timers.json; spozniona akcja "wylacz" wykonuje sie po starcie (do 12 h), "wlacz" tylko do 10 min.
+- Czujniki (app/sensors.py): jedna lista miar MEASURES dla Tuya/Shelly/BLE; kopia nazw w MEAS w panel3.js. Czujnik Tuya
+  (SENSOR_CATEGORIES w hub.py) nie jest przelacznikiem.
+- Tuya: jeden zgubiony pakiet != offline (2 nieudane odczyty; polecenie ponawiane raz). Zla wersja protokolu -> sama szuka
+  3.5/3.4/3.3/3.1 (najwyzej co 10 min). Wartosc nieswieza (fresh = False) nie trafia do pomiarow.
+- Urzadzenia LAN bez chmury (app/lan_devices.py: Shelly Gen1-4, WLED, Tasmota, WiZ; app/scanner.py: mDNS, SSDP, WiZ UDP, ARP, port 80):
+  lan_devices.json (hasla Shelly tylko tam), klucz to MAC, nowy adres IP znajduje sie sam. [lan] auto_add = ["shelly"].
+  Shelly jest tez w kolektorze pradu (energy.py) - merge_readings laczy oba zrodla, zeby nie liczyc dwa razy.
+- Bluetooth (app/bluetooth.py): BlueZ przez dbus-fast (skan, BTHome v2, ATC/pvvx, parowanie glosnika); obecnosc telefonu bez parowania:
+  bt_present = polaczenie L2CAP PSM 1 (odmowa = telefon jest, "error" = nie wiadomo, nigdy dowod nieobecnosci). Nasluch BLE w tle
+  tylko, gdy dodano czujnik. Kilka kart: [bluetooth] adapter, a gdy sie nie wlacza - nastepna. Zegarek zostawiony w domu nic nie
+  znaczy: liczy sie pojawienie po watch_hours. Test: prawdziwy dbus-daemon z udawanym BlueZ (bez dbus-fast czesc sie pomija).
+- Obecnosc: okna harmonogramu maja nazwy ("1-5 08:00-16:00|Praca" -> wyzwalacz "powrot z: Praca"); stan w presence.json, wiec
+  restart w czasie nieobecnosci nie daje falszywego powitania. Prawdziwych godzin i adresow nie wpisuj do repo (publiczne).
+- panel3.js/panel3.css (laduja sie po panel2.js): nowe moduly, style wlacznikow (theme.sw, modul switches), motywy, tla (theme.bg), motyw
+  nocny (theme.night), gotowe strony PAGE_TPL, migratePanel3 (panel.mig: jednorazowo strona "Centrum"). Akcje dotyku: ACT3.
+  Celeron: bez ciaglych animacji i duzych rozmyc. Pola tekstowe tylko w oknach (moduly przerysowuja sie co stan), z data-osk.

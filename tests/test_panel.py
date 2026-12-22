@@ -58,7 +58,7 @@ p = hub.validate_panel({"pages": [{"title": "A", "modules": [{"type": "clock", "
                                                                {"bad": 1}, "x"]}]})
 m = p["pages"][0]["modules"]
 ok(len(m) == 1 and (m[0]["x"], m[0]["y"], m[0]["w"], m[0]["h"]) == (11, 7, 1, 1), f"przyciecie do siatki: {m}")
-for bad in ({}, {"pages": []}, {"pages": "x"}, {"pages": [{"modules": [{"type": "x"}] * 90}]}):
+for bad in ({}, {"pages": []}, {"pages": "x"}, {"pages": [{"modules": [{"type": "x"}] * 170}]}):
     try:
         hub.validate_panel(bad)
         ok(False, f"powinien odrzucic {str(bad)[:40]}")
@@ -91,7 +91,7 @@ async def main():
         async with cs.get(api + "/static/panel.js") as r:
             ok(r.status == 200, "statyczny panel.js")
         st, pnl = await call("GET", "/api/panel")
-        ok([x["title"] for x in pnl["pages"]] == ["Dom", "Prąd", "Narzędzia"], "domyslny panel")
+        ok([x["title"] for x in pnl["pages"]] == ["Dom", "Centrum", "Prąd", "Narzędzia"], "domyslny panel")
         pnl["pages"][0]["title"] = "Mój dom"
         st, res = await call("PUT", "/api/panel", pnl)
         ok(st == 200 and res["ok"] and (d / "panel.json").exists(), res)

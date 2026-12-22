@@ -89,6 +89,8 @@ PW = [{"id": 31, "type": "PipeWire:Interface:Metadata", "props": {"metadata.name
 st = audio.parse_pw_dump(PW)
 ok([(x["id"], x["usb"], x["default"]) for x in st["sinks"]] == [(45, False, True), (61, True, False)], st)
 ok(audio.choose_sink("auto", st["sinks"])["id"] == 61, "auto -> glosnik USB")
+BT = {"id": 77, "name": "JBL Flip", "node": "bluez_output.AA_BB.1", "usb": False, "bt": True, "default": False}
+ok(audio.choose_sink("auto", st["sinks"] + [BT])["id"] == 77, "auto -> polaczony glosnik Bluetooth przed USB")
 ok(audio.choose_sink("Built-in Audio Analog Stereo", st["sinks"])["id"] == 45 and audio.choose_sink("", st["sinks"]) is None,
    "wybor po nazwie, puste = bez zmian")
 PW[0]["metadata"][0]["value"] = json.dumps({"name": "alsa_output.usb-Jabra_SPEAK_410_USB-00.analog-stereo"})

@@ -72,6 +72,15 @@ def match_targets(words: list[str], entities: list[dict]) -> list[str]:
         name_score = hit / len(name_stems) if name_stems else 0
         room_hit = bool(room_stems) and all(s in stems for s in room_stems)
         scored.append((e["id"], name_score, room_hit))
+    generic = any(w.startswith(g) for w in words for g in GENERIC)
+    room_known = generic and any(s[2] for s in scored)
+    if generic:
+        # "zapal swiatlo w kuchni" nie moze zlapac gniazdka "KACIK KUCHENNY" po kawalku nazwy; "swiatlo i komputer" - tak
+        kinds = {e["id"]: e["kind"] for e in entities}
+        named = [s[0] for s in scored if s[1] >= 1 and kinds[s[0]] != "bulb"]
+        if named and not any(s[1] >= 0.5 and kinds[s[0]] == "bulb" for s in scored) and " i " in f" {' '.join(words)} ":
+            return [i for i in kinds if kinds[i] == "bulb"] + named
+        scored = [s for s in scored if kinds[s[0]] == "bulb" or s[1] >= 1]
     best = max((s[1] for s in scored), default=0)
     if best >= 0.5:
         picked = [s for s in scored if s[1] == best]
@@ -86,6 +95,8 @@ def match_targets(words: list[str], entities: list[dict]) -> list[str]:
         rooms = [r for r in rooms if kinds.get(r) == "bulb"]
     if rooms:
         return rooms
+    if room_known:                     # pokoj znany, ale bez zarowek: nie zapalaj swiatel w calym domu
+        return []
     if any(w.startswith(g) for w in words for g in GENERIC):
         return [e["id"] for e in entities if e["kind"] == "bulb"] or [e["id"] for e in entities]
     return []
@@ -100,7 +111,7 @@ COLORS = {"czerwon": "#ff2d2d", "zielon": "#2fd16b", "niebiesk": "#3a4dff", "fio
           "rozow": "#ff2d92", "pomarancz": "#ff8a00", "zolt": "#ffcc00", "turkus": "#00c7be"}
 TEMPS = {"ciepl": 0, "neutraln": 50, "zimn": 100, "dzienn": 100}
 PRESET_WORDS = {"film": "film", "kino": "film", "nocn": "noc", "relaks": "relaks", "czytan": "czytanie",
-                "jasn": "jasno"}
+                "jasno": "jasno", "jasne": "jasno", "jasny": "jasno"}
 PRESETS = {"film": {"brightness": 12, "color": "#3a4dff"}, "noc": {"brightness": 3, "color": "#ff5a00"},
            "relaks": {"brightness": 35, "temp": 10}, "czytanie": {"brightness": 100, "temp": 45},
            "jasno": {"brightness": 100, "temp": 60}}
@@ -124,20 +135,107 @@ def parse_period(words: list[str], default: str) -> str:
     return default
 
 
-def parse_duration(words: list[str]) -> int | None:
-    """'10 minut', 'pol godziny', 'dwie minuty', '90 sekund' -> sekundy."""
-    j = " ".join(words)
-    if "pol godziny" in j:
-        return 1800
-    nums = [w for w in words if w not in ("pol",)]
-    n = parse_number([{"dwie": "dwa"}.get(w, w) for w in nums])
-    if any(w.startswith("godzin") for w in words):
-        return (n or 1) * 3600
-    if any(w.startswith("sekund") for w in words):
-        return n or 30
-    if any(w.startswith("minut") for w in words) or n:
-        return (n or 1) * 60
+UNIT_S = (("godzin", 3600), ("minut", 60), ("min", 60), ("sekund", 1))
+HALF = ("pol", "poltora", "poltorej")
+NUM_ALIAS = {"dwie": "dwa", "jedna": "jeden", "jednej": "jeden", "dwoch": "dwa", "trzech": "trzy",
+             "pieciu": "piec", "dziesieciu": "dziesiec", "pietnastu": "pietnascie", "kwadrans": "kwadrans"}
+
+
+def _is_num(w: str) -> bool:
+    return w.isdigit() or w in UNITS or w in TENS
+
+
+def parse_duration(words: list[str], bare_minutes: bool = True) -> int | None:
+    """'10 minut', 'pol godziny', 'godzine i 20 minut', '2 godziny 30 minut', 'poltorej godziny', 'kwadrans',
+    '2 minuty 30 sekund' -> sekundy. bare_minutes: sama liczba bez jednostki to minuty."""
+    ws = [NUM_ALIAS.get(w, w) for w in words]
+    if "kwadrans" in ws:
+        return 900
+    total, found, nums = 0.0, False, []
+    for i, w in enumerate(ws):
+        if _is_num(w) or w in HALF:
+            nums.append(w)
+            continue
+        unit = next((s for p, s in UNIT_S if w == p or (p != "min" and w.startswith(p))), None)
+        if w == "minutnik" or w.startswith("minutnik"):
+            unit = None
+        if unit:
+            plain = [x for x in nums if x not in HALF]
+            n = float(parse_number(plain) or 0) if plain else 0.0
+            if "pol" in nums:                       # "pol godziny", "2 i pol godziny"
+                n += 0.5
+            elif any(x.startswith("poltor") for x in nums):
+                n = 1.5
+            elif not plain:
+                n = 1.0                             # "na godzine"
+            total, found, nums = total + n * unit, True, []
+        elif w not in ("i", "oraz"):
+            nums = nums if found else []
+    if not found and bare_minutes:
+        n = parse_number([w for w in ws if _is_num(w)]) if any(_is_num(w) for w in ws) else None
+        return n * 60 if n else None
+    return int(total) if found and total >= 1 else None
+
+
+CLOCK_RE = re.compile(r"\bo (?:godzinie )?(\d{1,2})(?:[ :.](\d{2}))?\b")
+CLOCK_WORDS = {"polnocy": (0, 0), "poludniu": (12, 0)}
+HOURS = {"pierwszej": 1, "drugiej": 2, "trzeciej": 3, "czwartej": 4, "piatej": 5, "szostej": 6, "siodmej": 7, "osmej": 8,
+         "dziewiatej": 9, "dziesiatej": 10, "jedenastej": 11, "dwunastej": 12, "trzynastej": 13, "czternastej": 14,
+         "pietnastej": 15, "szesnastej": 16, "siedemnastej": 17, "osiemnastej": 18, "dziewietnastej": 19,
+         "dwudziestej": 20}
+ORD = {"pierwszej": 1, "drugiej": 2, "trzeciej": 3}
+
+
+def parse_when(n: str) -> tuple[dict | None, str]:
+    """"za 10 minut ..." -> ({"after": 600}, reszta); "o 22 30 ..." -> ({"at": (22, 30)}, reszta);
+    "... na 15 minut" -> ({"for": 900}, reszta). n = tekst po norm()."""
+    dur = r"((?:\w+ ){0,4}?(?:godzin\w*|minut[ya]?|min|sekund\w*|kwadrans)(?: (?:i )?(?:\w+ ){1,2}?(?:minut[ya]?|min|sekund\w*))?)"
+    m = re.search(r"\bza " + dur + r"\b", n)
+    if m:
+        sec = parse_duration(m.group(1).split(), bare_minutes=False)
+        if sec:
+            return {"after": sec}, (n[:m.start()] + " " + n[m.end():]).strip()
+    m = CLOCK_RE.search(n)
+    if m and int(m.group(1)) < 24 and int(m.group(2) or 0) < 60:
+        return {"at": (int(m.group(1)), int(m.group(2) or 0))}, (n[:m.start()] + " " + n[m.end():]).strip()
+    m = re.search(r"\bo (?:godzinie )?(polnocy|dwudziestej (?:pierwszej|drugiej|trzeciej)|" + "|".join(HOURS) + r")\b", n)
+    if m:
+        w = m.group(1).split()
+        hm = CLOCK_WORDS.get(w[0]) or (HOURS[w[0]] + (ORD.get(w[1], 0) if len(w) > 1 else 0), 0)
+        return {"at": hm}, (n[:m.start()] + " " + n[m.end():]).strip()
+    m = re.search(r"\bna " + dur + r"\b", n)
+    if m:
+        sec = parse_duration(m.group(1).split(), bare_minutes=False)
+        if sec:
+            return {"for": sec}, (n[:m.start()] + " " + n[m.end():]).strip()
+    return None, n
+
+
+LIST_NAMES = {"zakup": "zakupy", "zadan": "zadania", "spraw": "zadania", "rzeczy do": "zadania"}
+
+
+def parse_list(text: str) -> dict | None:
+    """Lista zakupow / zadan: "dodaj mleko i chleb do listy zakupow", "co jest na liscie zakupow",
+    "usun mleko z listy", "wyczysc liste zakupow". Nazwy produktow zostaja z ogonkami."""
+    t = re.sub(r"[.!?]+$", "", text.strip())
+    n = norm(t)
+    which = "zadania" if re.search(r"\b(?:zadan|spraw)\w*", n) else "zakupy"
+    m = re.match(r"(?i)^(?:dodaj|dopisz|wpisz|zapisz|dorzuć|dorzuc)\s+(?:mi\s+)?(?:do|na)\s+list\w+(?:\s+(?:zakup\w*|zada\w*))?\s*[:,]?\s+(.+)$", t) or \
+        re.match(r"(?i)^(?:dodaj|dopisz|wpisz|zapisz|dorzuć|dorzuc)\s+(?:mi\s+)?(.+?)\s+(?:do|na)\s+list\w+(?:\s+(?:zakup\w*|zada\w*))?$", t)
+    if m:
+        items = [x.strip(" ,.") for x in re.split(r"\s*,\s*|\s+(?:i|oraz)\s+", m.group(1)) if x.strip(" ,.")]
+        return {"kind": "list", "op": "add", "list": which, "items": items[:20]} if items else None
+    if re.search(r"\b(?:wyczysc|oproznij|skasuj|usun) (?:cala )?liste\b", n):
+        return {"kind": "list", "op": "clear", "list": which}
+    m = re.match(r"(?i)^(?:usuń|usun|skreśl|skresl|wykreśl|wykresl|kupiłem|kupilem|kupiłam|kupilam)\s+(.+?)(?:\s+z\s+list\w+(?:\s+\w+)?)?$", t)
+    if m and ("list" in n or n.startswith("kupil") or n.startswith(("skresl", "wykresl"))):
+        return {"kind": "list", "op": "done", "list": which, "items": [m.group(1).strip()]}
+    if re.search(r"\b(?:co|jaka|jakie|przeczytaj|pokaz)\b.*\blis(?:t|c)\w*", n) or re.search(r"\bco (?:mam|trzeba) kupic\b", n):
+        return {"kind": "list", "op": "read", "list": which}
     return None
+
+
+NEGATED = re.compile(r"\bnie (?:trzeba |musisz )?(?:wlacz|zapal|zaswiec|odpal|zalacz|gas|zgas|wylacz|rozjasn|przyciemn|sciemn|przygas)")
 
 
 def match_named(words: list[str], entities: list[dict]) -> list[str]:
@@ -156,6 +254,11 @@ def parse(text: str, entities: list[dict]) -> dict:
     words = n.split()
     if not words:
         return {"kind": "silent"}
+    if NEGATED.search(n):                   # "nie wlaczaj swiatla" - dawniej je ZAPALALO
+        return {"kind": "negated"}
+    lst = parse_list(text)
+    if lst:
+        return lst
     has = lambda group: any(w.startswith(g) for w in words for g in group)  # noqa: E731
 
     if len(words) <= 2 and (has(SILENT) or words[0] == "stop"):
@@ -180,12 +283,23 @@ def parse(text: str, entities: list[dict]) -> dict:
         secs = parse_duration(words)
         return {"kind": "timer", "seconds": secs} if secs else {"kind": "unknown"}
 
+    # "za 10 minut zgas swiatlo", "o 22:30 wylacz komputer", "wlacz swiatlo na 15 minut" - dawniej wykonywalo sie od razu
+    if has(OFF_WORDS + ON_WORDS + BRIGHT_WORDS):
+        when, rest = parse_when(n)
+        if when:
+            inner = parse(rest, entities)
+            if inner.get("kind") == "lights" and inner.get("targets"):
+                if "for" not in when or inner.get("on") is not None or inner.get("brightness"):
+                    return dict(inner, when=when)
+
     if ("co" in words or "ktore" in words) and any(w.startswith(("wlaczon", "zapalon", "dziala")) for w in words):
         return {"kind": "status"}
 
     color = next((c for k, c in COLORS.items() if has((k,))), None)
     temp = next((t for k, t in TEMPS.items() if has((k,))), None)
-    preset = next((p for k, p in PRESET_WORDS.items() if has((k,))), None) if has(("tryb", "swiatl", "ustaw")) else None
+    # "ustaw jasnosc na 40 procent" to jasnosc, a nie tryb "Jasno" (zmienial barwe zarowki)
+    preset = next((p for k, p in PRESET_WORDS.items() if any(w.startswith(k) and not w.startswith("jasnosc") for w in words)),
+                  None) if has(("tryb", "swiatl", "ustaw")) else None
     if (color or temp is not None or preset) and has(("ustaw", "zmien", "zrob", "daj", "kolor", "barw", "tryb",
                                                       "swiatl", "lamp", "wlacz", "zapal")):
         targets = match_targets(words, entities)
@@ -203,6 +317,9 @@ def parse(text: str, entities: list[dict]) -> dict:
             intent["brightness"] = max(1, min(100, number))
         return intent
 
+    if has(("ustaw", "daj", "zmien")) and has(GENERIC) and parse_number(words) is not None and not has(BRIGHT_WORDS):
+        words = words + ["procent"]          # "ustaw swiatlo na 30"
+        has = lambda group: any(w.startswith(g) for w in words for g in group)  # noqa: E731
     off, on, bright = has(OFF_WORDS), has(ON_WORDS), has(BRIGHT_WORDS)
     if off or on or bright:
         targets = match_targets(words, entities)
@@ -217,6 +334,8 @@ def parse(text: str, entities: list[dict]) -> dict:
                 intent["delta"] = -25
             else:
                 intent["on"] = True
+            if not targets and not any(w in words for w in ("w", "we", "przy")):     # "ustaw jasnosc na 40 procent"
+                targets = intent["targets"] = [e["id"] for e in entities if e["kind"] == "bulb"]
             if targets:
                 bulbs = {e["id"] for e in entities if e["kind"] == "bulb"}
                 intent["targets"] = [t for t in targets if t in bulbs] or targets

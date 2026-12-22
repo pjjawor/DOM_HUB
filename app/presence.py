@@ -9,7 +9,11 @@ Bez dodatkowego sprzetu i bez uprawnien roota. Sygnaly:
 - dotyk panelu albo glos: ktos jest przez `touch_minutes`,
 - urzadzenia z pomiarem: wybrane urzadzenie pobiera wiecej niz prog W (np. komputer wlaczony),
 - zapalone swiatlo (opcja),
-- harmonogram "zwykle mnie nie ma", np. pn-pt 7:30-15:30.
+- harmonogram "zwykle mnie nie ma", np. pn-pt 8:00-16:00 (z nazwa okna, np. "Praca"),
+- telefon przez Bluetooth (bt_phones, bluetooth.bt_present): dziala tez przy wylaczonym Wi-Fi, bez parowania,
+- zegarek przez Bluetooth (bt_watches): TYLKO znak powrotu po co najmniej `watch_hours` nieobecnosci - zegarek
+  zostawiony w domu nigdy nie znaczy, ze ktos jest.
+Kto i kiedy wrocil (jak dlugo go nie bylo, z ktorego okna) trafia do automatyzacji: presence.last_away.
 
 Zasada: "poza domem" wymaga dowodu nieobecnosci (telefon zniknal z sieci albo trwa harmonogram) i braku
 jakiegokolwiek sygnalu obecnosci. Bez skonfigurowanego telefonu ani harmonogramu wykrywanie jest wylaczone
@@ -37,7 +41,11 @@ PRESENCE_DEFAULTS = {
     "touch_minutes": 30,     # dotyk panelu / glos = ktos jest przez tyle minut
     "devices": [],           # ["tuya:bf...|30"] urzadzenie pobiera > 30 W = ktos jest
     "lights": False,         # zapalone swiatlo = ktos jest
-    "schedule": [],          # ["1-5 07:30-15:30"] dni 1=pon ... 7=niedz; zwykle nikogo nie ma
+    "motion": True,          # czujnik obecnosci/ruchu (Tuya mmWave, Shelly BLU Motion) widzi kogos = ktos jest
+    "schedule": [],          # ["1-5 08:00-16:00|Praca"] dni 1=pon ... 7=niedz; zwykle nikogo nie ma
+    "bt_phones": [],         # ["Telefon Piotra|AA:BB:CC:DD:EE:FF"] staly adres Bluetooth telefonu
+    "bt_watches": [],        # ["Zegarek|AA:..."] tylko znak powrotu
+    "watch_hours": 3,
     "probe_seconds": 30,
 }
 MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
@@ -99,17 +107,18 @@ def parse_days(spec: str) -> set[int]:
 
 
 def parse_schedule(lines) -> list[dict]:
-    """["1-5 07:30-15:30"] -> [{days: [1..5], start: "07:30", end: "15:30"}]; zle wpisy pomijane."""
+    """["1-5 08:00-16:00"] -> [{days: [1..5], start: "08:00", end: "16:00"}]; zle wpisy pomijane."""
     out = []
     for raw in lines or []:
-        m = SCHED_RE.match(str(raw))
+        spec, _, name = str(raw).partition("|")
+        m = SCHED_RE.match(spec)
         if not m:
             continue
         days = sorted(d for d in parse_days(m.group(1)) if 1 <= d <= 7)
         start, end = f"{m.group(2)}:{m.group(3)}", f"{m.group(4)}:{m.group(5)}"
         if days and start != end:
-            out.append({"days": days, "start": start, "end": end})
-    return out[:6]
+            out.append({"days": days, "start": start, "end": end, **({"name": name.strip()[:24]} if name.strip() else {})})
+    return out[:8]
 
 
 def schedule_text(rule: dict) -> str:
@@ -118,7 +127,7 @@ def schedule_text(rule: dict) -> str:
         days = f"{d[0]}-{d[-1]}"
     else:
         days = ",".join(str(x) for x in d)
-    return f"{days} {rule['start']}-{rule['end']}"
+    return f"{days} {rule['start']}-{rule['end']}" + (f"|{rule['name']}" if rule.get("name") else "")
 
 
 def in_schedule(now: datetime, rules: list[dict]) -> dict | None:
@@ -211,13 +220,15 @@ def subnet_hosts(ip: str, prefix: int = 24) -> list[str]:
 
 class Presence:
     def __init__(self, cfg: dict, local_ip=lambda: "", neighbors: Neighbors | None = None,
-                 power_of=lambda uid: None, lights_on=lambda: [], names=lambda uid: uid):
+                 power_of=lambda uid: None, lights_on=lambda: [], names=lambda uid: uid, bt=None, motion=lambda: [],
+                 state_file: Path | None = None):
         self.cfg = cfg
         self.local_ip = local_ip
         self.nb = neighbors or Neighbors()
         self.power_of = power_of          # uid -> W albo None
         self.lights_on = lights_on        # -> [nazwy zapalonych swiatel]
         self.names = names
+        self.motion = motion              # -> [nazwy czujnikow, ktore teraz widza czlowieka]
         self.started = time.time()
         self.last_touch = 0.0
         self.seen: dict[str, dict] = {}   # mac -> {ts, ip}
@@ -226,6 +237,37 @@ class Presence:
         self.changed_at = self.started
         self.probe_wait = 9.0             # DELAY 5 s + 3 proby ARP po 1 s (jadro Linux)
         self.scan_wait = 4.0              # lista urzadzen w sieci: czas na odpowiedzi ARP
+        self.bt = bt                      # mac -> "here" | "gone" | "error" (blokujace, bluetooth.bt_present)
+        self.bt_seen: dict[str, dict] = {}   # mac -> {"ts": ostatnio odpowiedzial, "res": wynik, "at": kiedy pytano}
+        self.watch_back = 0.0             # kiedy zegarek wrocil po dluzszej nieobecnosci
+        self.last_sign = self.started     # ostatni znak, ze ktos jest
+        self.left_at = 0.0                # od kiedy nikogo nie ma (ostatni znak przed wyjsciem)
+        self.last_away: dict = {}         # {"minutes", "window", "at"} ostatni powrot
+        self.window = ""                  # okno harmonogramu, w ktorym zaczela sie albo trwa nieobecnosc
+        self.state_file = state_file
+        self._restore()
+
+    def _restore(self):
+        """Restart uslugi (aktualizacja) w czasie nieobecnosci: dalej "nikogo nie ma", bez falszywego powitania."""
+        try:
+            d = json.loads(self.state_file.read_text(encoding="utf-8")) if self.state_file else {}
+        except (OSError, ValueError):
+            return
+        if isinstance(d, dict) and d.get("home") is False and time.time() - float(d.get("saved") or 0) < 14 * 86400:
+            self.started = 0.0
+            self.left_at, self.window = float(d.get("left_at") or 0), str(d.get("window") or "")
+            self.changed_at = float(d.get("since") or time.time())
+            self.state = {"configured": True, "home": False, "since": int(self.changed_at), "reasons": [], "away_reasons": ["od przed restartu"]}
+
+    def _store(self):
+        if not self.state_file:
+            return
+        try:
+            self.state_file.parent.mkdir(parents=True, exist_ok=True)
+            self.state_file.write_text(json.dumps({"home": self.state.get("home"), "left_at": self.left_at, "window": self.window,
+                                                   "since": self.changed_at, "saved": time.time()}), encoding="utf-8")
+        except OSError as exc:
+            log.warning("Obecnosc: nie zapisano stanu (%s)", exc)
 
     # --- konfiguracja ------------------------------------------------------------------------
     def phones(self) -> list[dict]:
@@ -235,7 +277,13 @@ class Presence:
         return parse_schedule(self.cfg.get("schedule"))
 
     def configured(self) -> bool:
-        return bool(self.cfg.get("enabled", True)) and bool(self.phones() or self.schedule())
+        return bool(self.cfg.get("enabled", True)) and bool(self.phones() or self.bt_phones() or self.schedule())
+
+    def bt_phones(self) -> list[dict]:
+        return parse_phones(self.cfg.get("bt_phones"))
+
+    def bt_watches(self) -> list[dict]:
+        return parse_phones(self.cfg.get("bt_watches"))
 
     def touch(self, ts: float | None = None):
         self.last_touch = ts or time.time()
@@ -264,6 +312,40 @@ class Presence:
                 self.seen[r["mac"]] = {"ts": time.time(), "ip": r["ip"]}
         return {m: self.seen.get(m) for m in phones}
 
+    async def probe_bt(self, force: bool = False):
+        """Pytanie telefonow i zegarkow o obecnosc. Czesciej, gdy nikogo nie ma (szybkie powitanie), rzadziej, gdy ktos
+        jest - Bluetooth i Wi-Fi 2,4 GHz dziela antene."""
+        if self.bt is None:
+            return
+        now, loop = time.time(), asyncio.get_running_loop()
+        away = not self.state.get("home", True)
+        for role, items in (("phone", self.bt_phones()), ("watch", self.bt_watches())):
+            for p in items:
+                s = self.bt_seen.setdefault(p["mac"], {"ts": 0.0, "res": "", "at": 0.0})
+                gap = 25 if away or s["res"] != "here" else 110
+                if role == "watch":
+                    gap = 55 if away else 300
+                if not force and now - s["at"] < gap:
+                    continue
+                res = await loop.run_in_executor(None, self.bt, p["mac"].upper())
+                t = time.time()
+                if res == "here":
+                    hours = max(0.5, float(self.cfg.get("watch_hours", 3)))
+                    if role == "watch" and s["ts"] and t - s["ts"] >= hours * 3600:
+                        self.watch_back = t
+                    s["ts"] = t
+                s.update(res=res, at=t)
+
+    def bt_status(self) -> list[dict]:
+        away = max(1, int(self.cfg.get("away_minutes", 15))) * 60
+        out = []
+        for role, items in (("phone", self.bt_phones()), ("watch", self.bt_watches())):
+            for p in items:
+                s = self.bt_seen.get(p["mac"]) or {}
+                out.append(dict(p, role=role, last=int(s.get("ts") or 0), result=s.get("res") or "", checked=int(s.get("at") or 0),
+                                here=bool(s.get("ts")) and time.time() - s["ts"] < away))
+        return out
+
     def phone_status(self) -> list[dict]:
         away = max(1, int(self.cfg.get("away_minutes", 15))) * 60
         out = []
@@ -280,38 +362,76 @@ class Presence:
         if not self.configured():
             st = {"configured": False, "home": True, "reasons": [], "away_reasons": []}
         else:
-            home, away = [], []
+            home, away, sign = [], [], 0.0
             touch_s = max(1, int(self.cfg.get("touch_minutes", 30))) * 60
             if now - self.last_touch < touch_s:
                 home.append("dotyk panelu lub głos " + _ago(now - self.last_touch))
+            sign = max(sign, self.last_touch)
             away_s = max(1, int(self.cfg.get("away_minutes", 15))) * 60
             phones = self.phones()
-            gone = []
+            gone, unknown = [], 0
+            for p in self.bt_phones():
+                s = self.bt_seen.get(p["mac"]) or {}
+                last = s.get("ts") or self.started
+                sign = max(sign, s.get("ts") or 0.0)
+                if s.get("res") == "error" and now - last >= away_s:
+                    unknown += 1                        # Bluetooth nie dziala: to nie jest dowod nieobecnosci
+                elif now - last < away_s:
+                    home.append(f"{p['name']} w zasięgu Bluetooth" + (" " + _ago(now - s["ts"]) if s.get("ts") else " (sprawdzam)"))
+                else:
+                    gone.append(p["name"] + " (Bluetooth)")
             for p in phones:
                 s = self.seen.get(p["mac"])
                 last = s["ts"] if s else self.started       # po starcie zakladamy, ze telefon jest
+                sign = max(sign, s["ts"] if s else 0.0)
                 if now - last < away_s:
                     home.append(f"telefon {p['name']} w sieci" + (" " + _ago(now - s["ts"]) if s else " (sprawdzam)"))
                 else:
                     gone.append(p["name"])
-            if phones and len(gone) == len(phones):
-                away.append(("telefon " if len(gone) == 1 else "telefony ") + ", ".join(gone) + " poza siecią")
+            if gone and not unknown and len(gone) == len(phones) + len(self.bt_phones()):
+                away.append(("telefon " if len(gone) == 1 else "telefony ") + ", ".join(gone) + (" poza siecią" if phones else " poza zasięgiem"))
+            if self.watch_back and now - self.watch_back < 20 * 60:
+                home.append("zegarek wrócił do domu " + _ago(now - self.watch_back))
+                sign = max(sign, self.watch_back)
             for d in parse_devices(self.cfg.get("devices")):
                 w = self.power_of(d["id"])
                 if w is not None and w > d["watts"]:
+                    sign = now
                     home.append(f"{self.names(d['id'])} pobiera {round(w)} W")
+            seen = self.motion() if self.cfg.get("motion", True) else []
+            if seen:
+                sign = now
+                home.append("czujnik: " + ", ".join(seen[:3]))
             if self.cfg.get("lights"):
                 lit = self.lights_on()
                 if lit:
+                    sign = now
                     home.append("zapalone: " + ", ".join(lit[:3]))
             rule = in_schedule(datetime.fromtimestamp(now), self.schedule())
             if rule:
-                away.append("harmonogram " + schedule_text(rule))
+                away.append("harmonogram " + (rule.get("name") or schedule_text(rule)))
+            if sign:
+                self.last_sign = max(self.last_sign, min(sign, now))
             st = {"configured": True, "home": bool(home) or not away, "reasons": home, "away_reasons": away}
-        if st["home"] != self.state.get("home"):
+        flipped = st["home"] != self.state.get("home")
+        if st["configured"]:
+            rule = in_schedule(datetime.fromtimestamp(now), self.schedule())
+            if not st["home"] and rule and rule.get("name"):
+                self.window = rule["name"]
+        if flipped:
             self.changed_at = now
+            if st["home"]:
+                since = self.left_at or now
+                self.last_away = {"minutes": max(0, round((now - since) / 60)), "window": self.window, "at": now}
+                self.left_at, self.window = 0.0, ""
+            else:
+                self.left_at = min(self.last_sign or now, now)
         st["since"] = int(self.changed_at)
+        if not st["home"]:
+            st["left_at"] = int(self.left_at)
         self.state = st
+        if flipped:
+            self._store()
         return st
 
 

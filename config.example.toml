@@ -142,7 +142,21 @@ away_minutes = 15           # telefon niewidoczny tyle minut = poza domem
 touch_minutes = 30          # dotyk panelu / "Hej Mochi" = ktos jest przez tyle minut
 devices = []                # ["tuya:bf...|30"] - urzadzenie pobiera > 30 W = ktos jest
 lights = false              # zapalone swiatlo = ktos jest
-schedule = []               # ["1-5 07:30-16:00"] - zwykle nikogo nie ma (1 = poniedzialek)
+schedule = []               # ["1-5 07:30-16:00|Praca"] - zwykle nikogo nie ma (1 = poniedzialek; nazwa do automatyzacji)
+bt_phones = []              # ["Moj telefon|a4:5e:60:12:34:56"] - telefon odpowiada przez Bluetooth = ktos jest
+bt_watches = []             # zegarek: liczy sie tylko pojawienie po przerwie (watch_hours)
+watch_hours = 3
+motion = true               # czujnik ruchu / obecnosci z sieci lub Bluetooth = ktos jest
+
+# Urzadzenia w sieci domowej bez chmury (panel -> Szukaj w domu): Shelly, WLED, Tasmota, WiZ
+[lan]
+enabled = true
+auto_add = ["shelly"]       # te rodzaje dodaja sie same po znalezieniu (bez hasla); pozostale przyciskiem
+hosts = []                  # adresy IP do sprawdzenia po starcie, gdy siec blokuje wykrywanie
+
+[bluetooth]
+enabled = true
+adapter = "hci0"            # najpierw ta karta; gdy sie nie wlacza, DomHub bierze nastepna
 
 # Wiadomosci na wygaszaczu (zrodla wybiera sie w panelu: ⚙ -> Wiadomosci)
 # [news]

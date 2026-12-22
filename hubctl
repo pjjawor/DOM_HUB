@@ -484,7 +484,19 @@ print("tryb:", r.get("mode"), "| czujnik:", r.get("using"), r.get("sensor_locati
       wpctl status 2>&1 | sed -n '/Audio/,/Video/p' | head -30
       sec "Jadro: dzwiek / dotyk"; sudo -n dmesg 2>/dev/null | grep -i -E 'sst|sof|snd|max98090|rt56|elan|atmel|touch' | tail -20 \
         || echo "(dmesg wymaga sudo - pominieto)"
-      sec "Bluetooth"; bluetoothctl devices 2>&1 | head -8
+      sec "Bluetooth"
+      for h in /sys/class/bluetooth/hci*; do
+        [ -e "$h" ] || { echo "brak karty Bluetooth"; break; }
+        case "$h" in *:*) continue ;; esac
+        u="$(readlink -f "$h/device" 2>/dev/null)/.."
+        echo "${h##*/}: $(cat "$u/idVendor" 2>/dev/null):$(cat "$u/idProduct" 2>/dev/null) $(cat "$u/manufacturer" "$u/product" 2>/dev/null | tr '\n' ' ')"
+      done
+      bluetoothctl list 2>&1 | head -4; systemctl is-active bluetooth 2>&1
+      sudo -n dmesg 2>/dev/null | grep -i -E 'bluetooth|btusb|rtl_bt' | tail -8
+      curl -s -m 5 "$API/api/scan" | "$PY" -c 'import json,sys
+try: b=json.load(sys.stdin)["bt"]
+except Exception: print("usluga nie odpowiada"); sys.exit(0)
+print("DomHub uzywa:", b.get("adapter") or "-", "| wlaczony:", b["powered"], "| czujniki:", b["sensors"], "| problem:", b["problem"] or "-")' 2>&1
       sec "Podswietlenie"; for b in /sys/class/backlight/*; do echo "$b $(cat "$b/brightness")/$(cat "$b/max_brightness") $(ls -l "$b/brightness" | cut -d' ' -f1,3,4)"; done 2>&1
       sec "Grupy"; id
       sec "kiosk.env"; cat /etc/domhub/kiosk.env 2>&1

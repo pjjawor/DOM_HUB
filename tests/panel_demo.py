@@ -354,6 +354,12 @@ max_gap_seconds = 300
 db_file = "{d / 'energy.db'}"
 [energy.shelly]
 enabled = false
+[remote]
+state_file = "{d / 'remote_sessions.json'}"
+[lan]
+enabled = false
+[bluetooth]
+enabled = false
 [update]
 state_dir = "{d}"
 revision_file = "{d / 'REVISION'}"

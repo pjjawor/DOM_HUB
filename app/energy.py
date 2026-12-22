@@ -161,7 +161,7 @@ class TuyaSource:
             if dev.id not in self.meters:
                 continue
             uid = f"tuya:{dev.id}"
-            if not dev.online or p_raw is None:
+            if not dev.online or p_raw is None or not getattr(dev, "fresh", True):   # stara wartosc to nie pomiar
                 out.append(Reading(uid, dev.name, "tuya", ok=False))
                 continue
             v_raw, i_raw = num(dev.dps.get(m["voltage"][0])), num(dev.dps.get(m["current"][0]))
@@ -283,7 +283,16 @@ class ShellySource:
         if not hosts or session is None:
             return []
         res = await asyncio.gather(*(self._read_host(session, h) for h in hosts))
-        return [r for part in res for r in part]
+        return merge_readings(r for part in res for r in part)
+
+
+def merge_readings(readings) -> list[Reading]:
+    """To samo urzadzenie pod dwoma adresami (nowe IP po restarcie routera): udany odczyt wygrywa ze starym adresem."""
+    out: dict[str, Reading] = {}
+    for r in readings:
+        if r.uid not in out or (r.ok and not out[r.uid].ok):
+            out[r.uid] = r
+    return list(out.values())
 
 
 class SimSource:

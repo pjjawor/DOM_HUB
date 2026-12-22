@@ -104,12 +104,13 @@ def say_money(zl: float) -> str:
 class Energy:
     """Odpowiedzi o pradzie. collector = energy.EnergyCollector (moze byc None)."""
 
-    def __init__(self, collector, tz):
+    def __init__(self, collector, tz, uid_map: dict[str, str] | None = None):
         self.c = collector
         self.tz = tz
+        self.uid_map = uid_map or {}       # encja panelu -> id w bazie pradu (Shelly, szacunki zarowek)
 
     def _uids(self, entity_ids: list[str]) -> list[str]:
-        return [f"tuya:{e.split(':', 1)[0]}" for e in entity_ids]
+        return [self.uid_map.get(e) or f"tuya:{e.split(':', 1)[0]}" for e in entity_ids]
 
     async def power(self, entity_ids: list[str]) -> dict:
         live = {k: v for k, v in self.c.live.items() if v["ok"]}
@@ -175,7 +176,16 @@ TOOLS = [
          "id": {"type": "string"}, "on": {"type": "boolean"},
          "brightness": {"type": "integer", "minimum": 1, "maximum": 100},
          "temp": {"type": "integer", "minimum": 0, "maximum": 100, "description": "barwa: 0 ciepła, 100 zimna"},
-         "color": {"type": "string", "description": "kolor #rrggbb"}}, "required": ["id"]}},
+         "color": {"type": "string", "description": "kolor #rrggbb"},
+         "za_minut": {"type": "integer", "minimum": 1, "maximum": 1440, "description": "wykonaj dopiero za tyle minut"},
+         "o_godzinie": {"type": "string", "description": "wykonaj o tej godzinie, HH:MM"}}, "required": ["id"]}},
+    {"name": "uruchom_scene", "description": "Uruchamia scenę domu (zestaw akcji), np. Dobranoc, Film. Nazwy scen są w kontekście.",
+     "input_schema": {"type": "object", "properties": {"nazwa": {"type": "string"}}, "required": ["nazwa"]}},
+    {"name": "lista", "description": "Lista zakupów albo zadań: dodaj, pokaż, skreśl, wyczyść.",
+     "input_schema": {"type": "object", "properties": {
+         "operacja": {"type": "string", "enum": ["dodaj", "pokaz", "skresl", "wyczysc"]},
+         "lista": {"type": "string", "enum": ["zakupy", "zadania"]},
+         "pozycje": {"type": "array", "items": {"type": "string"}}}, "required": ["operacja"]}},
     {"name": "zuzycie_pradu", "description": "Zużycie energii w kWh za okres; bez ids = wszystkie urządzenia.",
      "input_schema": {"type": "object", "properties": {
          "ids": {"type": "array", "items": {"type": "string"}},
@@ -257,7 +267,7 @@ def gemini_tools(blocking: bool = False) -> list[dict]:
 def clean_args(name: str, args: dict) -> dict:
     """Modele potrafia podac 40.0 zamiast 40 albo liczbe jako tekst - ujednolicenie przed wykonaniem."""
     args = dict(args or {})
-    for k in ("brightness", "temp", "sekundy"):
+    for k in ("brightness", "temp", "sekundy", "za_minut"):
         if k in args and args[k] is not None:
             try:
                 args[k] = int(round(float(args[k])))

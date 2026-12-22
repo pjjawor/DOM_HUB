@@ -15,7 +15,7 @@ jobs:
         with:
           python-version: "3.13"   # jak w Debianie 13
       - name: Biblioteki
-        run: pip install "aiohttp>=3.9" "tinytuya>=1.17" "zeroconf>=0.130" playwright
+        run: pip install "aiohttp>=3.9" "tinytuya>=1.17" "zeroconf>=0.130" "dbus-fast>=2.24" playwright
       - name: Skladnia Pythona
         run: python -m py_compile app/*.py tests/*.py
       - name: Skladnia skryptow
@@ -55,6 +55,12 @@ jobs:
         run: python -I tests/test_engines.py
       - name: Pasek stanu i obracanie ekranu (siec, internet, Mochi, czujnik polozenia na atrapach)
         run: python -I tests/test_status.py
+      - name: Urzadzenia w sieci (Shelly Gen1-4, WLED, Tasmota, WiZ, mDNS, hasla) na udawanym sprzecie
+        run: python -I tests/test_lan.py
+      - name: Bluetooth (BTHome, ATC, glosnik, obecnosc telefonu) na udawanym BlueZ i prawdziwej szynie D-Bus
+        run: python -I tests/test_bluetooth.py
+      - name: Automatyzacje, sceny, polecenia na pozniej, listy, zle zapytania API
+        run: python -I tests/test_automations.py
       - name: Nowe urzadzenia Tuya (sejf scrypt+AES-GCM, plik z Dysku, scalanie devices.json, blokada hasel)
         run: python -I tests/test_tuya_cloud.py
       - name: Logowanie kodem QR z aplikacji Tuya (udawana chmura)
@@ -65,6 +71,8 @@ jobs:
         run: sh -n docs/i && grep -q 'raw.githubusercontent.com/pjjawor/DOM_HUB/main/bootstrap.sh' docs/i
       - name: Panel w przegladarce (Chrome, klikanie i edytor siatki)
         run: CHROME=$(command -v google-chrome) python -I tests/test_panel_ui.py
+      - name: Panel - automatyzacje, sceny, szukanie, nowe moduly i motywy (Chrome)
+        run: CHROME=$(command -v google-chrome) python -I tests/test_home_ui.py
       - name: Aktualizacja z panelu (update-runner.sh na lokalnym repo, powrot do poprzedniej wersji)
         run: sudo -E env "PATH=$PATH" python3 -I tests/test_update_runner.py
       - name: Prawdziwe urzadzenia (Gosund SP6 + zarowka, klucze podmienione)

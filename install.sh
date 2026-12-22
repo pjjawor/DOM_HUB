@@ -68,6 +68,8 @@ install -m 755 "$SRC/hubctl" /usr/local/bin/hubctl
   || die "Nie udalo sie zainstalowac bibliotek Pythona (brak internetu?)"
 /opt/domhub/venv/bin/pip install --quiet zeroconf \
   || warn "Nie zainstalowano zeroconf - gniazdka Shelly trzeba bedzie wpisac recznie ([energy.shelly] hosts)"
+/opt/domhub/venv/bin/pip install --quiet "dbus-fast>=2.24" \
+  || warn "Nie zainstalowano dbus-fast - bez czujnikow i glosnika Bluetooth (obecnosc telefonu dziala)"
 /opt/domhub/venv/bin/pip install --quiet vosk sounddevice \
   || warn "Nie zainstalowano bibliotek glosu (vosk/sounddevice) - panel zadziala bez glosu"
 /opt/domhub/venv/bin/pip install --quiet piper-tts \

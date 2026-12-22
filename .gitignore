@@ -22,3 +22,4 @@ __pycache__/
 venv/
 *.zip
 .DS_Store
+lan_devices.json

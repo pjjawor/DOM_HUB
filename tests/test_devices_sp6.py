@@ -1,6 +1,6 @@
 """Prawdziwa struktura devices.json z tinytuya wizard (6x Gosund SP6 + zarowka), klucze/ID/IP podmienione.
 Sprawdza klasyfikacje urzadzen w panelu, wykrycie miernikow, skale i polecenia dla zarowki. Uruchom: python3 -I tests/test_devices_sp6.py"""
-import asyncio, json, sys, types
+import asyncio, json, sys, tempfile, types
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "app"))
@@ -35,6 +35,8 @@ def check(c, m):
 
 async def main():
     cfg = hub.load_config(Path("/nonexistent"))
+    cfg["update"]["state_dir"] = tempfile.mkdtemp()      # nigdy prawdziwe /var/lib/domhub (automatyzacje, minutniki)
+    cfg["lan"], cfg["bluetooth"] = {"enabled": False}, {"enabled": False}
     cfg["tuya"]["devices_file"] = str(HERE / "fixtures" / "devices.sample.json")
     dm = hub.DeviceManager(cfg)
     check(len(dm.devices) == 7 and not dm.demo, "7 urzadzen z devices.json, bez trybu demo")

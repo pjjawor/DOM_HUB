@@ -41,7 +41,13 @@ const THEMES = [
   ['jasny', 'Jasny', ['#eef1f6', '#ffffff', '#f29a1f']], ['pixel', 'Pixel art', ['#1a1c2c', '#333c57', '#ffcd75']],
   ['neon', 'Neon', ['#0b0618', '#1d1240', '#ff3df2']], ['pastel', 'Pastel', ['#fdf1f5', '#ffffff', '#ff8fb8']],
   ['terminal', 'Terminal', ['#020a02', '#062006', '#8dff8a']],
+  ['las', 'Las', ['#0d1510', '#17241b', '#e8b04a']], ['ocean', 'Ocean', ['#061520', '#0d2636', '#3fd0e0']],
+  ['zachod', 'Zachód słońca', ['#1d1024', '#33193a', '#ff8a5c']], ['polarny', 'Polarny', ['#e8eef2', '#fbfdfe', '#2f7fb5']],
+  ['goth', 'Kawaii goth', ['#120c14', '#22151f', '#ff7eb6']], ['papier', 'Papier', ['#f3ecdf', '#fffaf0', '#b5482f']],
+  ['cyber', 'Cyberpunk', ['#0a0a12', '#16161f', '#f7e018']], ['swieta', 'Święta', ['#0c1a14', '#14281e', '#e5484d']],
+  ['kontrast', 'Wysoki kontrast', ['#000', '#000', '#ffe600']],
 ];
+const LIGHT_THEMES = ['jasny', 'pastel', 'polarny', 'papier'];
 const FONTS = [['', 'Z motywu'], ['Inter', 'Inter (czytelny)'], ['Nunito', 'Nunito (zaokrąglony)'], ['Space Grotesk', 'Space Grotesk'],
   ['Pixelify Sans', 'Pixelify Sans (pixel)'], ['VT323', 'VT323 (terminal)'], ['Press Start 2P', 'Press Start 2P (8-bit)'],
   ['DejaVu Sans', 'DejaVu Sans'], ['DejaVu Serif', 'DejaVu Serif (szeryfowy)'], ['DejaVu Sans Mono', 'DejaVu Mono']];
@@ -55,13 +61,17 @@ function ink(hex) {
 function theme() { return (S.panel && S.panel.theme) || {}; }
 function applyTheme() {
   const t = theme(), b = document.body, root = document.documentElement.style;
-  b.dataset.theme = t.preset && t.preset !== 'grafit' ? t.preset : '';
+  const night = !!(t.night && S.state && S.state.screen && S.state.screen.night), preset = night ? t.night : t.preset;
+  S.themeNight = night;
+  b.dataset.theme = preset && preset !== 'grafit' ? preset : '';
+  b.dataset.bg = t.bg || '';
+  b.dataset.sw = t.sw || '';
   ['--amber', '--amber-ink', '--font', '--r', '--uiz'].forEach((v) => b.style.removeProperty(v));
-  if (t.accent) { b.style.setProperty('--amber', t.accent); b.style.setProperty('--amber-ink', ink(t.accent)); }
+  if (t.accent && !night) { b.style.setProperty('--amber', t.accent); b.style.setProperty('--amber-ink', ink(t.accent)); }
   if (t.font) b.style.setProperty('--font', '"' + t.font + '", Inter, "DejaVu Sans", sans-serif');
   if (t.radius !== undefined && t.radius !== '') b.style.setProperty('--r', Number(t.radius) + 'px');
   b.style.setProperty('--uiz', (Number(t.scale) || 100) / 100);
-  root.setProperty('color-scheme', ['jasny', 'pastel'].includes(t.preset) ? 'light' : 'dark');
+  root.setProperty('color-scheme', LIGHT_THEMES.includes(preset) ? 'light' : 'dark');
 }
 function cssVar(n) { return getComputedStyle(document.body).getPropertyValue(n).trim(); }
 function modZoom(m) { return ((Number(theme().scale) || 100) / 100) * ((Number(m.config && m.config.zoom) || 100) / 100); }
@@ -93,6 +103,10 @@ function resolve(id) {
 }
 function targetIds(target) {
   if (!target || target === 'bulbs') return null;   // null = wszystkie swiatla
+  if (String(target).startsWith('room:')) {
+    const r = target.slice(5).trim().toLowerCase();
+    return byKind('bulb').filter((e) => (e.room || '').trim().toLowerCase() === r).map((e) => e.id);
+  }
   const e = resolve(target);
   return e ? [e.id] : [];
 }
@@ -123,7 +137,8 @@ async function setLights(target, body) {
 const PROTECT = [['none', 'Bez ochrony'], ['confirm', 'Pytaj „Na pewno?”'], ['lock', 'Zablokowane']];
 function toggle(id) {
   const e = resolve(id);
-  if (!e || !e.online) return;
+  if (!e) return;
+  if (!e.online) return toast(e.name + ' nie odpowiada: ' + offText(e) + ' Sprawdź wtyczkę i Wi-Fi.', 'err');
   if (e.protect === 'lock') return toast('🔒 ' + e.name + ' jest zablokowane. Zmienisz to, przytrzymując kafel albo w ⚙ → Nazwy, pokoje i ochrona.', 'err');
   if (e.protect === 'confirm') {
     const verb = e.on ? 'Wyłączyć' : 'Włączyć';
@@ -192,6 +207,11 @@ function source(key) {
   if (m) { const k = m[1]; return {l: (sumDev(k) || {}).name || k, u: 'W', d: 0, g: () => (sumDev(k) || {}).power_w}; }
   m = /^ekwh:(.+)$/.exec(key || '');
   if (m) { const k = m[1]; return {l: ((sumDev(k) || {}).name || k) + ' dziś', u: 'kWh', d: 2, g: () => (sumDev(k) || {}).today_kwh}; }
+  m = /^sens:(.+)\|(\w+)$/.exec(key || '');
+  if (m && typeof MEAS === 'object') {
+    const [, id, me] = m, q = MEAS[me] || {n: me, u: '', d: 0}, sn = () => ((S.state && S.state.sensors) || []).find((x) => x.id === id);
+    return {l: ((sn() || {}).name || 'Czujnik') + ': ' + q.n.toLowerCase(), u: q.u || '', d: q.d || 0, g: () => { const x = sn(); return x && x.online !== false ? x.values[me] : null; }};
+  }
   return {l: '?', u: '', d: 0, g: () => null};
 }
 function sourceOptions() {
@@ -199,6 +219,9 @@ function sourceOptions() {
   for (const d of (S.summary && S.summary.devices) || []) {
     out.push(['epw:' + d.id, d.name + ': moc teraz [W]']);
     out.push(['ekwh:' + d.id, d.name + ': dziś [kWh]']);
+  }
+  for (const x of (S.state && S.state.sensors) || []) {
+    for (const [k, v] of Object.entries(x.values)) if (typeof v === 'number') out.push(['sens:' + x.id + '|' + k, x.name + ': ' + ((typeof MEAS === 'object' && MEAS[k]) || {n: k}).n.toLowerCase()]);
   }
   return out;
 }
@@ -756,6 +779,8 @@ function renderTabs() {
   const l = layout();
   if (!l) return;
   $('pages').innerHTML = l.pages.map((p, i) => '<button data-page="' + i + '"' + (i === S.page ? ' class="on"' : '') + '>' + esc(p.title) + '</button>').join('');
+  const on = $('pages').querySelector('.on');           // duzo stron: aktywna zakladka zawsze widoczna
+  if (on) { const box = $('pages'); if (on.offsetLeft < box.scrollLeft || on.offsetLeft + on.offsetWidth > box.scrollLeft + box.clientWidth) box.scrollLeft = on.offsetLeft - 40; }
 }
 function renderPage(anim) {
   const page = curPage(), grid = $('grid');
@@ -848,7 +873,7 @@ function sliderTarget(el) {
 async function onSlider(el) {
   const target = sliderTarget(el), v = Number(el.value);
   const body = el.dataset.a === 'bri' ? {brightness: v} : {temp: v};
-  if (target === 'bulbs') await setLights('bulbs', body);
+  if (target === 'bulbs' || String(target).startsWith('room:')) await setLights(target, body);
   else { const e = resolve(target); if (e) await setDevice(e.id, body); }
   S.holdUntil = Date.now() + 1200;
 }
@@ -953,7 +978,7 @@ function deviceLiveHtml(e) {
   if (e.kind === 'bulb') {
     h += lightHtml({id: 'popup', config: {id: e.id, temp: true, presets: true, colors: true, list: PRESETS.map((p) => p.id)}}, {pw: 760, ph: 330});
   } else {
-    const d = (S.summary && S.summary.devices || []).find((x) => x.id === 'tuya:' + e.device);
+    const d = (S.summary && S.summary.devices || []).find((x) => x.id === (e.uid || 'tuya:' + e.device));
     h += '<div class="dev-head"><div class="dev-ico plug' + (e.on ? ' on' : '') + '">' + I.plug + '</div><div class="dev-text"><div class="dev-name">' +
       esc(e.name) + '</div><div class="dev-st">' + lockMark(e) + esc(e.online ? (e.on ? 'włączone' : 'wyłączone') : offText(e)) +
       '</div></div><button class="switch teal' + (e.on ? ' on' : '') + '" data-a="toggle" data-id="' + esc(e.id) + '" aria-label="Przełącz"></button></div>';
@@ -1032,6 +1057,7 @@ $('editbar').addEventListener('click', (ev) => {
   if (act === 'cancel') return exitEdit(false);
   if (act === 'add') return openAdd();
   if (act === 'page-add') {
+    if (typeof openPageAdd === 'function') return openPageAdd();           // panel3.js: gotowe strony
     return openForm('Nowa strona', [F.text('title', 'Nazwa')], {title: 'Strona ' + (l.pages.length + 1)}, (v) => {
       l.pages.push({id: uid(), title: v.title || 'Strona', modules: []}); S.page = l.pages.length - 1; renderPage();
     });
@@ -1242,8 +1268,8 @@ function openForm(title, fields, values, onOk, extraFoot) {
     if (f.t === 'head') { h += '<h4>' + esc(f.l) + '</h4>'; continue; }
     const v = values[f.k], id = 'f_' + f.k;
     h += '<label for="' + id + '">' + esc(f.l) + '</label>';
-    if (f.t === 'text') h += '<input type="text" id="' + id + '" value="' + esc(v ?? '') + '">';
-    else if (f.t === 'area') h += '<textarea id="' + id + '">' + esc(v ?? '') + '</textarea>';
+    if (f.t === 'text') h += '<input type="text" data-osk id="' + id + '" value="' + esc(v ?? '') + '">';
+    else if (f.t === 'area') h += '<textarea data-osk id="' + id + '">' + esc(v ?? '') + '</textarea>';
     else if (f.t === 'num') h += numStepHtml(f, id, v);
     else if (f.t === 'time') h += timeStepHtml(id, v);
     else if (f.t === 'range') h += '<div class="rng"><input type="range" id="' + id + '" min="' + f.min + '" max="' + f.max + '" step="' + (f.step || 1) +
@@ -1260,9 +1286,10 @@ function openForm(title, fields, values, onOk, extraFoot) {
     }
     if (f.help) h += '<div class="help">' + esc(f.help) + '</div>';
   }
-  h += '</div>';
+  h += '</div>' + (fields.some((f) => f.t === 'text' || f.t === 'area') ? oskHtml() : '');
   showModal(title, h, (extraFoot || '') + '<button class="btn" data-close>Anuluj</button><button class="btn primary" id="form-ok">Zastosuj</button>');
   bindSteppers($('modal-body'));
+  oskBind($('modal-body'), true);             // sam Chromebook: klawiatura ekranowa po dotknieciu pola
   $('form-ok').onclick = () => {
     const out = Object.assign({}, values);
     for (const f of fields) {
@@ -1294,7 +1321,12 @@ function openSettingsMenu() {
       item('tuya', '➕', 'Dodaj urządzenia', (st.key_errors || []).length ? '⚠️ ' + st.key_errors.join(', ') + ': zły klucz' : (st.tuya_auto ? 'automatycznie po sparowaniu ✓' : 'nowe z aplikacji Tuya / Smart Life')),
       item('devices', '🔌', 'Nazwy, pokoje i ochrona', 'nazwy dla głosu, co pyta przed przełączeniem, co zablokowane'),
       item('modes', '💡', 'Tryby i domyślne światła', 'tryby dla wszystkich; jedną żarówkę ustawisz też ⚙ na jej module'),
+      item('scan', '🔎', 'Szukaj w domu', 'Shelly, WLED, Tasmota, WiZ i Bluetooth: czujniki, głośnik, telefon'),
+      item('sensors', '🌡️', 'Czujniki', (st.sensors || []).length ? (st.sensors || []).length + ' — temperatura, okna, ruch' : 'temperatura, okna, ruch, przyciski'),
       item('est', '≈', 'Szacowanie zużycia', 'żarówki i urządzenia bez czujnika (pralka, router…)')]) +
+    grp('Dom działa sam', [
+      item('autos', '⚡', 'Automatyzacje', typeof autoLine === 'function' ? autoLine() : 'gdy… jeśli… zrób…'),
+      item('myscenes', '🎭', 'Sceny', 'kilka akcji na jeden przycisk albo hasło: Dobranoc, Film, Wychodzę')]) +
     grp('Mochi — głos i asystent', [
       item('assistant', '🎙️', 'Asystent i mowa', 'jak Mochi rozumie: ' + engLine),
       item('voice', '🎤', 'Słowa budzące i mikrofon', (st.wake_words || []).length ? '„' + st.wake_words.join('”, „') + '”, mikrofon, głośnik' : 'słowo budzące, mikrofon USB'),
@@ -1319,7 +1351,7 @@ function openSettingsMenu() {
     const m = b.dataset.m;
     const go = {screen: openScreen, presence: openPresence, cmds: openCommands, news: openNewsSources, modes: openLightModes, look: openLook,
       remote: openRemote, sound: openSound, input: openInputs, assistant: openAssistant, voice: openVoice, devices: openProtect, tuya: openTuya,
-      est: openEstimates, update: openUpdates, rotate: openRotation, status: openStatus}[m];
+      est: openEstimates, update: openUpdates, rotate: openRotation, status: openStatus, scan: openScan, sensors: openSensors, autos: openAutos, myscenes: openScenes}[m];
     if (go) return nav(go);
     if (m === 'logout') { await api('/api/logout', {}); location.href = '/login'; return; }
     if (m === 'reset') return confirmBox('Przywrócić domyślny układ panelu? Twoje moduły i strony zostaną zastąpione domyślnymi (ustawienia, tryby i urządzenia zostają).', async () => {
@@ -1334,13 +1366,14 @@ async function openProtect() {
   if (!res.ok) return toast('Nie można wczytać urządzeń', 'err');
   const h = '<div class="dev-prefs"><span class="h">Urządzenie</span><span class="h">Nazwa w panelu i dla głosu</span><span class="h">Pokój</span><span class="h">Ochrona</span>' +
     res.devices.map((d) => '<span>' + (d.kind === 'bulb' ? '💡 ' : '🔌 ') + esc(d.name) + '</span>' +
-      '<input data-pn="' + esc(d.id) + '" value="' + esc(d.name) + '">' + '<input data-pr="' + esc(d.id) + '" value="' + esc(d.room || '') + '" placeholder="np. Pokój">' +
+      '<input data-osk data-pn="' + esc(d.id) + '" value="' + esc(d.name) + '">' + '<input data-osk data-pr="' + esc(d.id) + '" value="' + esc(d.room || '') + '" placeholder="np. Pokój">' +
       '<select data-pp="' + esc(d.id) + '">' + PROTECT.map(([k, l]) => '<option value="' + k + '"' + (k === d.protect ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select>').join('') +
     '</div><div class="info-box"><b>Nazwa</b> i <b>pokój</b> są też dla głosu: „zgaś lodówkę”, „zgaś światło w pokoju”. ' +
     '<b>Pytaj</b> = przed włączeniem lub wyłączeniem panel pokazuje „Na pewno?”, a Mochi głosem pyta i przełącza dopiero po „tak” (domyślne dla gniazdek). ' +
-    '<b>Zablokowane</b> = nie da się przełączyć ani z panelu, ani głosem (np. lodówka). Jedno urządzenie ustawisz też, przytrzymując jego kafel.</div>';
+    '<b>Zablokowane</b> = nie da się przełączyć ani z panelu, ani głosem (np. lodówka). Jedno urządzenie ustawisz też, przytrzymując jego kafel.</div>' + oskHtml();
   showModal('Nazwy, pokoje i ochrona', h, '<button class="btn" id="dp-add">➕ Dodaj urządzenia</button><button class="btn" id="dp-reload" title="Ponownie wczytaj /etc/domhub/devices.json">🔄 Wczytaj ponownie</button><span style="flex:1"></span>' +
     '<button class="btn" data-close>Anuluj</button><button class="btn primary" id="dp-save">Zapisz</button>');
+  oskBind($('modal-body'), true);
   $('dp-add').onclick = () => nav(openTuya);
   $('dp-reload').onclick = async () => { await api('/api/reload', {}); toast('Wczytano urządzenia ponownie'); nav(openProtect); };
   $('dp-save').onclick = async () => {
@@ -1626,7 +1659,7 @@ async function openVoice(msg) {
   const micOpts = opt('auto', 'Automatycznie — USB, gdy podłączony', v.input_device) + opt('', 'Domyślny systemowy', v.input_device) +
     v.inputs.map((i) => opt(i.name, (i.usb ? '🎧 ' : '🎙 ') + i.name, v.input_device)).join('') +
     (v.input_device && v.input_device !== 'auto' && !v.inputs.some((i) => i.name === v.input_device) ? opt(v.input_device, v.input_device + ' (niepodłączony)', v.input_device) : '');
-  const outOpts = opt('auto', 'Automatycznie — USB, gdy podłączony', v.output_device) +
+  const outOpts = opt('auto', 'Automatycznie — Bluetooth lub USB, gdy podłączony', v.output_device) +
     v.outputs.map((o) => opt(o.node, (o.usb ? '🔊 ' : '🔈 ') + o.name + (o.default ? ' (teraz gra)' : ''), v.output_device)).join('') +
     (v.output_device && v.output_device !== 'auto' && !v.outputs.some((o) => o.node === v.output_device) ? opt(v.output_device, v.output_device + ' (niepodłączony)', v.output_device) : '');
   let h = (msg || '') + '<div class="stat small" style="margin-top:0"><div><span>Mikrofon DomHuba</span><b class="' + (v.running ? 'ok-t">słucha' + (v.mic_in_use ? ' · ' + esc(v.mic_in_use) : '') : 'warn-t">' + (v.enabled ? 'nie działa: ' + esc(v.problem || '?') : 'wyłączony')) + '</b></div>' +
@@ -1688,7 +1721,7 @@ function oskBind(root, lazy) {
   const inputs = [...root.querySelectorAll('[data-osk]')];
   const box = root.querySelector('#osk');
   if (!inputs.length) return;
-  const mark = (el) => { S.oskTarget = el; inputs.forEach((i) => i.classList.toggle('osk-on', i === el)); if (box && lazy) box.hidden = false; };
+  const mark = (el) => { S.oskTarget = el; inputs.forEach((i) => i.classList.toggle('osk-on', i === el)); if (box && lazy) { box.hidden = false; el.scrollIntoView({block: 'start'}); } };
   inputs.forEach((i) => { i.addEventListener('focus', () => mark(i)); i.addEventListener('pointerdown', () => mark(i)); });
   if (lazy && box) box.hidden = true; else mark(inputs[0]);
   if (!box) return;
@@ -1704,7 +1737,7 @@ function oskBind(root, lazy) {
       key('clear', 'wyczyść', 'wide') + key('next', 'dalej ↵', 'wide') + '</div>');
     box.innerHTML = rows.join('');
   };
-  box.addEventListener('pointerdown', (ev) => {
+  box.onpointerdown = (ev) => {              // przypisanie, nie addEventListener: ponowne podpiecie nie podwaja liter
     const b = ev.target.closest('[data-k]');
     if (!b) return;
     ev.preventDefault();
@@ -1722,7 +1755,7 @@ function oskBind(root, lazy) {
       return;
     } else { t.value += b.textContent === 'spacja' ? ' ' : b.textContent; if (shift) { shift = false; draw(); } }
     t.dispatchEvent(new Event('input'));
-  });
+  };
   draw();
 }
 function pwField(id, label, help) {
@@ -2127,8 +2160,7 @@ $('saver').addEventListener('pointerdown', (ev) => {
 document.addEventListener('pointerdown', () => { touched(); presenceTouch(); if (!S.asleep) armIdle(); }, true);
 /* dotyk = ktos jest w domu (najwyzej raz na minute do uslugi; tylko ekran DomHuba, nie telefon zdalnie) */
 function presenceTouch() {
-  const p = S.state && S.state.presence;
-  if (!p || !p.configured || !isKiosk() || Date.now() - (S.presTouch || 0) < 60000) return;
+  if (!isKiosk() || Date.now() - (S.presTouch || 0) < 60000) return;
   S.presTouch = Date.now();
   api('/api/presence/touch', {});
 }
@@ -2138,7 +2170,7 @@ async function openReader(url) {
   const r = $('reader');
   S.reader = url;
   r.classList.add('show');
-  if (S.asleep) { S.asleep = false; $('saver').className = 'saver'; clearInterval(S.saverTimer); api('/api/screen', {action: 'wake'}); }
+  if (S.asleep) { S.asleep = false; S.dark = false; $('saver').className = 'saver'; clearInterval(S.saverTimer); clearTimeout(S.saverOffTimer); api('/api/screen', {action: 'wake'}); }
   const it = (S.news || []).find((n) => n.link === url) || {};
   $('reader-src').textContent = (it.source || '') + (it.ts ? ' · ' + ago(it.ts) : '');
   $('reader-inner').innerHTML = '<h1>' + esc(it.title || '') + '</h1>' + (it.image ? '<img class="lead-img" src="' + esc(it.image) + '" alt="">' : '') +
@@ -2198,6 +2230,7 @@ function onState(s) {
   if (S.asleep && (v === 'listening' || v === 'speaking')) wake(false);
   renderBodies();
   if (typeof renderStatusBar === 'function') renderStatusBar();
+  if (typeof homeState === 'function') homeState(s);          // panel3.js: powitanie, polecenia dla ekranu, mowa na telefonie
   presenceScreen(s);
   // poczatek albo koniec nocy w trakcie wygaszacza: przejdz miedzy wygaszaczem a zgaszonym ekranem
   // (ekran wylaczony po czasie wygaszacza zostaje wylaczony do dotyku)
@@ -2240,11 +2273,12 @@ function connect() {
   ws.onerror = () => ws.close();
 }
 async function init() {
+  if (document.readyState === 'loading') await new Promise((r) => document.addEventListener('DOMContentLoaded', r));   // panel2.js i panel3.js juz wczytane
   S.who = await api('/api/whoami');
   if (S.who && S.who.local === false) { $('remote-badge').hidden = false; $('remote-badge').textContent = 'zdalnie'; document.body.classList.add('remote'); }
   const p = await api('/api/panel');
   S.panel = p && p.pages ? p : {version: 1, pages: [{id: 'dom', title: 'Dom', modules: []}]};
-  if (typeof migratePanel === 'function' && migratePanel(S.panel)) api('/api/panel', S.panel, 'PUT');
+  if ([migratePanel(S.panel), migratePanel3(S.panel)].some(Boolean)) api('/api/panel', S.panel, 'PUT');
   if (typeof mobileInit === 'function') mobileInit();
   try { S.page = Math.min(Number(localStorage.getItem('domhub.page') || 0), S.panel.pages.length - 1); } catch (e) { S.page = 0; }
   const mf = await api('/api/mascot');

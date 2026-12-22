@@ -56,6 +56,12 @@ poll_seconds = 5
 send_minutes = 1
 db_file = "{d / 'energy.db'}"
 simulate = true
+[lan]
+enabled = false
+[bluetooth]
+enabled = false
+[update]
+state_dir = "{d}"
 [energy.shelly]
 enabled = false
 ''')

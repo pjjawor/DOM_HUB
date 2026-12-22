@@ -99,7 +99,8 @@ def parse_pw_dump(data: list) -> dict:
             node = p.get("node.name", "")
             name = p.get("node.description") or p.get("node.nick") or node
             sinks.append({"id": o.get("id"), "name": name, "node": node,
-                          "usb": is_usb(name) or "usb" in node.lower(), "default": node == default})
+                          "usb": is_usb(name) or "usb" in node.lower(),
+                          "bt": node.startswith("bluez_output") or p.get("device.api") == "bluez5", "default": node == default})
     return {"sinks": sinks, "default": default}
 
 
@@ -132,8 +133,8 @@ def choose_sink(setting: str, sinks: list[dict]) -> dict | None:
     if not s:
         return None
     if s == AUTO:
-        usb = [x for x in sinks if x["usb"]]
-        return usb[0] if usb else None
+        ext = [x for x in sinks if x.get("bt")] + [x for x in sinks if x["usb"]]     # polaczony glosnik Bluetooth, potem USB
+        return ext[0] if ext else None
     return next((x for x in sinks if s in (x["node"], x["name"])), None)
 
 

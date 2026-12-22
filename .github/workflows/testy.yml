@@ -61,6 +61,8 @@ jobs:
         run: python -I tests/test_bluetooth.py
       - name: Automatyzacje, sceny, polecenia na pozniej, listy, zle zapytania API
         run: python -I tests/test_automations.py
+      - name: Opieka nad domem (bateria i brak pradu, ostrzezenia IMGW, raport tygodniowy, Na teraz, kopia ustawien)
+        run: python -I tests/test_care.py
       - name: Nowe urzadzenia Tuya (sejf scrypt+AES-GCM, plik z Dysku, scalanie devices.json, blokada hasel)
         run: python -I tests/test_tuya_cloud.py
       - name: Logowanie kodem QR z aplikacji Tuya (udawana chmura)

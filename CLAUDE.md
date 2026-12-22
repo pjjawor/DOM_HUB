@@ -10,7 +10,7 @@
 - Dziennik projektu w repo: docs/ROADMAP.md (stan, zrobione wedlug dni, co czeka na Piotra, co nieprzetestowane, co dalej).
   Po kazdej wiekszej zmianie dopisz ja tam w tym samym commicie i zaktualizuj sekcje "Stan na ...". Bez danych osobowych.
 - Zasady: Chromebook mierzy (parametry fizyczne), arkusz Google interpretuje (zlotowki). Bez dodatkowego serwera.
-- Przed commitem: python -I tests/test_energy.py && python -I tests/test_hub.py && python -I tests/test_devices_sp6.py && python -I tests/test_panel.py && python -I tests/test_assistant.py && python -I tests/test_remote.py && python -I tests/test_tuya_cloud.py && python -I tests/test_tuya_app.py && python -I tests/test_voice.py && python -I tests/test_discovery.py && python -I tests/test_kiosk.py && python -I tests/test_extras.py && python -I tests/test_estimates.py && python -I tests/test_presence.py && python -I tests/test_commands.py && python -I tests/test_stt.py && python -I tests/test_engines.py && python -I tests/test_status.py && python -I tests/test_panel_ui.py && python -I tests/test_lan.py && python -I tests/test_bluetooth.py && python -I tests/test_automations.py && python -I tests/test_home_ui.py && sudo python3 -I tests/test_update_runner.py ; bash -n na skryptach.
+- Przed commitem: python -I tests/test_energy.py && python -I tests/test_hub.py && python -I tests/test_devices_sp6.py && python -I tests/test_panel.py && python -I tests/test_assistant.py && python -I tests/test_remote.py && python -I tests/test_tuya_cloud.py && python -I tests/test_tuya_app.py && python -I tests/test_voice.py && python -I tests/test_discovery.py && python -I tests/test_kiosk.py && python -I tests/test_extras.py && python -I tests/test_estimates.py && python -I tests/test_presence.py && python -I tests/test_commands.py && python -I tests/test_stt.py && python -I tests/test_engines.py && python -I tests/test_status.py && python -I tests/test_panel_ui.py && python -I tests/test_lan.py && python -I tests/test_bluetooth.py && python -I tests/test_automations.py && python -I tests/test_care.py && python -I tests/test_home_ui.py && sudo python3 -I tests/test_update_runner.py ; bash -n na skryptach.
   Te same testy uruchamia GitHub Actions (.github/workflows/testy.yml) przy kazdym pushu.
   Aktualizacja z panelu uruchamia je NA CHROMEBOOKU (update-runner.sh), wiec test nie moze czytac prawdziwych sciezek
   (/var/lib/domhub, /etc/domhub, modele Vosk/Piper): kazda sciezka z DEFAULTS uzyta w tescie musi byc podmieniona
@@ -188,6 +188,17 @@
   znaczy: liczy sie pojawienie po watch_hours. Test: prawdziwy dbus-daemon z udawanym BlueZ (bez dbus-fast czesc sie pomija).
 - Obecnosc: okna harmonogramu maja nazwy ("1-5 08:00-16:00|Praca" -> wyzwalacz "powrot z: Praca"); stan w presence.json, wiec
   restart w czasie nieobecnosci nie daje falszywego powitania. Prawdziwych godzin i adresow nie wpisuj do repo (publiczne).
+- Opieka nad domem (app/care.py = petle, "Na teraz" i API; panel4.js = okna; test: tests/test_care.py na atrapach /sys, IMGW i Dysku):
+  * battery.py: jadro przelacza ladowanie przez charge_behaviour (ponad limit force-discharge, w pasmie 5% inhibit-charge, nizej auto).
+    Prawo zapisu daje root: domhub-battery.service (kiosk/battery-perms.sh). Zapis tylko przy armed = True (ustawia hub.main), zeby test na
+    Chromebooku nie ruszal baterii; release() przy zamykaniu i ExecStopPost w domhub.service przywracaja ladowanie. Brak pradu = AC offline
+    2 odczyty i gniazdka nie odpowiadaja (odpowiadaja = tylko odlaczona ladowarka); power.json.
+  * imgw.py: danepubliczne.imgw.pl, kod powiatu w [alerts] teryt ("auto" = wedlug city). W panelu musi zostac podpis zrodla (IMGW-PIB).
+  * attention.py: state.now.items {id, level, icon, title, text, go}; id stale, dopoki trwa sprawa ("Wiem" chowa ja do konca).
+    Nowa sprawa = wpis w CareMixin.now_sources + ewentualnie okno w NOW_GO (panel4.js); tell = jedno powiadomienie na ekranie.
+  * report.py: pelny tydzien pn-nd, porownanie tylko urzadzen mierzonych >= 80% czasu w obu tygodniach, zl tylko z arkusza; reports.json.
+  * backup.py: FILES + SECTIONS bez sekretow (SECRET); codziennie do backups/ (14) i na Dysk (klucze.gs: ustawienia_zapisz/_wczytaj;
+    stary skrypt -> drive = "old_script"). Nowy plik ustawien w /var/lib/domhub dopisz do FILES. Przywrocenie najpierw zapisuje obecny stan.
 - panel3.js/panel3.css (laduja sie po panel2.js): nowe moduly, style wlacznikow (theme.sw, modul switches), motywy, tla (theme.bg), motyw
   nocny (theme.night), gotowe strony PAGE_TPL, migratePanel3 (panel.mig: jednorazowo strona "Centrum"). Akcje dotyku: ACT3.
   Celeron: bez ciaglych animacji i duzych rozmyc (Mochi w spoczynku stoi, mochiBlink co 20 s: ciagly ruch bral 40% rdzenia); pod wygaszaczem animacje stoja (coverSync: body.covered / body.screen-off). Pola tekstowe tylko w oknach (moduly przerysowuja sie co stan), z data-osk.

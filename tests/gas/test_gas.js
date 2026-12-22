@@ -93,6 +93,16 @@ check(live.length === 10 && D.files.filter((f) => f.trashed).length === 3 && l.d
   '10 najnowszych plików, starsze w koszu (do odzyskania), odczyt najnowszego');
 check(!D.files[0].trashed, 'arkusz w folderze nietknięty');
 
+// kopia ustawien (app/backup.py)
+check(k.post({secret: 'inne', action: 'ustawienia_wczytaj'}).ok === false, 'brak kopii ustawien -> czytelny blad');
+check(k.post({secret: 'inne', action: 'ustawienia_zapisz', dane: {}}).ok === false, 'pusta kopia ustawien odrzucona');
+check(k.post({secret: 'zle', action: 'ustawienia_wczytaj'}).ok === false, 'ustawienia tylko z kluczem');
+for (let i = 0; i < 12; i++) k.post({secret: 'inne', action: 'ustawienia_zapisz', dane: {files: {'lists.json': {n: i, t: 'żółw'}}, config: {}}});
+l = k.post({secret: 'inne', action: 'ustawienia_wczytaj'});
+check(l.ok && l.dane.files['lists.json'].n === 11 && l.dane.files['lists.json'].t === 'żółw' && D.files.filter((f) => f.name.startsWith('ustawienia-') && !f.trashed).length === 10,
+  'kopia ustawien: najnowsza, 10 ostatnich');
+check(k.post({secret: 'inne', action: 'load'}).devices[0].id === 'bf11', 'kopia kluczy nietknieta');
+
 // plik .txt z danymi chmury i sejf.json
 check(k.post({secret: 'inne', action: 'sekrety'}).ok === false, 'brak .txt -> czytelny blad');
 D.folder.createFile('stary.txt', 'stare', 'text/plain');

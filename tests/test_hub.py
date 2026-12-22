@@ -60,6 +60,12 @@ simulate = true
 enabled = false
 [bluetooth]
 enabled = false
+[battery]
+sysfs = "{d}/power_supply"
+[alerts]
+imgw = false
+[backup]
+drive = false
 [update]
 state_dir = "{d}"
 [energy.shelly]

@@ -197,6 +197,7 @@ Object.assign(MODULES, {
       const near = allDates().filter((x) => x.left <= 1)[0]; if (near) bits.push((near.e || '📅') + ' ' + leftTxt(near.left) + ': ' + near.t);
       const z = (listsNow().zakupy || []).filter((x) => !x.done).length; if (z) bits.push('🛒 ' + z + ' ' + plN(z, 'rzecz', 'rzeczy', 'rzeczy') + ' na liście');
       if ((s.timers || []).length) bits.push('⏲️ ' + s.timers.length + ' ' + plN(s.timers.length, 'minutnik', 'minutniki', 'minutników'));
+      const un = nowItems().filter((x) => x.level !== 'info')[0]; if (un) bits.unshift(un.icon + ' ' + un.title);
       const rows = Math.max(1, Math.floor((c.ph - 50) / 28));
       return '<div class="p3-greet"><b>' + esc(b ? b.title : partOfDay() + (m.config.name ? ', ' + m.config.name : '') + '!') + '</b>' + (b && b.text ? [b.text] : []).concat(bits).slice(0, rows).map((x) => '<span>' + esc(x) + '</span>').join('') + '</div>';
     },
@@ -719,7 +720,7 @@ openLook = function () {               // eslint-disable-line no-func-assign
 /* ===== gotowe strony ("+ Strona") ============================================================================= */
 const M3 = (type, x, y, w, h, config) => ({id: uid(), type, x, y, w, h, config: Object.assign(clone((MODULES[type] || {}).def || {}), config || {})});
 const PAGE_TPL = [
-  {k: 'centrum', e: '🏠', n: 'Centrum', d: 'sceny, włączniki, lista zakupów, automatyzacje', f: () => [M3('greeting', 0, 0, 5, 2), M3('presence', 5, 0, 3, 2), M3('weather', 8, 0, 4, 2), M3('myscenes', 0, 2, 5, 3), M3('switches', 5, 2, 4, 3), M3('todo', 9, 2, 3, 6), M3('autos', 0, 5, 5, 3), M3('dates', 5, 5, 4, 3)]},
+  {k: 'centrum', e: '🏠', n: 'Centrum', d: 'sceny, włączniki, lista zakupów, automatyzacje', f: () => [M3('greeting', 0, 0, 5, 2), M3('presence', 5, 0, 3, 2), M3('alerts', 8, 0, 4, 2), M3('myscenes', 0, 2, 5, 3), M3('switches', 5, 2, 4, 3), M3('todo', 9, 2, 3, 6), M3('autos', 0, 5, 5, 3), M3('dates', 5, 5, 4, 3)]},
   {k: 'noc', e: '🌙', n: 'Sypialnia', d: 'duży zegar, ściemniacz, sceny na noc', f: () => [M3('clock', 0, 0, 7, 3, {seconds: false}), M3('weather', 7, 0, 5, 3), M3('dimmer', 0, 3, 7, 2), M3('switches', 7, 3, 5, 3, {style: 'power'}), M3('myscenes', 0, 5, 7, 3), M3('button', 7, 6, 5, 2)]},
   {k: 'kuchnia', e: '🍳', n: 'Kuchnia', d: 'minutniki, zakupy, wiadomości', f: () => [M3('timer', 0, 0, 5, 5), M3('todo', 5, 0, 3, 5), M3('clock', 8, 0, 4, 2), M3('news', 8, 2, 4, 3), M3('light', 0, 5, 5, 3), M3('stopwatch', 5, 5, 3, 3), M3('voice', 8, 5, 4, 3)]},
   {k: 'prad', e: '⚡', n: 'Energia', d: 'wskaźniki, koszty, wykres, lista', f: () => [M3('gauge', 0, 0, 3, 3), M3('gauge', 3, 0, 3, 3, {src: 'today_kwh', max: 15}), M3('cost', 6, 0, 6, 3), M3('chart', 0, 3, 7, 5), M3('energylist', 7, 3, 5, 5)]},

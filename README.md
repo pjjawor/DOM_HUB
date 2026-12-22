@@ -129,13 +129,18 @@ Edycja: dotknij ✎ w prawym górnym rogu.
 | Wartość, Kilka wartości | moc teraz, kWh dziś i w miesiącu, stałe zużycie, temperatura… |
 | Prąd teraz, Prąd: urządzenia, Wykres | podsumowanie, ranking i wykres mocy (1 h–30 dni) |
 | Minutnik, Stoper | minutniki działają w usłudze, mogą na koniec wyłączyć urządzenie |
-| Mochi, Głos, Notatka, Na teraz, Stan systemu | maskotka, mikrofon, własny tekst, co wymaga uwagi, diagnostyka |
+| Na teraz | tylko to, co wymaga uwagi: brak prądu, ostrzeżenie pogodowe, coś długo włączone, lodówka bierze za dużo, urządzenie nie odpowiada; „Wiem” chowa sprawę |
+| Raport tygodniowy | ostatni pełny tydzień: kWh, zł, porównanie z poprzednim, dni i urządzenia |
+| Mochi, Głos, Notatka, Stan systemu | maskotka, mikrofon, własny tekst, diagnostyka |
 
 Pod ⚙ są ustawienia w czterech grupach (Urządzenia, Mochi — głos i asystent, Ekran, System); strzałka ← w nagłówku wraca do poprzedniego okna. Zapisują się w `config.toml` albo w układzie panelu:
 
 | Pozycja | Co ustawisz |
 |---|---|
 | Wygląd | motyw: Grafit, Czerń OLED, Jasny, **Pixel art**, Neon, Pastel, Terminal; kolor akcentu; czcionka (m.in. Pixelify Sans, VT323, Press Start 2P, Nunito); rozmiar całego panelu; zaokrąglenie rogów. Każdy moduł ma też własny rozmiar tekstu, kolor i tło (✎ na module → Wygląd modułu). |
+| Bateria i brak prądu | poziom, przy którym DomHub przestaje ładować Chromebooka (80%), i lista przerw w dostawie prądu |
+| Ostrzeżenia i czego pilnować | ostrzeżenia IMGW dla powiatu; od ilu watów i minut mówić „działa od…” |
+| Kopia ustawień | układ, automatyzacje, nazwy, listy i ustawienia (bez haseł): na Chromebooku, na Dysku i jako plik; przywracanie |
 | Ekran i wygaszacz | jasność w dzień i w nocy, godziny nocy, czas do wygaszenia; wygaszacz: **zegar i wiadomości z Poznania**, duży zegar, zegar z Mochi albo czarny ekran |
 | Dźwięk i powiadomienia | głośność z testem, odpowiedzi asystenta na głos, dźwięk minutnika, dźwięk powiadomień (domyślnie wyłączony), ciche godziny |
 | Klawiatura i touchpad | wyłączenie klawiatury i touchpada, żeby obsługiwać tylko dotykiem (ekranu dotykowego nie da się wyłączyć) |

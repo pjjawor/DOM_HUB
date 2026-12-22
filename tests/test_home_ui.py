@@ -276,6 +276,73 @@ async def main():
         await ev("(() => { for (let i = 0; i < 10; i++) S.panel.pages.push({id: 'z' + i, title: 'Strona numer ' + i, modules: []}); renderPage(); goPage(14); })()")
         await pg.wait_for_timeout(600)
         ok(await ev("(() => { const a = document.querySelector('#pages .on').getBoundingClientRect(), b = $('pages').getBoundingClientRect(); return a.left >= b.left - 1 && a.right <= b.right + 1; })()"), "aktywna zakladka miesci sie w pasku")
+        # --- opieka nad domem (panel4.js): "Na teraz", pasek, wygaszacz, bateria, ostrzezenia, raport, kopia
+        await ev("closeModal()")
+        real_src = h.now_sources
+        it = panel_demo.hub.care.attention.item
+        fake = [it("power:lost", "bad", "🔋", "Brak prądu w domu", "Od 14:10. Bateria 71%.", "battery"),
+                it("long:tuya:x", "warn", "🔥", "PIEKARNIK działa od 2 h", "Pobiera ok. 1900 W.", "energy"),
+                it("report:x", "info", "📊", "Raport tygodniowy jest gotowy", "", "report")]
+        h.now_sources = lambda: fake
+        await h.attention_tick()
+        await ev("goPage(1)")
+        await until(lambda: has(".mod[data-mid=c-now]", "Brak prądu w domu"), "modul Na teraz na stronie Centrum")
+        await until(lambda: has("#sbar .st-now", "2 sprawy"), "liczba spraw na pasku")
+        ok("Brak prądu" in await pg.evaluate("$('sv-status').textContent") and "Raport" not in await pg.evaluate("$('sv-status').textContent"), "wygaszacz: tylko wazne")
+        await pg.click("#sbar .st-now")
+        await until(lambda: has("#modal-title", "Na teraz"), "okno Na teraz")
+        ok(await pg.locator("#modal .now-row").count() == 3, "wszystkie sprawy")
+        await pg.click("#modal [data-a=now-dismiss][data-id='long:tuya:x']")
+        await until(lambda: "long:tuya:x" in h.attention.hidden, "Wiem")
+        await until(lambda: has("#modal-foot", "Pokaż ukryte (1)"), "ukryta sprawa")
+        await pg.click("#now-back")
+        await until(lambda: not h.attention.hidden, "przywrocona")
+        d = _d / "power_supply"
+        for f, v in {"BAT0/type": "Battery", "BAT0/capacity": "100", "BAT0/charge_behaviour": "[auto] inhibit-charge force-discharge", "BAT0/charge_full": "23", "BAT0/charge_full_design": "36",
+                     "AC/type": "Mains", "AC/online": "1"}.items():
+            (d / f).parent.mkdir(parents=True, exist_ok=True)
+            (d / f).write_text(v)
+        h.battery.history = [{"from": time.time() - 9000, "to": time.time() - 6300, "kind": "outage"}]
+        await h.battery_tick()
+        await pg.click("#modal [data-a=now-open][data-go=battery]")
+        await until(lambda: has("#modal-title", "Bateria"), "okno baterii")
+        ok("Brak prądu: 45 min" in await txt("#modal-body") and "64% fabrycznej" in await txt("#modal-body"), await txt("#modal-body"))
+        await ev("($('bt-lim').value = 70, $('bt-lim').oninput())")
+        await pg.click("#bt-ok")
+        await until(lambda: h.battery.limit() == 70, "limit z panelu")
+        await until(lambda: has("#modal-title", "Na teraz"), "po zapisie wstecz")
+        await ev("closeModal()")
+        await pg.click("#btn-settings")
+        await pg.click("[data-m=warnings]")
+        await pg.fill("#wa-t", "3064, 3021")
+        await pg.click("#wa-ok")
+        await until(lambda: h.cfg["alerts"]["teryt"] == "3064, 3021", "powiaty z panelu")
+        rep = panel_demo.hub.report
+        mon = rep.monday(time.time(), h.reports.tz, 1)
+        b0, b1 = rep.bounds(mon, h.reports.tz)[0] - 8 * 86400, rep.bounds(mon, h.reports.tz)[7]
+        rows = [(u, t, w, 3600) for u, w in (("a", 60), ("b", 90)) for t in range(b0 // 3600 * 3600, b1, 3600)]
+        h.reports.items = [rep.build(rows, {"a": "LODÓWKA <b>", "b": "KOMPUTER"}, mon, h.reports.tz, time.time())]
+        await ev("navRoot(openReport)")
+        await until(lambda: has("#modal-body", "25,2 kWh"), "raport")
+        ok(await pg.locator(".wk > div").count() == 7 and await pg.locator(".wk-t tbody tr").count() == 2 and "LODÓWKA <b>" in await txt(".wk-t") and "tyle samo" in await txt(".wk-sum"), "slupki i tabela")
+        await until(lambda: h.reports.seen == mon.isoformat(), "obejrzany raport nie przypomina")
+        await ev("navRoot(openBackup)")
+        await until(lambda: has("#modal-title", "Kopia ustawień"), "kopia")
+        await pg.click("#bk-now")
+        await until(lambda: has("#modal-body .ok-box", "Kopia zapisana"), "kopia zapisana")
+        restarts = []
+        h.restart_later = lambda: restarts.append(1)
+        await pg.locator("[data-bk]").first.click()
+        await until(lambda: has("#modal-body", "Przywrócić kopię"), "pytanie przed przywroceniem")
+        ok(not restarts, "samo dotkniecie nic nie przywraca")
+        await pg.click("#modal-foot button:has-text('Przywróć')")
+        await until(lambda: restarts, "przywrocone i restart")
+        await ev("closeModal()")
+        h.now_sources = real_src
+        # stary uklad: druga pogoda na stronie Centrum zamienia sie raz na "Na teraz"; zmieniony uklad zostaje bez zmian
+        mig = await ev("""() => { const m = (x) => [{id: 'dom', modules: [{type: 'weather'}]}, {id: 'centrum', modules: [Object.assign({id: 'w', type: 'weather', x: 8, y: 0, w: 4, h: 2}, x)]}];
+            const a = {mig: 1, pages: m({})}, b = {mig: 1, pages: m({x: 0})}, c = {mig: 2, pages: m({})}; return [migratePanel3(a), a.pages[1].modules[0].type, a.mig, migratePanel3(b), b.pages[1].modules[0].type, migratePanel3(c), c.pages[1].modules[0].type]; }""")
+        ok(mig == [True, "alerts", 2, True, "weather", False, "weather"], mig)
         ok(not errs, errs)
 
         # --- telefon
@@ -293,7 +360,8 @@ async def main():
         await h.auto_action({"type": "say", "text": "Witaj!", "where": "phone"})
         await ph.wait_for_function("window.__said.includes('Witaj!')")
         ok(True, "telefon: mowa z automatyzacji")
-        for scr in ("openAutos", "openScenes", "openScan", "openSensors", "openPresence", "openLook"):
+        ok("Raport tygodniowy" in await ph.inner_text("#mb-dyn3") and "Kopia ustawień" in await ph.inner_text("#mb-dyn3"), "telefon: raport i opieka")
+        for scr in ("openNow", "openBattery", "openWarnings", "openReport", "openBackup", "openAutos", "openScenes", "openScan", "openSensors", "openPresence", "openLook"):
             await ph.evaluate(f"navRoot({scr})")
             await ph.wait_for_timeout(500)
             w = await ph.evaluate("[$('modal-body').scrollWidth - $('modal-body').clientWidth, document.documentElement.scrollWidth]")

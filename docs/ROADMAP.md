@@ -2,7 +2,25 @@
 
 Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Piotra i co dalej. Aktualizowany przy każdej większej zmianie (zasada w `CLAUDE.md`). Szczegóły techniczne („jak to jest zbudowane”) są w `CLAUDE.md`, a pełna historia zmian w historii commitów na GitHubie.
 
-## Stan na 2026-12-22
+## Stan na 2026-12-23
+
+**Etap:** „opieka nad domem”: ochrona baterii Chromebooka i wykrywanie braku prądu, kopia ustawień, moduł „Na teraz”, ostrzeżenia pogodowe IMGW, raport tygodniowy.
+
+**Zrobione 2026-12-23:**
+
+- **Ochrona baterii** (⚙ → Bateria i brak prądu): DomHub trzyma ją przy ok. 80% zamiast stale na 100% (bateria ma już 63% fabrycznej pojemności). Zapisuje też, kiedy nie było prądu i jak długo; gdy gniazdka nadal odpowiadają, uznaje to za odłączoną ładowarkę.
+- **Kopia ustawień** (⚙ → Kopia ustawień): układ, automatyzacje, sceny, nazwy, listy i ustawienia, bez haseł i kluczy. Raz na dobę na Chromebooku, po wklejeniu nowego skryptu także na Dysku; pobieranie i przywracanie z panelu.
+- **„Na teraz”**: lista liczona w usłudze (panel, telefon, pasek na dole, wygaszacz, głos „co wymaga uwagi”). Na stronie „Centrum” zajmuje miejsce drugiej pogody.
+- **Ostrzeżenia IMGW** dla powiatu z ustawień; pytanie „czy są ostrzeżenia pogodowe”.
+- **Raport tygodniowy** w poniedziałek od 6:00: kWh z pomiaru, złotówki z arkusza, porównanie tylko urządzeń mierzonych w obu tygodniach.
+
+**Testy:** nowy `tests/test_care.py`, rozszerzone `test_home_ui` i `test_gas.js`. Wszystko na udawanym sprzęcie; prawdziwa była tylko odpowiedź IMGW.
+
+**Czeka na Piotra:** (1) aktualizacja DomHuba; (2) kopia na Dysku: w arkuszu „DomHub - klucze” wkleić nowy `sheets/klucze.gs` i wdrożyć nową wersję (instrukcja w ⚙ → Kopia ustawień); (3) punkty z 2026-12-22 niżej.
+
+**Nieprzetestowane na prawdziwym sprzęcie:** wstrzymywanie ładowania i schodzenie do 80% na Yoga 11e (`charge_behaviour` jest w jądrze, zapis jeszcze nie był próbowany); prawdziwy brak prądu; zapis kopii na prawdziwym Dysku.
+
+## Poprzedni stan (2026-12-22)
 
 **Etap:** duży przegląd całości i „dom działa sam”: automatyzacje z edytorem w panelu, sceny, powitanie po powrocie, urządzenia Shelly/WLED/Tasmota/WiZ, czujniki i Bluetooth, 12 nowych modułów, 7 stylów włączników, 9 motywów, gotowe strony. Naprawione błędy: lista niżej, w „Zrobione według dni”.
 
@@ -49,11 +67,11 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 
 ### Zrobione, ale nieprzetestowane na prawdziwym sprzęcie
 
-- **Obracanie ekranu (2026-12-18):** czy Debian widzi czujniki Yoga 11e (`cros-ec-accel`, `location` = lid/base) — `hubctl diag`, sekcja „Obrot ekranu”; znaki osi (dlatego jest nauka), czy Chromium dopasowuje się po `xrandr --rotate`, dotyk po obrocie, widok prosty w pionie.
+- **Obracanie ekranu (2026-12-18):** czujnik działa (sprawdzone 2026-12-22); zostaje znak osi po nauce, dotyk po obrocie i widok prosty w pionie.
 - **Pasek stanu (2026-12-18):** nazwa sieci z `iw`, siła sygnału z `/proc/net/wireless`, sprawdzanie internetu połączeniem z serwerem Gemini co 30 s (na atrapach w testach).
 
 - **Silniki głosu (2026-12-18) na prawdziwym kluczu Gemini.** Formaty zapytań wzięte z dokumentacji Gemini API (grudzień 2026), sprawdzone tylko na atrapach serwera:
-  - `gemini-transcribe-1` z nagraniem w `inlineData` (dokumentacja pokazuje tylko `fileData`; gdy Google odrzuci, DomHub sam przechodzi na ogólny model z poleceniem „przepisz” i zapisuje powód w ⚙ → Asystent i mowa → Zaawansowane), `customVocabulary`, jakość dla polskiego;
+  - `gemini-transcribe-1`: nagranie w `inlineData` działa (sprawdzone 2026-12-22); zostaje `customVocabulary` i jakość dla polskiego;
   - „Jedno zapytanie”: czy model zawsze zaczyna od „Usłyszałam: …”;
   - Gemini Live: adres z `?key=`, `setupComplete`, ręczne `activityStart/End`, głos `Kore` po polsku, odtwarzanie PCM 24 kHz na telefonie, echo z głośnika telefonu, limit 20 rozmów dziennie;
   - bramka ciszy (próg -38/-52 dBFS) na prawdziwym mikrofonie telefonu; przycięcie nagrania za „Hej Mochi” (czasy słów z Vosk);
@@ -62,8 +80,6 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 - Nowe kończenie pytania (zapas 0,7 s, przedłużanie) na prawdziwym mikrofonie i telefonie.
 
 - Wyłączanie wyświetlacza przez `xset dpms force off` na Yoga 11e: **obraz nie wrócił po dotyku** (2026-12-15), domyślnie wyłączone; pobór prądu w obu trybach.
-- Wykrywanie telefonu w Wi-Fi na prawdziwej sieci (Android/iPhone w uśpieniu, adres prywatny), lista urządzeń w sieci i „To jest mój telefon” z telefonu.
-- Nowe kanały wiadomości na Chromebooku i filtr przykrych wiadomości na prawdziwych nagłówkach.
 
 - `sheets/panel.gs` na koncie Piotra. Formuły i wykresy sprawdzone na żywym arkuszu podglądowym z danymi przykładowymi, ale nie przez Apps Script na jego koncie.
 - Logowanie kodem QR Tuya. Sprawdzone na udawanej chmurze; podpis nieporównany uruchomieniowo z oficjalnym SDK.
@@ -254,7 +270,7 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 2. **Rozpoznawanie mowy po wgraniu:** porównać na prawdziwym telefonie silniki (dokładność, czas). Gdy Gemini Live sprawdzi się, rozważyć strumieniowe przepisywanie `gemini-transcribe-live-1` (podgląd słów na bieżąco). Bez internetu Vosk mały model PL myli słowa; do sprawdzenia whisper.cpp (tiny/base) na Celeronie. Słowo budzące: jeśli warianty „Mochi” w Vosk będą zawodne, openWakeWord z własnym modelem.
 2a. **Polecenie zaraz po słowie budzącym** („Hej Mochi, zgaś światło” jednym tchem): na telefonie działa w trybie „DomHub” (2026-12-14). Do zrobienia na głośniku w domu.
 2b. **Mochi na telefonie w tle** (przy zablokowanym ekranie): przeglądarka na to nie pozwala; wymagałoby osobnej aplikacji na Androida z własnym słowem budzącym (jak aplikacja Home Assistant).
-3. **Moduł „Na teraz”** z regułami: długo włączony piekarnik, urządzenie offline, nietypowo wysokie stałe zużycie, brak wysyłki do arkusza.
+3. ~~**Moduł „Na teraz”** z regułami~~ — zrobione 2026-12-23.
 4. Harmonogramy świateł i motyw nocny: zrobione 2026-12-22 (automatyzacje, ⚙ → Wygląd). Zostaje kopia automatyzacji razem z ustawieniami (punkt 8).
 5. **Widoczność warunkowa** modułów (pora dnia, stan urządzenia).
 6. **Ekran Miasto**: odjazdy tramwajów z najbliższego przystanku i jakość powietrza (Poznań); potrzebna nazwa przystanku.

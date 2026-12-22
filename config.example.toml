@@ -158,6 +158,23 @@ hosts = []                  # adresy IP do sprawdzenia po starcie, gdy siec blok
 enabled = true
 adapter = "hci0"            # najpierw ta karta; gdy sie nie wlacza, DomHub bierze nastepna
 
+# Bateria Chromebooka: stale 100% ja niszczy, wiec DomHub trzyma ja przy limicie (panel -> Bateria i brak pradu)
+[battery]
+enabled = true
+limit = 80                  # 50-100; 100 = laduj do pelna
+drain = true                # gdy ma wiecej niz limit: raz zejdz do limitu, pracujac z baterii
+
+# Panel "Na teraz": ostrzezenia pogodowe IMGW i progi
+[alerts]
+imgw = true
+teryt = "auto"              # kod powiatu; auto = wedlug city z [general] (Poznan = 3064), kilka: "3064, 3021"
+long_watts = 300            # urzadzenie pobiera wiecej niz tyle W...
+long_minutes = 60           # ...dluzej niz tyle minut -> "dziala od..." (0 = nie pilnuj)
+
+# Kopia ustawien (panel -> Kopia ustawien): zawsze na Chromebooku, a na Dysk, gdy dziala [keys]
+[backup]
+drive = true
+
 # Wiadomosci na wygaszaczu (zrodla wybiera sie w panelu: ⚙ -> Wiadomosci)
 # [news]
 # sources = ["epoznan", "radiopoznan", "spidersweb", "geekweek", "chip"]

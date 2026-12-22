@@ -14,13 +14,16 @@
  *   sejf.json                       dane projektu iot.tuya.com ZASZYFROWANE haslem Piotra (skrypt nie umie ich odczytac)
  *   *.txt (Twoj)                    akcja "sekrety" oddaje najnowszy, zeby DomHub raz zalozyl sejf; potem mozna usunac
  *
- * Akcje (POST JSON z polem secret): save, load, sekrety, sejf_zapisz, sejf_wczytaj - to samo API co wczesniej,
- * wiec Chromebook (keysync.py, tuya_cloud.py) nie wymaga zmian.
+ *   ustawienia-RRRR-MM-DD_GGMMSS.json  uklad panelu, automatyzacje, nazwy, listy i ustawienia (bez kluczy i hasel);
+ *                                   KOPII_MAX najnowszych (app/backup.py)
+ *
+ * Akcje (POST JSON z polem secret): save, load, sekrety, sejf_zapisz, sejf_wczytaj, ustawienia_zapisz, ustawienia_wczytaj.
  */
-var WERSJA = '2026-12-12';
+var WERSJA = '2026-12-23';
 var KOPII_MAX = 10;
 var PREFIKS = 'devices-';
 var SEJF = 'sejf.json';
+var USTAWIENIA = 'ustawienia-';
 var TXT_MAX = 20000;
 
 function doGet() {
@@ -41,6 +44,8 @@ function doPost(e) {
     if (p.action === 'sekrety') return json_(sekrety_(folder));
     if (p.action === 'sejf_zapisz') return json_(sejfZapisz_(folder, p.sejf));
     if (p.action === 'sejf_wczytaj') return json_(sejfWczytaj_(folder));
+    if (p.action === 'ustawienia_zapisz') return json_(ustawieniaZapisz_(folder, p.dane));
+    if (p.action === 'ustawienia_wczytaj') return json_(ustawieniaWczytaj_(folder));
     return json_({ok: false, error: 'nieznana akcja: ' + p.action});
   } catch (err) {
     return json_({ok: false, error: String(err && err.message || err)});
@@ -115,4 +120,24 @@ function sejfWczytaj_(folder) {
   var jest = pliki_(folder, function (f) { return f.getName() === SEJF; });
   if (!jest.length) return {ok: false, error: 'brak sejf.json w folderze KLUCZE'};
   return {ok: true, saved_at: String(jest[0].getLastUpdated()), sejf: JSON.parse(jest[0].getBlob().getDataAsString('UTF-8'))};
+}
+
+/** Kopie ustawien DomHuba (bez sekretow), od najnowszej. */
+function ustawienia_(folder) {
+  return pliki_(folder, function (f) { return f.getName().indexOf(USTAWIENIA) === 0 && /\.json$/i.test(f.getName()); });
+}
+
+function ustawieniaZapisz_(folder, dane) {
+  if (!dane || typeof dane !== 'object' || !dane.files) return {ok: false, error: 'pusta kopia ustawien'};
+  var nazwa = USTAWIENIA + Utilities.formatDate(new Date(), 'Europe/Warsaw', 'yyyy-MM-dd_HHmmss') + '.json';
+  folder.createFile(nazwa, JSON.stringify(dane, null, 1), 'application/json');
+  var stare = ustawienia_(folder).slice(KOPII_MAX);
+  stare.forEach(function (f) { f.setTrashed(true); });
+  return {ok: true, backup: nazwa, usunieto: stare.length};
+}
+
+function ustawieniaWczytaj_(folder) {
+  var k = ustawienia_(folder);
+  if (!k.length) return {ok: false, error: 'brak kopii ustawien w folderze KLUCZE'};
+  return {ok: true, backup: k[0].getName(), saved_at: String(k[0].getLastUpdated()), dane: JSON.parse(k[0].getBlob().getDataAsString('UTF-8'))};
 }

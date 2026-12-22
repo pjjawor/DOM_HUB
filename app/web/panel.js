@@ -527,12 +527,7 @@ const MODULES = {
   alerts: {
     n: 'Na teraz', e: '🔔', desc: 'Co wymaga uwagi: offline, arkusz, dysk, minutniki', size: [4, 2], min: [2, 1],
     fields: [F.text('title', 'Tytuł')], def: {title: 'Na teraz'},
-    render: (m) => {
-      const a = alerts();
-      return '<h3>' + esc(m.config.title || 'Na teraz') + '</h3>' + (a.length ? '<div class="stat">' + a.map(([cls, t, r]) =>
-        '<div><b class="' + cls + '">' + esc(t) + '</b><span>' + esc(r || '') + '</span></div>').join('') + '</div>'
-        : '<div class="empty" style="margin:0;text-align:left"><span class="ok-t">✓</span> Wszystko w porządku</div>');
-    },
+    render: () => '',                       // panel4.js
   },
   status: {
     n: 'Stan systemu', e: 'ℹ️', desc: 'Internet, urządzenia, Mochi, nasłuch, arkusz', size: [4, 3], min: [2, 2],
@@ -662,26 +657,7 @@ const MOCHI_PIXEL = (() => {
     '</g><g class="zz" fill="#9fb0c8"><rect x="15" y="0" width="1" height="1"/><rect x="16" y="-1" width="1" height="1"/></g></svg>';
 })();
 
-function alerts() {
-  const s = S.state;
-  if (!s) return [['bad-t', 'Brak połączenia', 'z usługą DomHub']];
-  const out = [];
-  if (!S.connected) out.push(['bad-t', 'Brak połączenia', 'z usługą']);
-  if (s.demo) out.push(['warn-t', 'Tryb demo', 'hubctl import-devices']);
-  for (const e of ents()) if (!e.online) out.push(['bad-t', e.name, 'nie odpowiada']);
-  const e = s.energy;
-  if (e && e.sheet_set === false) out.push(['warn-t', 'Arkusz Google', 'nieustawiony: hubctl sheet-setup']);
-  if (e && e.sheet_set && !e.sheet_ok) out.push(['bad-t', 'Arkusz Google', 'błąd wysyłki']);
-  if (e && e.disk_low) out.push(['bad-t', 'Dysk', 'mało miejsca']);
-  const u = s.update || {};
-  if (u.runner === 'running' || u.runner === 'queued') out.push(['warn-t', 'Aktualizacja', 'trwa…']);
-  else if (u.runner === 'error') out.push(['bad-t', 'Aktualizacja', 'nieudana: ⚙ → Aktualizacje']);
-  else if (u.available) out.push(['warn-t', 'Aktualizacja', 'dostępna: ' + u.latest]);
-  for (const t of s.timers || []) out.push(['warn-t', t.label, 'zostało ' + mmss(t.remaining - (t.paused ? 0 : (Date.now() - S.stateAt) / 1000))]);
-  const h = new Date().getHours(), lit = byKind('bulb').filter((x) => x.on);
-  if ((h >= 1 && h < 6) && lit.length) out.push(['warn-t', 'Światło w nocy', lit.map((x) => x.name).join(', ')]);
-  return out;
-}
+let alerts = () => [];                  // lista "Na teraz": panel4.js (z uslugi: app/attention.py)
 
 /* --- wykres ---------------------------------------------------------------- */
 function rangeSpec(r) {
@@ -1318,6 +1294,7 @@ function openForm(title, fields, values, onOk, extraFoot) {
 
 /* --- ustawienia ------------------------------------------------------------ */
 const ENGINE_NAMES = {transcribe: 'przepisanie + asystent', audio: 'jedno zapytanie', live: 'rozmowa na żywo', local: 'tylko lokalnie'};
+const SETTINGS_GO = {};                 // okna z panel4.js
 function openSettingsMenu() {
   const st = S.state || {}, u = st.update || {}, eng = (st.voice || {}).engine || {};
   const item = (m, e, t, d) => '<button data-m="' + m + '"><span class="e">' + e + '</span><b>' + esc(t) + '</b><span>' + esc(d) + '</span></button>';
@@ -1330,7 +1307,8 @@ function openSettingsMenu() {
       item('modes', '💡', 'Tryby i domyślne światła', 'tryby dla wszystkich; jedną żarówkę ustawisz też ⚙ na jej module'),
       item('scan', '🔎', 'Szukaj w domu', 'Shelly, WLED, Tasmota, WiZ i Bluetooth: czujniki, głośnik, telefon'),
       item('sensors', '🌡️', 'Czujniki', (st.sensors || []).length ? (st.sensors || []).length + ' — temperatura, okna, ruch' : 'temperatura, okna, ruch, przyciski'),
-      item('est', '≈', 'Szacowanie zużycia', 'żarówki i urządzenia bez czujnika (pralka, router…)')]) +
+      item('est', '≈', 'Szacowanie zużycia', 'żarówki i urządzenia bez czujnika (pralka, router…)'),
+      item('report', '📊', 'Raport tygodniowy', st.report ? st.report.title + ': ' + Number(st.report.kwh).toFixed(1).replace('.', ',') + ' kWh' : 'ile prądu i co zużyło więcej')]) +
     grp('Dom działa sam', [
       item('autos', '⚡', 'Automatyzacje', typeof autoLine === 'function' ? autoLine() : 'gdy… jeśli… zrób…'),
       item('myscenes', '🎭', 'Sceny', 'kilka akcji na jeden przycisk albo hasło: Dobranoc, Film, Wychodzę')]) +
@@ -1343,10 +1321,14 @@ function openSettingsMenu() {
       item('look', '🎨', 'Wygląd', 'motyw, czcionka, kolory, rozmiar'),
       item('rotate', '🔄', 'Obracanie ekranu', typeof rotLine === 'function' ? rotLine() : 'po obróceniu DomHuba'),
       item('news', '📰', 'Wiadomości', 'źródła na wygaszaczu: Poznań, technologie, nauka, własne RSS'),
+      item('warnings', '⛈️', 'Ostrzeżenia i czego pilnować', 'pogoda z IMGW, coś długo włączone'),
       item('presence', '🏠', 'Obecność w domu', presenceLine()),
       item('input', '⌨️', 'Klawiatura i touchpad', 'wyłącz, żeby obsługiwać tylko dotykiem')]) +
     grp('System', [
       item('status', '🩺', 'Stan systemu', typeof statusItems === 'function' ? statusSummary(statusItems()).txt + ' — internet, urządzenia, Mochi, arkusz' : 'co działa, a co nie'),
+      item('now', '🔔', 'Na teraz', (() => { const n = alerts().length; return n ? n + ' — co wymaga uwagi' : 'nic nie wymaga uwagi'; })()),
+      item('battery', '🔋', 'Bateria i brak prądu', ((st.battery || {}).line) || 'ładowanie do 80%'),
+      item('backup', '🗄️', 'Kopia ustawień', st.backup && st.backup.at ? 'ostatnia ' + ago(st.backup.at) + (st.backup.drive === 'ok' ? ', też na Dysku' : '') : 'układ, automatyzacje, nazwy, listy'),
       item('update', '⬆️', 'Aktualizacje', u.available ? 'dostępna nowa wersja' : 'wersja ' + (st.version || '?')),
       item('cmds', '🛠️', 'Komendy', 'stan, logi, diagnostyka, restart — bez SSH'),
       item('remote', '🌐', 'Dostęp zdalny', S.who && !S.who.local ? 'jesteś połączony zdalnie' : 'komputer i telefon w sieci domowej, VPN'),
@@ -1358,7 +1340,7 @@ function openSettingsMenu() {
     const m = b.dataset.m;
     const go = {screen: openScreen, presence: openPresence, cmds: openCommands, news: openNewsSources, modes: openLightModes, look: openLook,
       remote: openRemote, sound: openSound, input: openInputs, assistant: openAssistant, voice: openVoice, devices: openProtect, tuya: openTuya,
-      est: openEstimates, update: openUpdates, rotate: openRotation, status: openStatus, scan: openScan, sensors: openSensors, autos: openAutos, myscenes: openScenes}[m];
+      est: openEstimates, update: openUpdates, rotate: openRotation, status: openStatus, scan: openScan, sensors: openSensors, autos: openAutos, myscenes: openScenes}[m] || SETTINGS_GO[m];
     if (go) return nav(go);
     if (m === 'logout') { await api('/api/logout', {}); location.href = '/login'; return; }
     if (m === 'reset') return confirmBox('Przywrócić domyślny układ panelu? Twoje moduły i strony zostaną zastąpione domyślnymi (ustawienia, tryby i urządzenia zostają).', async () => {

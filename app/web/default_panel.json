@@ -185,14 +185,14 @@
      }
     },
     {
-     "id": "c-wx",
-     "type": "weather",
+     "id": "c-now",
+     "type": "alerts",
      "x": 8,
      "y": 0,
      "w": 4,
      "h": 2,
      "config": {
-      "days": 4
+      "title": "Na teraz"
      }
     },
     {
@@ -390,5 +390,5 @@
    ]
   }
  ],
- "mig": 1
+ "mig": 2
 }

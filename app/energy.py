@@ -636,6 +636,12 @@ class Store:
         names = {n: (uid, self.names.get(uid, uid)) for uid, n in self.uid_n.items()}
         return [{"id": names[n][0], "name": names[n][1], "kwh": round(wh / 1000, 4)} for n, wh in out.items() if n in names]
 
+    def hours(self, frm: int, to: int):
+        """Przedzialy godzinowe wszystkich urzadzen: [(uid, start, Wh, sekundy pomiaru)] i nazwy (raport, "Na teraz")."""
+        uid = {n: u for u, n in self.uid_n.items()}
+        rows = self.db.execute("SELECT dev, start, wh, cover_s FROM buckets WHERE kind='h' AND start>=? AND start<?", (frm, to)).fetchall()
+        return [(uid[n], s, wh, c) for n, s, wh, c in rows if n in uid], dict(self.names)
+
     def series_total(self, kind: str, frm: int, to: int):
         """Suma po urzadzeniach: [start, moc srednia W (suma), Wh]."""
         return self.db.execute("SELECT start, ROUND(SUM(avg_w), 1), ROUND(SUM(wh), 3) FROM buckets "
@@ -906,6 +912,11 @@ class EnergyCollector:
         async with self.send_lock:
             await self.db(self.store.aggregate, now, self.res, self.poll, self.max_gap, self.thr)
         return await self.db(self.store.energy_between, frm, to)
+
+    async def hours(self, frm: int, to: int):
+        async with self.send_lock:
+            await self.db(self.store.aggregate, time.time(), self.res, self.poll, self.max_gap, self.thr)
+        return await self.db(self.store.hours, frm, to)
 
     async def sheet_cost(self, frm: int, to: int, uids: list[str]) -> dict:
         """Koszt w zl liczy arkusz (cennik z datami) - Chromebook tylko pyta. Najpierw dosyla zalegle dane."""

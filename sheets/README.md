@@ -61,6 +61,7 @@ Polecenie wypisze dwa wygenerowane tajne klucze. Potem zapyta o dwa adresy i spr
 **2. Arkusz kluczy:** to samo w **DomHub – klucze** z plikiem [`klucze.gs`](klucze.gs) i właściwością `DOMHUB_KEYS_SECRET` (drugi klucz). Przy pierwszym uruchomieniu Google poprosi też o zgodę na **dostęp do Dysku**. Skrypt pisze i czyta tylko w folderze, w którym leży arkusz (KLUCZE):
 - `devices-RRRR-MM-DD_GGMMSS.json` – kopie kluczy w formacie tinytuya wizard, 10 najnowszych (starsze do kosza). Kopia robi się sama po `hubctl import-devices`, `hubctl tuya-wizard` i „Szukaj nowych” w panelu; ręcznie `hubctl keys-backup`, stan `hubctl keys-status`, przywrócenie po reinstalacji `hubctl keys-restore`.
 - `sejf.json` – dane projektu Tuya zaszyfrowane Twoim hasłem (skrypt nie umie ich odczytać).
+- `ustawienia-….json` – kopia układu panelu, automatyzacji, nazw i list, bez haseł i kluczy; 10 najnowszych (⚙ → Kopia ustawień). Wymaga skryptu w wersji 2026-12-23 lub nowszej.
 - najnowszy Twój plik `.txt` – czytany tylko raz, żeby założyć sejf (⚙ → Dodaj urządzenia); potem można go usunąć.
 
 Arkusz zostaje pusty, służy tylko jako miejsce dla skryptu. Ręcznie wrzucony `devices.json` w tym folderze nie jest już potrzebny. Jeśli wkleiłeś wcześniejszą wersję skryptu, wklej nową i zrób **Wdróż → Zarządzaj wdrożeniami → Edytuj → Nowa wersja** (adres zostaje ten sam).

@@ -56,7 +56,8 @@ install -d /opt/domhub
 rm -rf /opt/domhub/app
 cp -r "$SRC/app" /opt/domhub/app
 install -m 644 "$SRC/requirements.txt" /opt/domhub/requirements.txt
-install -m 755 "$SRC/kiosk/kiosk-start.sh" "$SRC/kiosk/kiosk-session.sh" "$SRC/kiosk/wifi-nopowersave.sh" /opt/domhub/
+install -m 755 "$SRC/kiosk/kiosk-start.sh" "$SRC/kiosk/kiosk-session.sh" "$SRC/kiosk/wifi-nopowersave.sh" \
+  "$SRC/kiosk/battery-perms.sh" /opt/domhub/
 install -m 644 "$SRC/kiosk/splash.html" /opt/domhub/kiosk-splash.html   # ekran startowy kiosku (zamiast czarnego/bialego)
 # Polityka Chromium w kiosku: bez pytania o tlumaczenie strony, hasel, logowania, pobierania modeli AI w tle
 install -d /etc/chromium/policies/managed
@@ -157,6 +158,19 @@ WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload
 systemctl enable --now domhub-wifi-nopowersave.service >/dev/null 2>&1 || warn "Nie wylaczono oszczedzania energii Wi-Fi"
+# Ochrona baterii: DomHub sam wstrzymuje ladowanie przy 80% (app/battery.py) - potrzebuje prawa zapisu do jednego pliku w /sys
+cat > /etc/systemd/system/domhub-battery.service <<'UNIT'
+[Unit]
+Description=DomHub: prawo do wstrzymywania ladowania baterii
+[Service]
+Type=oneshot
+ExecStart=/opt/domhub/battery-perms.sh
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable domhub-battery.service >/dev/null 2>&1 || true
+systemctl restart --no-block domhub-battery.service >/dev/null 2>&1 || warn "Nie ustawiono praw do sterowania ladowaniem baterii"
 # automatyczne poprawki bezpieczenstwa Debiana (domyslna konfiguracja: tylko security)
 printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' > /etc/apt/apt.conf.d/20auto-upgrades
 
@@ -195,6 +209,8 @@ After=pipewire.service wireplumber.service
 
 [Service]
 ExecStart=/opt/domhub/venv/bin/python /opt/domhub/app/hub.py
+# gdyby usluga padla w trakcie schodzenia baterii do 80%: ladowanie wraca do zwyklego (nigdy nie rozladuje sie do zera)
+ExecStopPost=-/bin/sh -c 'for f in /sys/class/power_supply/BAT*/charge_behaviour; do [ -w "$$f" ] && echo auto > "$$f"; done; true'
 Environment=PYTHONUNBUFFERED=1
 Restart=always
 RestartSec=5

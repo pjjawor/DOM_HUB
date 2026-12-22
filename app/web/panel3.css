@@ -165,3 +165,31 @@ body[data-bg="siatka"] { background: linear-gradient(color-mix(in srgb, var(--di
 body[data-bg="serca"] { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='150' height='130'%3E%3Cg fill='%23ff7eb6' opacity='.22'%3E%3Cpath d='M30 44c-9-7-14-12-14-18a7.500 7.500 0 0 1 14-4 7.500 7.500 0 0 1 14 4c0 6-5 11-14 18z'/%3E%3Cpath transform='translate(74 56) scale(.7)' d='M30 44c-9-7-14-12-14-18a7.500 7.500 0 0 1 14-4 7.500 7.500 0 0 1 14 4c0 6-5 11-14 18z'/%3E%3C/g%3E%3C/svg%3E"), var(--bg); }
 body.mobile .tstep { gap: 4px; flex-wrap: nowrap; } body.mobile .tstep .st-b { width: 44px; min-width: 0; flex: 0 1 44px; } body.mobile .tstep b { min-width: 32px; font-size: 21px; }
 [data-osk] { scroll-margin-top: 48px; }
+
+/* "Na teraz", bateria, raport tygodniowy, kopia ustawien (panel4.js) */
+.now-list { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: hidden; }
+.now-row { display: flex; align-items: stretch; gap: 6px; border-radius: 14px; background: var(--card2); box-shadow: inset 4px 0 0 var(--line); min-height: 50px; }
+.now-row.lv-bad { box-shadow: inset 4px 0 0 var(--red); } .now-row.lv-warn { box-shadow: inset 4px 0 0 var(--amber); }
+.now-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; text-align: left; border: 0; background: none; color: var(--text); font: inherit; padding: 6px 6px 6px 14px; }
+.now-main .e { font-size: 22px; line-height: 1; } .now-main > span:last-child { min-width: 0; }
+.now-main b { display: block; font-size: 15.5px; line-height: 1.2; } .now-main small { display: block; color: var(--muted); font-size: 13.5px; line-height: 1.25; margin-top: 2px; }
+.now-main p { margin: 6px 0 2px; font-size: 14.5px; line-height: 1.4; color: var(--muted); }
+.mod .now-main b, .mod .now-main small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.now-ok { border: 0; background: none; color: var(--muted); font: inherit; font-size: 14px; padding: 0 14px; min-width: 60px; }
+.now-list.big { gap: 10px; margin-bottom: 12px; } .now-list.big .now-main b { font-size: 17px; }
+.empty.now-calm { margin: 0; text-align: left; }
+.st-now { flex: none; border: 0; border-radius: 9px; padding: 3px 10px; font: inherit; font-size: 13.5px; font-weight: 700; background: var(--amber); color: var(--amber-ink); max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-now.lv-bad { background: var(--red); color: #fff; }
+.saver .sv-status small { color: var(--muted); font-size: .8em; }
+.bat { display: flex; align-items: center; gap: 16px; margin-bottom: 14px; } .bat b { display: block; font-size: 19px; } .bat span { color: var(--muted); font-size: 14.5px; }
+.bat-ico { flex: none; width: 74px; height: 36px; border: 3px solid var(--muted); border-radius: 9px; padding: 3px; } .bat-ico i { display: block; height: 100%; border-radius: 3px; background: var(--teal); } .bat-ico.low i { background: var(--red); }
+.wk { display: flex; gap: 8px; align-items: flex-end; margin: 12px 0; } .wk div { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.wk i { width: 100%; max-width: 54px; border-radius: 7px 7px 3px 3px; background: var(--teal); opacity: .55; } .wk .top i { opacity: 1; }
+.wk em, .wk span { font-style: normal; font-size: 13px; color: var(--muted); } .wk .top em { color: var(--text); font-weight: 700; }
+.wk-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; } .wk-sum b { font-size: 26px; } .wk-pct { font-size: 15px; }
+.wk-mod { width: 100%; border: 0; background: none; color: var(--text); font: inherit; text-align: left; padding: 0; } .wk-mod small { color: var(--muted); font-size: 14px; }
+.wk-nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; } .wk-nav b { font-size: 18px; }
+.wk-notes { list-style: none; margin: 12px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 16px; line-height: 1.4; }
+.wk-t { width: 100%; border-collapse: collapse; font-size: 15px; } .wk-t th { text-align: right; color: var(--muted); font-weight: 400; font-size: 13.5px; } .wk-t th:first-child, .wk-t td:first-child { text-align: left; }
+.wk-t td { text-align: right; padding: 8px 0 8px 8px; border-top: 1px solid var(--line); }
+.bk-list { display: flex; flex-wrap: wrap; gap: 8px; } a.btn { text-decoration: none; display: inline-flex; align-items: center; }

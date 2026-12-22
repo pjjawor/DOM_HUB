@@ -30,6 +30,8 @@ import assistant
 import automations
 import audio
 import bluetooth
+import battery
+import care
 import discovery
 import energy
 import estimates
@@ -42,6 +44,7 @@ import live
 import news
 import presence
 import remote
+import report
 import rotation
 import sensors
 import status as status_mod
@@ -88,6 +91,9 @@ DEFAULTS = {
     "devices": {},
     "lan": {},                # Shelly, WLED, Tasmota, WiZ (scanner.LAN_DEFAULTS)
     "bluetooth": {},          # bluetooth.BLUETOOTH_DEFAULTS
+    "battery": dict(battery.BATTERY_DEFAULTS),      # ladowanie do 80%, brak pradu
+    "alerts": dict(care.ALERT_DEFAULTS),            # ostrzezenia IMGW, progi "Na teraz"
+    "backup": dict(care.BACKUP_DEFAULTS),           # kopia ustawien
 }
 
 
@@ -980,7 +986,7 @@ def system_temps(thermal: str = "/sys/class/thermal", wireless: str = "/proc/net
 # --------------------------------------------------------------------------
 # Aplikacja
 # --------------------------------------------------------------------------
-class Hub(home.HomeMixin):
+class Hub(home.HomeMixin, care.CareMixin):
     def __init__(self, cfg: dict):
         self.cfg = cfg
         self.devices = DeviceManager(cfg)
@@ -1096,6 +1102,8 @@ class Hub(home.HomeMixin):
             self.energy.sources.append(lan_devices.LanSource(lambda: self.devices.devices.values()))
             self.energy.sources.append(self.est_source)
         self.home_init(cfg)
+        self.check_panel = validate_panel
+        self.care_init(cfg)
 
     def _product_of(self, dev_id: str) -> str:
         return getattr(self.devices.devices.get(dev_id), "product", "")
@@ -1402,7 +1410,7 @@ class Hub(home.HomeMixin):
                 "estimates": self.estimates.brief(),
                 "kiosk_qr": self.kiosk_qr if self.kiosk_qr and self.kiosk_qr["until"] > time.time() else None,
                 "costs": self.costs, "health": self.health.state, "rotation": self.rotation.brief(),
-                **self.home_state(), "ts": int(time.time())}
+                **self.home_state(), **self.care_state(), "ts": int(time.time())}
 
     async def broadcast(self):
         if not self.ws:
@@ -2190,7 +2198,14 @@ class Hub(home.HomeMixin):
             now = datetime.now()
             return f"Jest {now.hour}:{now.minute:02d}."
         if kind == "weather":
-            return self.weather.spoken()
+            return f"{self.weather.spoken()} {self.imgw.spoken()}".strip()
+        if kind == "warnings":
+            return self.imgw.spoken() or "Nie ma teraz ostrzeżeń pogodowych."
+        if kind == "attention":
+            return self.attention.spoken()
+        if kind == "report":
+            self.reports.mark()
+            return report.spoken(self.reports.latest())
         if kind == "presence":
             return self.presence_text()
         if kind == "energy":
@@ -2272,6 +2287,7 @@ class Hub(home.HomeMixin):
         sens = "; ".join(f"{s['name']}: " + ", ".join(s["text"].values()) for s in self.sensors.list() if s["online"] and s["text"])
         scenes = ", ".join(s["name"] for s in self.auto.scenes)
         return (f"\nObecność (jedyne źródło, nie wnioskuj z włączonych urządzeń): {self.presence_text()}"
+                + (f"\n{self.imgw.spoken()}" if self.imgw.current() else "") + f"\nCo wymaga uwagi: {self.attention.spoken()}"
                 + (f"\nCzujniki: {sens}" if sens else "") + (f"\nSceny (narzędzie uruchom_scene): {scenes}" if scenes else ""))
 
     def _uid_map(self) -> dict[str, str]:
@@ -2428,6 +2444,7 @@ class Hub(home.HomeMixin):
             await self.discovery.start()
             app["tasks"].append(asyncio.create_task(self.discovery.loop()))
         await self.home_start(app)
+        self.care_start(app)
         self.start_listener()
 
     def start_listener(self):
@@ -2620,6 +2637,7 @@ class Hub(home.HomeMixin):
         if self.discovery:
             self.discovery.stop()
         self.home_stop()
+        self.battery.release()          # nigdy nie zostawiaj rozladowywania baterii bez nadzoru
         if self._ips_task and not self._ips_task.done():   # nowe adresy nie moga przepasc przy restarcie
             self._ips_task.cancel()
             try:
@@ -2666,7 +2684,7 @@ def make_app(hub: Hub) -> web.Application:
     @r.get("/")
     async def index(_):
         web_dir = HERE / "web"
-        ver = str(int(max((web_dir / f).stat().st_mtime for f in ("panel.js", "panel2.js", "panel3.js", "panel.css", "panel3.css", "wake-worklet.js"))))
+        ver = str(int(max((web_dir / f).stat().st_mtime for f in ("panel.js", "panel2.js", "panel3.js", "panel4.js", "panel.css", "panel3.css", "wake-worklet.js"))))
         html = (web_dir / "index.html").read_text(encoding="utf-8").replace("__V__", ver)
         return web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-store"})
 
@@ -3454,6 +3472,7 @@ def make_app(hub: Hub) -> web.Application:
                                   "demo": hub.devices.demo})
 
     home.add_routes(r, hub, body_of)
+    care.add_routes(r, hub, body_of)
 
     # --- kolektor pradu -------------------------------------------------------
     def no_energy():
@@ -3654,6 +3673,7 @@ def main():
     cfg = load_config(cfg_path)
     hub = Hub(cfg)
     hub.cfg_path = cfg_path
+    hub.battery.armed = True          # tylko prawdziwa usluga steruje ladowaniem (testy na Chromebooku nie)
     asyncio.run(serve(hub))
 
 

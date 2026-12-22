@@ -360,6 +360,12 @@ state_file = "{d / 'remote_sessions.json'}"
 enabled = false
 [bluetooth]
 enabled = false
+[battery]
+sysfs = "{d}/power_supply"
+[alerts]
+imgw = false
+[backup]
+drive = false
 [update]
 state_dir = "{d}"
 revision_file = "{d / 'REVISION'}"

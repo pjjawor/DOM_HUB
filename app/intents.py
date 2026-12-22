@@ -302,6 +302,10 @@ def parse(text: str, entities: list[dict]) -> dict:
         return lst
     if is_presence(words):
         return {"kind": "presence"}
+    if re.search(r"\b(?:raport|podsumowanie)\w*(?: \w+){0,2} tygod\w*|\b(?:tygodniow\w+) (?:raport|podsumowani)\w*", n):
+        return {"kind": "report"}
+    if re.search(r"\bco (?:teraz )?wymaga(?: teraz)?(?: mojej)? uwagi\b|\bczy (?:w domu |jest |teraz )?(?:wszystko|cos)(?: \w+){0,3} (?:w porzadku|wymaga(?: \w+)? uwagi)\b", n):
+        return {"kind": "attention"}
     q = question(n, words, entities)
     if q:
         return q
@@ -391,6 +395,8 @@ def parse(text: str, entities: list[dict]) -> dict:
             intent["on"] = True
         return intent
 
+    if any(w.startswith("ostrzezen") for w in words) or "imgw" in words or re.search(r"\balert\w* pogod", n):
+        return {"kind": "warnings"}
     if "godzin" in n and ("ktora" in n or "jaka" in n) or n in ("ktora godzina", "czas"):
         return {"kind": "time"}
     if any(k in n for k in ("pogod", "temperatur", "ile stopni", "ile jest stopni")):

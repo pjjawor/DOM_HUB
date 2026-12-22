@@ -127,7 +127,7 @@ asyncio.run(unit())
 
 
 async def stale_phone():
-    """Prawdziwy przypadek 2026-12-22: telefon zmienil adres Wi-Fi, a moc komputera skacze wokol progu."""
+    """Prawdziwy przypadek 2026-12-22: telefon z wylaczonym Wi-Fi od kilku dni, a moc komputera skacze wokol progu."""
     cfg = dict(presence.PRESENCE_DEFAULTS, phones=["Pixel|da:a1:19:00:00:01"], devices=["tuya:komp|123"])
     power, f = {"tuya:komp": 140.0}, Path(tempfile.mkdtemp(prefix="domhub-pres-")) / "presence.json"
     p = presence.Presence(cfg, neighbors=NB(), power_of=power.get, names=lambda u: "KOMPUTER", state_file=f)

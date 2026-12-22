@@ -16,7 +16,7 @@ Bez dodatkowego sprzetu i bez uprawnien roota. Sygnaly:
 Kto i kiedy wrocil (jak dlugo go nie bylo, z ktorego okna) trafia do automatyzacji: presence.last_away.
 
 Telefon, ktorego nie widac od ponad doby, choc ktos w tym czasie dotykal panelu albo mowil do Mochi, nie jest juz dowodem
-nieobecnosci (zwykle zmienil prywatny adres Wi-Fi) - panel prosi o ponowne wybranie telefonu. Urzadzenie ponad progiem W
+nieobecnosci (wylaczone Wi-Fi w telefonie albo zmieniony adres prywatny) - panel prosi o sprawdzenie telefonu. Urzadzenie ponad progiem W
 liczy sie jeszcze DEVICE_HOLD s po spadku mocy (komputer skacze wokol progu).
 
 Zasada: "poza domem" wymaga dowodu nieobecnosci (telefon zniknal z sieci albo trwa harmonogram) i braku
@@ -52,7 +52,7 @@ PRESENCE_DEFAULTS = {
     "watch_hours": 3,
     "probe_seconds": 30,
 }
-STALE_PHONE = 24 * 3600     # s: tyle bez telefonu, a ktos dotykal panelu = zly adres telefonu, a nie nieobecnosc
+STALE_PHONE = 24 * 3600     # s: tyle bez telefonu, a ktos dotykal panelu = wylaczone Wi-Fi albo zly adres, a nie nieobecnosc
 DEVICE_HOLD = 10 * 60       # s: urzadzenie, ktore przed chwila pobieralo ponad prog, dalej znaczy "ktos jest"
 MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 SCHED_RE = re.compile(r"^\s*([1-7](?:\s*[-,]\s*[1-7])*)\s+([01]\d|2[0-3]):([0-5]\d)\s*-\s*([01]\d|2[0-3]):([0-5]\d)\s*$")
@@ -310,7 +310,7 @@ class Presence:
             self._store()
 
     def stale(self, mac: str) -> bool:
-        """Telefonu nie widac od ponad doby, a ktos byl przy panelu: to zly adres telefonu, nie dowod nieobecnosci."""
+        """Telefonu nie widac od ponad doby, a ktos byl przy panelu: wylaczone Wi-Fi albo zly adres, nie dowod nieobecnosci."""
         last = max((self.seen.get(mac) or {}).get("ts") or 0.0, (self.bt_seen.get(mac) or {}).get("ts") or 0.0,
                    self.known.get(mac) or self.boot)
         return self.last_touch - last > STALE_PHONE

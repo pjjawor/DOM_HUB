@@ -1856,7 +1856,7 @@ const DAYS_PL = ['pn', 'wt', 'śr', 'cz', 'pt', 'sb', 'nd'];
 function presenceLine() {
   const p = S.state && S.state.presence;
   if (!p || !p.configured) return 'ekran gaśnie, gdy nikogo nie ma (telefon w Wi-Fi)';
-  if ((p.stale || []).length) return '⚠️ ' + p.stale.join(', ') + ': sprawdź adres telefonu';
+  if ((p.stale || []).length) return '⚠️ ' + p.stale.join(', ') + ': sprawdź Wi-Fi w telefonie';
   return p.home ? 'teraz: ktoś jest w domu' : 'teraz: nikogo nie ma, ekran wyłączony';
 }
 function presenceStatusHtml(st) {
@@ -1864,7 +1864,7 @@ function presenceStatusHtml(st) {
   const since = st.since ? new Date(st.since * 1000).toLocaleTimeString('pl-PL', {hour: '2-digit', minute: '2-digit'}) : '';
   const why = (st.home ? st.reasons : st.away_reasons) || [];
   const stale = (st.stale || []).length ? '<div class="err-box"><b>📱 ' + esc(st.stale.join(', ')) + ': nie widać od ponad doby, choć ktoś jest w domu.</b> ' +
-    'Telefon pewnie zmienił adres Wi-Fi albo ma wyłączone Bluetooth. Usuń go z listy i wybierz ponownie — do tego czasu nie decyduje o tym, czy ktoś jest.</div>' : '';
+    'Sprawdź, czy w telefonie jest włączone Wi-Fi (albo Bluetooth) i domowa sieć. Jeśli tak, telefon zmienił adres: usuń go z listy i wybierz ponownie. Do tego czasu nie decyduje o tym, czy ktoś jest.</div>' : '';
   return stale + '<div class="' + (st.home ? 'ok-box' : 'info-box') + '"><b>' + (st.home ? '🏠 Ktoś jest w domu' : '🚪 Nikogo nie ma') + '</b>' +
     (since ? ' od ' + since : '') + (why.length ? '<br>' + esc(why.join(' · ')) : '') + '</div>';
 }

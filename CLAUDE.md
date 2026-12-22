@@ -58,7 +58,7 @@
   "Nikogo" tylko z dowodem (telefon niewidoczny away_minutes albo harmonogram) i bez sygnalu obecnosci. Hub.presence_loop co
   30 s -> presence_changed: away_off -> screen_sleep; powrot: arrive saver|panel|dark. Panel: presenceScreen() w onState.
   Atrapa tablicy ARP: panel_demo.FakeNeighbors (testy nie szturchaja prawdziwej sieci).
-  Telefon niewidziany > 24 h mimo dotyku/glosu (Presence.stale) = zly adres, nie dowod nieobecnosci (state.presence.stale ->
+  Telefon niewidziany > 24 h mimo dotyku/glosu (Presence.stale) = wylaczone Wi-Fi albo zly adres, nie dowod nieobecnosci (state.presence.stale ->
   ostrzezenie w panelu). Urzadzenie ponad progiem liczy sie jeszcze DEVICE_HOLD (10 min) po spadku mocy.
 - panel2.js (laduje sie po panel.js, uzywa jego funkcji): nowe moduly (zegary w stylach i wskazowkowy, zegary swiata,
   kalendarz ze swietami PL, odliczanie, powietrze, prognoza godzinowa, slonce, ciekawostka, koszt pradu), przycisk

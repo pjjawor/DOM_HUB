@@ -338,7 +338,9 @@ async def service():
     old, panel_demo.tinytuya.Device = panel_demo.tinytuya.Device, Dev
     try:
         t = hub.TuyaDevice({"id": "bf_test_komputer", "key": "k", "ip": "10.0.0.5", "version": "3.3", "category": "cz"}, {})
+        mono, time.monotonic = time.monotonic, lambda: 40.0        # 40 s po wlaczeniu komputera: szukanie wersji nie moze czekac
         t.poll()
+        time.monotonic = mono
         ok(t.online and t.version == 3.4 and t.version_found and not t.key_error, (t.version, t.key_error))
         Dev.fail = True
         t.poll()

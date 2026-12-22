@@ -150,7 +150,7 @@ class TuyaDevice:
         self.fresh = False        # ostatni odczyt sie udal (kolektor pradu nie bierze starych wartosci)
         self.misses = 0           # nieudane odczyty pod rzad (offline dopiero po MISS_LIMIT)
         self.version_sure = False  # wersja protokolu z rozgloszenia urzadzenia (nie zgadujemy innej)
-        self._version_try = 0.0
+        self._version_try = -1e9
         self.version_found = False  # wersja znaleziona proba - do zapisania w devices.json
         self.key_error = False    # urzadzenie odrzuca klucz (np. po ponownym sparowaniu w aplikacji)
         self.woken = 0.0          # kiedy ostatnio odczyt wymusilo rozgloszenie (discovery)

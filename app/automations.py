@@ -30,6 +30,8 @@ import sensors as sensors_mod
 log = logging.getLogger("domhub.auto")
 
 LOOP_RUNS = 12
+WELCOME_ID = "a_powitanie"
+BANNER_MINUTES = 5          # napis "Witaj w domu" znika po dotknieciu albo po tylu minutach (0 = tylko po dotknieciu)
 MAX_RULES, MAX_SCENES, MAX_ITEMS, MAX_ACTIONS = 60, 40, 8, 20
 HM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 DAYS = ["pn", "wt", "śr", "cz", "pt", "sb", "nd"]
@@ -99,7 +101,7 @@ def clean_trigger(t: dict) -> dict:
     if typ == "interval":
         return {"type": typ, "minutes": _int(t.get("minutes"), 1, 1440)}
     if typ == "arrive":
-        return {"type": typ, "min_away": _int(t.get("min_away") or 0, 0, 10080), "window": str(t.get("window") or "")[:24]}
+        return {"type": typ, "min_away": _int(t.get("min_away") or 0, 0, 10080), "window": str(t.get("window") or "")[:24], **({"gap": True} if t.get("gap") else {})}
     if typ in ("leave", "start"):
         return {"type": typ}
     if typ == "touch":
@@ -186,7 +188,8 @@ def clean_action(a: dict) -> dict:
     if typ == "banner":
         if not text("title", 60):
             raise ValueError("Wpisz tekst powitania.")
-        return {"type": typ, "title": text("title", 60), "text": text("text", 160)}
+        m = a.get("minutes")
+        return {"type": typ, "title": text("title", 60), "text": text("text", 160), "minutes": _int(BANNER_MINUTES if m in (None, "") else m, 0, 360)}
     if typ == "notify":
         if not text("text", 200):
             raise ValueError("Wpisz treść powiadomienia.")
@@ -252,9 +255,18 @@ def clean_scene(raw: dict, sid: str | None = None) -> dict:
 
 
 # --- gotowe przyklady -------------------------------------------------------------------------------
+def migrate_welcome(r: dict) -> bool:
+    """Niezmienione powitanie z pierwszej wersji (po godzinie, tylko 7:00-22:30) -> cala dobe, przerwa ustawiana przy telefonie."""
+    if r["when"] != [{"type": "arrive", "min_away": 60, "window": ""}] or [(c["type"], c.get("from"), c.get("to")) for c in r["if"]] != [("hours", "07:00", "22:30")]:
+        return False
+    r.update(when=[clean_trigger({"type": "arrive", "gap": True})], cooldown=0)
+    r["if"] = []
+    return True
+
+
 def default_data() -> dict:
     """Pierwsze uruchomienie: powitanie (wlaczone) i cztery sceny - wszystko do zmiany w panelu."""
-    welcome = clean_rule(TEMPLATES[0]["rule"], "a_powitanie")
+    welcome = clean_rule(TEMPLATES[0]["rule"], WELCOME_ID)
     return {"rules": [welcome], "scenes": [
         clean_scene({"name": "Dobranoc", "icon": "🌙", "color": "#7a5cff", "phrase": "dobranoc", "do": [
             {"type": "light", "target": "bulbs", "op": "off"}, {"type": "say", "text": "Dobranoc! Jutro {pogoda_jutro}.", "loud": True}, {"type": "screen", "op": "off"}]}, "s_dobranoc"),
@@ -269,10 +281,10 @@ def default_data() -> dict:
 
 # need: co musi byc ustawione, zeby przyklad mial sens (panel podpowiada); pola "" uzupelnia uzytkownik w edytorze
 TEMPLATES = [
-    {"id": "welcome", "icon": "🏠", "name": "Witaj w domu", "desc": "Wracasz po dłuższej nieobecności: napis pod zegarem i głos, tylko w dzień i wieczorem.", "need": "presence",
-     "rule": {"name": "Witaj w domu", "icon": "🏠", "when": [{"type": "arrive", "min_away": 60}], "if": [{"type": "hours", "from": "07:00", "to": "22:30"}],
+    {"id": "welcome", "icon": "🏠", "name": "Witaj w domu", "desc": "Wracasz do domu: napis pod zegarem i głos (w ciszy nocnej sam napis). Po jakiej przerwie — ustawisz przy telefonie w „Obecność w domu”.", "need": "presence",
+     "rule": {"name": "Witaj w domu", "icon": "🏠", "when": [{"type": "arrive", "gap": True}], "if": [],
               "do": [{"type": "banner", "title": "Witaj w domu!", "text": "Nie było Cię {nieobecnosc}"},
-                     {"type": "say", "text": "Witaj w domu! Nie było cię {nieobecnosc}."}], "cooldown": 30}},
+                     {"type": "say", "text": "Witaj w domu! Nie było cię {nieobecnosc}."}], "cooldown": 0}},
     {"id": "welcome_dark", "icon": "💡", "name": "Światło po powrocie, gdy ciemno", "desc": "Wracasz po zmroku: zapala ciepłe światło.", "need": "presence",
      "rule": {"name": "Światło po powrocie", "icon": "💡", "when": [{"type": "arrive", "min_away": 20}], "if": [{"type": "dark"}],
               "do": [{"type": "light", "target": "bulbs", "op": "on", "brightness": 70, "temp": 15}], "cooldown": 10}},
@@ -383,7 +395,8 @@ class Automations:
                 log.warning("Automatyzacje: pomijam uszkodzony wpis (%s)", exc)
         runs = data.get("runs") if isinstance(data.get("runs"), dict) else {}
         self.last = {k: float(v) for k, v in runs.items() if isinstance(v, (int, float))}
-        if fresh:
+        old = self.rule(WELCOME_ID) if not data.get("mig") else None
+        if fresh or (old and migrate_welcome(old)):
             self.save()
 
     def save(self):
@@ -392,7 +405,7 @@ class Automations:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         ids = {r["id"] for r in self.rules}
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"rules": self.rules, "scenes": self.scenes, "runs": {k: round(v) for k, v in self.last.items() if k in ids}},
+        tmp.write_text(json.dumps({"mig": 1, "rules": self.rules, "scenes": self.scenes, "runs": {k: round(v) for k, v in self.last.items() if k in ids}},
                                   ensure_ascii=False, indent=1), encoding="utf-8")
         tmp.replace(self.path)
 
@@ -548,7 +561,7 @@ class Automations:
         if t == "interval":
             return f"co {x['minutes']} min"
         if t == "arrive":
-            return "ktoś wraca do domu" + (f" po ≥ {minutes_text(x['min_away'])}" if x["min_away"] else "") + (f" (okno: {x['window']})" if x.get("window") else "")
+            return "ktoś wraca do domu" + (f" po ≥ {minutes_text(x['min_away'])}" if x["min_away"] else "") + (f" (okno: {x['window']})" if x.get("window") else "") + (" (z przerwą ustawioną przy telefonie)" if x.get("gap") else "")
         if t == "leave":
             return "wszyscy wyszli"
         if t == "start":
@@ -596,7 +609,7 @@ class Automations:
             if a.get("brightness"):
                 s += f" {a['brightness']}%"
             return s + (" (kolor)" if a.get("color") else "")
-        return {"say": lambda: f"powiedz „{a['text']}”", "banner": lambda: f"napis „{a['title']}”", "notify": lambda: f"powiadom „{a['text']}”",
+        return {"say": lambda: f"powiedz „{a['text']}”", "banner": lambda: f"napis „{a['title']}”" + (f" przez {a['minutes']} min" if a.get("minutes") else " do dotknięcia"), "notify": lambda: f"powiadom „{a['text']}”",
                 "screen": lambda: {"wake": "włącz ekran", "saver": "pokaż wygaszacz", "off": "wyłącz ekran"}[a["op"]], "wait": lambda: f"odczekaj {a['seconds']} s",
                 "timer": lambda: f"minutnik {a['minutes']} min", "page": lambda: f"otwórz stronę {a['page']}",
                 "scene": lambda: f"scena {(self.scene(a['id']) or {}).get('name', '?')}", "command": lambda: f"polecenie „{a['text']}”"}[t]()
@@ -697,7 +710,7 @@ class Automations:
             await asyncio.sleep(self.TICK)
 
     async def event(self, kind: str, **data) -> int:
-        """Zdarzenia: arrive(minutes, window), leave, touch(idle_minutes), start, button(id, event), sensor(id)."""
+        """Zdarzenia: arrive(minutes, window, gap, gap_ok), leave, touch(idle_minutes), start, button(id, event), sensor(id)."""
         now, n = self.clock(), 0
         if kind == "sensor":                            # drzwi, ruch: od razu, nie dopiero przy nastepnym sprawdzeniu
             await self.tick()
@@ -709,6 +722,9 @@ class Automations:
                 if t["type"] != kind:
                     continue
                 if kind == "arrive" and (data.get("minutes", 0) < t["min_away"] or (t.get("window") and t["window"].lower() != str(data.get("window") or "").lower())):
+                    continue
+                if kind == "arrive" and t.get("gap") and not data.get("gap_ok", True):
+                    self.note(r, "skip", self.describe(t), f"nie było nikogo {data.get('minutes', 0)} min, a przerwa przy telefonie to {data.get('gap', 0)} min")
                     continue
                 if kind == "touch" and data.get("idle_minutes", 0) < t["idle"]:
                     continue

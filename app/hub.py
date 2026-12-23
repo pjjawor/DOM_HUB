@@ -1702,7 +1702,7 @@ class Hub(home.HomeMixin, care.CareMixin):
         if sc.get("away_off", True) and not self.presence.state.get("home", True):
             self.screen_sleep()              # nikogo nie ma: wylaczony, powrot do domu go obudzi (presence_changed)
             return
-        if sc.get("saver", "news") == "off" or (night and sc.get("saver_night_off", True)):
+        if sc.get("saver", "news") == "off" or (night and sc.get("saver_night_off", True) and not self.banner_now()):   # powitanie widac tez w nocy
             self.screen_sleep()
             self.backlight.mode = "dim"      # zgaszony przez wygaszacz: rano wraca wygaszacz, nie pelny ekran
             return
@@ -1834,7 +1834,7 @@ class Hub(home.HomeMixin, care.CareMixin):
                 self.screen_sleep()
         else:
             log.info("Obecnosc: ktos jest (%s)", "; ".join(st.get("reasons") or []))
-            arrive = sc.get("arrive", "saver")
+            arrive = "dark" if st.get("quiet") else sc.get("arrive", "saver")     # krotkie wyjscie: ekran czeka na dotyk
             if self.backlight.mode == "off" and sc.get("away_off", True):
                 if arrive == "panel":
                     self.screen_wake()
@@ -1866,7 +1866,7 @@ class Hub(home.HomeMixin, care.CareMixin):
                 "phones": self.presence.phone_status(), "bt": self.presence.bt_status(), "watch_hours": float(pc.get("watch_hours", 3)),
                 "motion": bool(pc.get("motion", True)), "motion_now": self.motion_now(), "away_minutes": int(pc.get("away_minutes", 15)),
                 "touch_minutes": int(pc.get("touch_minutes", 30)), "lights": bool(pc.get("lights")),
-                "schedule": self.presence.schedule(), "devices": devs,
+                "schedule": self.presence.schedule(), "devices": devs, "greet": self.greet_info(),
                 "screen": {k: self.cfg["screen"].get(k) for k in ("away_off", "arrive", "saver_minutes", "off_method")}}
 
     def save_presence(self, body: dict) -> dict:
@@ -1887,6 +1887,9 @@ class Hub(home.HomeMixin, care.CareMixin):
                         raise ValueError(f"Zły adres Bluetooth {what} (6 par znaków, np. A4:5E:60:12:34:56).")
                     lines.append(re.sub(r"[|\"\n]", " ", str(p.get("name") or "Telefon")).strip()[:30] + "|" + mac)
                 new[k] = [f"{p['name']}|{p['mac']}" for p in presence.parse_phones(lines)]
+        gaps = presence.parse_gaps(self.cfg["presence"].get("greet_gap"))
+        for p in [p for k in ("phones", "bt_phones", "bt_watches") for p in body.get(k) or [] if isinstance(p, dict) and p.get("gap") is not None]:
+            gaps.update(presence.parse_gaps([f"{p.get('mac', '')}|{p['gap']}"]))
         for k, lo, hi in (("away_minutes", 3, 240), ("touch_minutes", 1, 240)):
             if k in body:
                 new[k] = max(lo, min(hi, int(body[k])))
@@ -1913,7 +1916,14 @@ class Hub(home.HomeMixin, care.CareMixin):
                     raise ValueError("Harmonogram: wybierz dni i dwie różne godziny (GG:MM).")
                 rules.append(presence.schedule_text(parsed[0]))
             new["schedule"] = rules
+        kept = {p["mac"] for k in ("phones", "bt_phones", "bt_watches")
+                for p in presence.parse_phones(new.get(k, self.cfg["presence"].get(k)))}
+        gaps = [f"{m}|{v}" for m, v in gaps.items() if m in kept]
+        if gaps != list(self.cfg["presence"].get("greet_gap") or []):
+            new["greet_gap"] = gaps
         self.write_config("presence", new)
+        if isinstance(body.get("greet"), dict):
+            self.greet_save(body["greet"])
         scr = {k: v for k, v in (body.get("screen") or {}).items() if k in ("away_off", "arrive")}
         if scr:
             self.save_settings({"screen": scr})

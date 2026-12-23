@@ -79,6 +79,38 @@ async def presence_test():
     await p2.probe_bt(force=True)
     st = p2.evaluate(time.time())
     ok(st["home"] and 60 <= p2.last_away["minutes"] <= 63 and p2.last_away["window"] == "Praca", p2.last_away)
+    # przerwa miedzy powitaniami, osobno dla kazdego urzadzenia
+    ok(p2.last_away["gap"] == 30 and p2.last_away["gap_ok"] and "quiet" not in st, ("telefon: domyslnie po 30 min", p2.last_away))
+    ok(P.parse_gaps([f"{PH}|45", "zle|5", f"{WA}|x", f"{WA}|99999"]) == {PH.lower(): 45, WA.lower(): 1440}, "zapis przerw")
+
+    async def trip(minutes, gaps, who=PH, wifi=False):
+        c = dict(cfg, schedule=[], greet_gap=gaps, phones=[f"Wifi|{WI}"] if wifi else [])
+        q = P.Presence(c, bt=bt)
+        q.started = q.last_sign = time.time() - minutes * 60
+        for m in (PH, WI):
+            q.bt_seen[m.lower()] = {"ts": time.time() - minutes * 60, "res": "gone", "at": 0}
+        q.bt_seen[WA.lower()] = {"ts": time.time() - 5 * 3600, "res": "gone", "at": 0}
+        ok(not q.evaluate()["home"], "wyszedl")
+        q.changed_at -= 1
+        res.update({PH: "gone", WA: "gone"})
+        res[who] = "here"
+        await q.probe_bt(force=True)
+        if wifi:
+            q.seen[WI.lower()] = {"ts": time.time(), "ip": ""}
+        s = q.evaluate()
+        ok(s["home"], s)
+        return q, s
+    WI = "AA:BB:CC:DD:EE:03"
+    q, s = await trip(18, [])
+    ok(s.get("quiet") and not q.last_away["gap_ok"] and q.last_away["minutes"] == 18, ("krotkie wyjscie: bez powitania", q.last_away))
+    ok(q.evaluate().get("quiet"), "cisza trwa do nastepnego wyjscia")
+    q, s = await trip(18, [f"{PH}|15"])
+    ok(not s.get("quiet") and q.last_away["gap_ok"], "wlasna przerwa 15 min")
+    q, s = await trip(40, [f"{WI}|60"], wifi=True)
+    ok(s.get("quiet") and q.last_away["gap"] == 60, ("ten sam telefon w Wi-Fi i Bluetooth: dluzsza przerwa", q.last_away))
+    q, s = await trip(120, [], who=WA)
+    ok(s.get("quiet") and q.last_away["gap"] == 180, ("zegarek ma wlasna przerwe", q.last_away))
+    res.update({PH: "gone", WA: "gone"})
     # Bluetooth nie dziala: to nie jest dowod nieobecnosci
     cfg2 = dict(cfg, schedule=[])
     p3 = P.Presence(cfg2, bt=bt)

@@ -188,6 +188,11 @@
   znaczy: liczy sie pojawienie po watch_hours. Test: prawdziwy dbus-daemon z udawanym BlueZ (bez dbus-fast czesc sie pomija).
 - Obecnosc: okna harmonogramu maja nazwy ("1-5 08:00-16:00|Praca" -> wyzwalacz "powrot z: Praca"); stan w presence.json, wiec
   restart w czasie nieobecnosci nie daje falszywego powitania. Prawdziwych godzin i adresow nie wpisuj do repo (publiczne).
+- Powitanie po powrocie: przerwa osobno dla kazdego telefonu/zegarka ([presence] greet_gap = ["mac|min"], domyslnie GREET_GAP: telefon 30, zegarek 180).
+  Presence.arrive_gap (ten sam telefon w Wi-Fi i BT: dluzsza z przerw) -> last_away.gap_ok; za krotko -> state.presence.quiet: bez powitania
+  i bez wlaczania ekranu. Wyzwalacz "arrive" z "gap": true slucha tej przerwy (inne maja wlasne min_away). Napis: akcja banner, minutes
+  (BANNER_MINUTES 5, 0 = do dotkniecia), dotyk gdziekolwiek zamyka (greetDismiss), w nocy napis zapala przyciemniony wygaszacz na swoj czas.
+  Okno "Obecnosc w domu" zmienia regule WELCOME_ID przez greet_info/greet_save. Glos w ciszy nocnej milczy jak dawniej.
 - Opieka nad domem (app/care.py = petle, "Na teraz" i API; panel4.js = okna; test: tests/test_care.py na atrapach /sys, IMGW i Dysku):
   * battery.py: jadro przelacza ladowanie przez charge_behaviour (ponad limit force-discharge, w pasmie 5% inhibit-charge, nizej auto).
     Prawo zapisu daje root: domhub-battery.service (kiosk/battery-perms.sh). Zapis tylko przy armed = True (ustawia hub.main), zeby test na

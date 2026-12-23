@@ -302,6 +302,18 @@ async def main():
             # wygaszacz w czasie nieobecnosci nie zapala ekranu
             await send("/api/screen", {"action": "dim"})
             ok(h.backlight.mode == "off", "wygaszacz przy nieobecnosci = ekran wylaczony")
+            # krotkie wyjscie (przerwa przy telefonie 30 min): ekran czeka na dotyk
+            seen, left = dict(h.presence.seen["da:a1:19:00:00:01"]), h.presence.left_at
+            h.presence.left_at = time.time() - 12 * 60
+            nb.rows[0]["state"] = "REACHABLE"
+            st3 = await h.presence_tick()
+            ok(st3["home"] and st3.get("quiet") and h.backlight.mode == "off", ("krotkie wyjscie: ciemno", st3, h.backlight.mode))
+            nb.rows[0]["state"] = "FAILED"
+            h.presence.seen["da:a1:19:00:00:01"] = seen
+            st3 = await h.presence_tick()
+            ok(not st3["home"], st3)
+            st_, res = await send("/api/presence", {"phones": [{"name": "Telefon", "mac": "da:a1:19:00:00:01", "gap": 0}]}, "put")
+            ok(h.cfg["presence"]["greet_gap"] == ["da:a1:19:00:00:01|0"] and res["phones"][0]["gap"] == 0, h.cfg["presence"]["greet_gap"])
             # powrot: telefon znowu odpowiada -> wygaszacz (arrive = saver)
             nb.rows[0]["state"] = "REACHABLE"
             st3 = await h.presence_tick()

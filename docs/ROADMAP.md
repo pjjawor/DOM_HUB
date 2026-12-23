@@ -16,6 +16,8 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 
 **Testy:** nowy `tests/test_care.py`, rozszerzone `test_home_ui` i `test_gas.js`. Wszystko na udawanym sprzęcie; prawdziwa była tylko odpowiedź IMGW.
 
+- **Powitanie bez powtórek** (⚙ → Obecność w domu): przy każdym telefonie i zegarku przerwa, po której Mochi znowu wita (telefon 30 min, zegarek 3 h). Krótsze wyjście: bez powitania i bez włączania ekranu. „Witaj w domu” widać 5 minut (do zmiany) albo do dotknięcia, o każdej porze; w nocy przyciemnione, w ciszy nocnej bez głosu. Stare powitanie (po godzinie, tylko 7:00–22:30) samo przechodzi na nowe zasady. Sprawdzone w testach i na zrzutach, jeszcze nie na Chromebooku.
+
 **Czeka na Piotra:** punkty z 2026-12-22 niżej. (Aktualizacja i nowy `sheets/klucze.gs` w arkuszu „DomHub - klucze” zrobione 2026-12-23: wdrożenie w wersji 2, kopia ustawień zapisana na Dysku.)
 
 **Sprawdzone na Chromebooku po aktualizacji do `81010bb` (2026-12-23):** jądro przyjmuje przełączenie na pracę z baterii, a ładowarka przy tym nie „znika”; raport za 14–20 grudnia powstał z prawdziwych pomiarów i z kwotami z arkusza; kopia zapisała się na Chromebooku bez haseł, a stary skrypt na Dysku został rozpoznany; IMGW odpowiada; 22 okna ustawień i 4 strony otwierają się bez błędów. Obecność przez Bluetooth: telefon z wyłączonym Wi-Fi odpowiada wbudowanej karcie bez parowania (pierwsza próba 1,2 s) i zmienia stan na „ktoś jest”. Zegarek z Wear OS, sparowany z telefonem, nie odpowiedział na 4 próby (telefon w tej samej minucie tak), więc nie został dodany.

@@ -146,6 +146,7 @@ schedule = []               # ["1-5 07:30-16:00|Praca"] - zwykle nikogo nie ma (
 bt_phones = []              # ["Moj telefon|a4:5e:60:12:34:56"] - telefon odpowiada przez Bluetooth = ktos jest
 bt_watches = []             # zegarek: liczy sie tylko pojawienie po przerwie (watch_hours)
 watch_hours = 3
+greet_gap = []              # ["a4:5e:60:12:34:56|30"] - powitanie dopiero po tylu minutach nieobecnosci (telefon 30, zegarek 180)
 motion = true               # czujnik ruchu / obecnosci z sieci lub Bluetooth = ktos jest
 
 # Urzadzenia w sieci domowej bez chmury (panel -> Szukaj w domu): Shelly, WLED, Tasmota, WiZ

@@ -209,10 +209,15 @@ async def main():
         await until(lambda: has("#pr-bt", "Telefon P"), "telefon BT w obecnosci")
         await pg.click("#pr-sadd")
         await pg.fill("[data-rn='0']", "Praca")
+        ok(await pg.locator("#pr-bt [data-gap]").input_value() == "30", "telefon: powitanie po 30 min")
         await pg.click("[data-btrole='0']")
+        ok(await pg.locator("#pr-bt [data-gap]").input_value() == "180", "zegarek: po 3 h")
+        await pg.select_option("#pr-bt [data-gap]", "60")
+        await pg.click("[data-pv='15'][data-for=pr-gmin]")
         await pg.click("#pr-save")
         await until(lambda: h.presence.schedule() and h.presence.schedule()[0]["name"] == "Praca" and h.cfg["presence"]["bt_watches"], (h.cfg["presence"]["schedule"], h.cfg["presence"]["bt_watches"]))
         await pg.wait_for_function("$('modal').hidden")
+        ok(h.cfg["presence"]["greet_gap"] == ["aa:00:00:00:00:03|60"] and h.greet_info() == {"enabled": True, "minutes": 15}, (h.cfg["presence"]["greet_gap"], h.greet_info()))
         # --- czujniki: nazwa i pokoj
         await ev("navRoot(openSensors)")
         await pg.fill(f"[data-sn-n='{sid}']", "Okno sypialni")
@@ -225,6 +230,16 @@ async def main():
         h.banner["ts"] -= 10
         await pg.click("#greet")
         await until(lambda: h.banner is None, "dotyk zamyka powitanie")
+        await h.auto_action({"type": "banner", "title": "Witaj w domu!", "text": "", "minutes": 5})
+        await pg.wait_for_selector("#greet.show")
+        await pg.mouse.click(400, 740)           # dotyk obok karty, zaraz po poprzednim
+        await until(lambda: h.banner is None, "dotyk gdziekolwiek zamyka powitanie")
+        await pg.wait_for_function("!$('greet').classList.contains('show')")
+        await h.auto_action({"type": "banner", "title": "Witaj w domu!", "text": "", "minutes": 5})
+        await pg.wait_for_selector("#greet.show")
+        h.banner["until"] = 0
+        h._banner_end(h.banner)
+        await pg.wait_for_function("!$('greet').classList.contains('show') && $('sv-banner').hidden")
         # --- polecenia dla ekranu z automatyzacji
         await h.auto_action({"type": "screen", "op": "saver"})
         await pg.wait_for_function("S.asleep === true && !S.dark")

@@ -1951,7 +1951,7 @@ function isKiosk() { return location.hostname === '127.0.0.1' || location.hostna
 function anyModalOpen() { return !$('modal').hidden; }
 function saverMode() {
   const sc = (S.state && S.state.screen) || {};
-  if (sc.night && sc.saver_night_off !== false) return 'off';   // w nocy zgaszony ekran zamiast wygaszacza
+  if (sc.night && sc.saver_night_off !== false && !(typeof greetNow === 'function' && greetNow())) return 'off';   // w nocy zgaszony ekran zamiast wygaszacza (powitanie widac)
   if (isAway() && sc.away_off !== false) return 'off';          // nikogo nie ma w domu: ekran wylaczony
   return sc.saver || 'news';
 }
@@ -2157,7 +2157,9 @@ $('saver').addEventListener('pointerdown', (ev) => {
 document.addEventListener('pointerdown', () => { touched(); presenceTouch(); if (!S.asleep) armIdle(); }, true);
 /* dotyk = ktos jest w domu (najwyzej raz na minute do uslugi; tylko ekran DomHuba, nie telefon zdalnie) */
 function presenceTouch() {
-  if (!isKiosk() || Date.now() - (S.presTouch || 0) < 60000) return;
+  if (!isKiosk()) return;
+  if (typeof greetDismiss === 'function') greetDismiss();       // dotyk gdziekolwiek zamyka powitanie
+  if (Date.now() - (S.presTouch || 0) < 60000) return;
   S.presTouch = Date.now();
   api('/api/presence/touch', {});
 }
@@ -2246,6 +2248,7 @@ function presenceScreen(s) {
     if (anyModalOpen()) closeModal();
     goDark();
   } else if (S.dark || (S.asleep && S.sleepMode === 'off')) {
+    if (p.quiet) return;                                    // krotkie wyjscie (przerwa przy telefonie): czeka na dotyk
     if (sc.arrive === 'panel') wake(false);
     else if (sc.arrive !== 'dark') sleep();
   }

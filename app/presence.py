@@ -50,9 +50,11 @@ PRESENCE_DEFAULTS = {
     "bt_phones": [],         # ["Telefon Piotra|AA:BB:CC:DD:EE:FF"] staly adres Bluetooth telefonu
     "bt_watches": [],        # ["Zegarek|AA:..."] tylko znak powrotu
     "watch_hours": 3,
+    "greet_gap": [],         # ["aa:bb:cc:dd:ee:ff|30"] po ilu minutach nieobecnosci powitac (bez wpisu: GREET_GAP)
     "probe_seconds": 30,
 }
 STALE_PHONE = 24 * 3600     # s: tyle bez telefonu, a ktos dotykal panelu = wylaczone Wi-Fi albo zly adres, a nie nieobecnosc
+GREET_GAP = {"phone": 30, "watch": 180}   # min: krotsze wyjscie = bez powitania i bez wlaczania ekranu
 DEVICE_HOLD = 10 * 60       # s: urzadzenie, ktore przed chwila pobieralo ponad prog, dalej znaczy "ktos jest"
 MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 SCHED_RE = re.compile(r"^\s*([1-7](?:\s*[-,]\s*[1-7])*)\s+([01]\d|2[0-3]):([0-5]\d)\s*-\s*([01]\d|2[0-3]):([0-5]\d)\s*$")
@@ -81,6 +83,19 @@ def parse_phones(lines) -> list[dict]:
             seen.add(mac)
             out.append({"name": (name.strip() or "Telefon")[:30], "mac": mac})
     return out[:5]
+
+
+def parse_gaps(lines) -> dict[str, int]:
+    """Przerwa miedzy powitaniami osobno dla kazdego telefonu i zegarka: mac -> minuty."""
+    out = {}
+    for raw in lines or []:
+        mac, _, m = str(raw).rpartition("|")
+        try:
+            if norm_mac(mac):
+                out[norm_mac(mac)] = max(0, min(1440, int(float(m))))
+        except (ValueError, OverflowError):
+            continue
+    return out
 
 
 def parse_devices(lines) -> list[dict]:
@@ -252,7 +267,8 @@ class Presence:
         self.watch_back = 0.0             # kiedy zegarek wrocil po dluzszej nieobecnosci
         self.last_sign = self.started     # ostatni znak, ze ktos jest
         self.left_at = 0.0                # od kiedy nikogo nie ma (ostatni znak przed wyjsciem)
-        self.last_away: dict = {}         # {"minutes", "window", "at"} ostatni powrot
+        self.last_away: dict = {}         # {"minutes", "window", "at", "gap", "gap_ok"} ostatni powrot
+        self.quiet = False                # wrocil przed uplywem przerwy: bez powitania i bez wlaczania ekranu
         self.window = ""                  # okno harmonogramu, w ktorym zaczela sie albo trwa nieobecnosc
         self.state_file = state_file
         self._restore()
@@ -299,6 +315,23 @@ class Presence:
 
     def bt_watches(self) -> list[dict]:
         return parse_phones(self.cfg.get("bt_watches"))
+
+    def gap(self, mac: str, role: str = "phone") -> int:
+        return parse_gaps(self.cfg.get("greet_gap")).get(mac, GREET_GAP[role])
+
+    def arrive_gap(self) -> int:
+        """Przerwa dla tego, co wlasnie wrocilo: telefon (ten sam w Wi-Fi i Bluetooth: dluzsza z dwoch), potem zegarek.
+        Powrot zauwazony inaczej (dotyk, czujnik): najkrotsza z przerw telefonow."""
+        since = self.changed_at
+        back = [self.gap(p["mac"]) for p in self.phones() if (self.seen.get(p["mac"]) or {}).get("ts", 0) > since]
+        back += [self.gap(p["mac"]) for p in self.bt_phones() if (self.bt_seen.get(p["mac"]) or {}).get("ts", 0) > since]
+        if back:
+            return max(back)
+        if self.watch_back > since:
+            w = [self.gap(p["mac"], "watch") for p in self.bt_watches() if (self.bt_seen.get(p["mac"]) or {}).get("ts", 0) >= self.watch_back]
+            if w:
+                return min(w)
+        return min([self.gap(p["mac"]) for p in self.phones() + self.bt_phones()] or [GREET_GAP["phone"]])
 
     def touch(self, ts: float | None = None):
         self.last_touch = ts or time.time()
@@ -372,7 +405,7 @@ class Presence:
         for role, items in (("phone", self.bt_phones()), ("watch", self.bt_watches())):
             for p in items:
                 s = self.bt_seen.get(p["mac"]) or {}
-                out.append(dict(p, role=role, last=int(s.get("ts") or 0), result=s.get("res") or "", checked=int(s.get("at") or 0),
+                out.append(dict(p, role=role, gap=self.gap(p["mac"], role), last=int(s.get("ts") or 0), result=s.get("res") or "", checked=int(s.get("at") or 0),
                                 stale=role == "phone" and self.stale(p["mac"]),
                                 here=bool(s.get("ts")) and time.time() - s["ts"] < away))
         return out
@@ -383,7 +416,7 @@ class Presence:
         for p in self.phones():
             s = self.seen.get(p["mac"])
             last = s["ts"] if s else self.known.get(p["mac"], 0)
-            out.append(dict(p, ip=s["ip"] if s else "", last=int(last), random=is_random_mac(p["mac"]), stale=self.stale(p["mac"]),
+            out.append(dict(p, gap=self.gap(p["mac"]), ip=s["ip"] if s else "", last=int(last), random=is_random_mac(p["mac"]), stale=self.stale(p["mac"]),
                             here=bool(s) and time.time() - last < away))
         return out
 
@@ -457,14 +490,17 @@ class Presence:
             if not st["home"] and rule and rule.get("name"):
                 self.window = rule["name"]
         if flipped:
-            self.changed_at = now
             if st["home"]:
-                since = self.left_at or now
-                self.last_away = {"minutes": max(0, round((now - since) / 60)), "window": self.window, "at": now}
+                minutes, gap = max(0, round((now - (self.left_at or now)) / 60)), self.arrive_gap()
+                self.last_away = {"minutes": minutes, "window": self.window, "at": now, "gap": gap, "gap_ok": minutes >= gap}
+                self.quiet = minutes < gap
                 self.left_at, self.window = 0.0, ""
             else:
-                self.left_at = min(self.last_sign or now, now)
+                self.left_at, self.quiet = min(self.last_sign or now, now), False
+            self.changed_at = now
         st["since"] = int(self.changed_at)
+        if st["home"] and self.quiet:
+            st["quiet"] = True
         if not st["home"]:
             st["left_at"] = int(self.left_at)
         self.state = st

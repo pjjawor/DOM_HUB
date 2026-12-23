@@ -230,7 +230,11 @@ class HomeMixin:
                 elif self.cfg["sound"].get("voice", True):
                     await self.say(a["text"])
         elif t == "banner":
-            self.banner = {"title": a["title"], "text": a["text"], "ts": time.time(), "until": self._banner_until()}
+            mins = int(a.get("minutes", automations.BANNER_MINUTES))
+            self.banner = {"title": a["title"], "text": a["text"], "ts": time.time(), "until": time.time() + mins * 60 if mins else self._banner_until()}
+            if self.backlight.mode == "dim":
+                self.screen_dim()                    # noc: zgaszony wygaszacz pokazuje powitanie
+            asyncio.get_running_loop().call_later(max(0.0, self.banner["until"] - time.time()) + 0.3, self._banner_end, self.banner)
             await self.broadcast()
         elif t == "notify":
             await self.notify(a["text"], "info")
@@ -257,6 +261,28 @@ class HomeMixin:
         midnight = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
         return min(time.time() + BANNER_HOURS * 3600, max(midnight.timestamp(), time.time() + 1800))
 
+    def _banner_end(self, b: dict):
+        """Minal czas powitania: napis znika, w nocy ekran znowu gasnie."""
+        if self.banner is not b:                     # dotyk albo nowszy napis
+            return
+        self.banner = None
+        if self.backlight.mode == "dim":
+            self.screen_dim()
+        asyncio.get_running_loop().create_task(self.broadcast())
+
+    def greet_info(self) -> dict | None:
+        """Powitanie po powrocie do okna "Obecnosc w domu" (to automatyzacja "Witaj w domu"); None = usunieta."""
+        r = self.auto.rule(automations.WELCOME_ID)
+        b = next((a for a in r["do"] if a["type"] == "banner"), None) if r else None
+        return {"enabled": r["enabled"], "minutes": b["minutes"] if b else None} if r else None
+
+    def greet_save(self, d: dict):
+        r = self.auto.rule(automations.WELCOME_ID)
+        if not r or self.greet_info() == {"enabled": bool(d.get("enabled", r["enabled"])), "minutes": d.get("minutes")}:
+            return
+        do = [dict(a, minutes=d["minutes"]) if a["type"] == "banner" and d.get("minutes") is not None else a for a in r["do"]]
+        self.auto.put_rule(dict(r, enabled=bool(d.get("enabled", r["enabled"])), do=do))
+
     def banner_now(self) -> dict | None:
         return self.banner if self.banner and self.banner["until"] > time.time() else None
 
@@ -279,7 +305,7 @@ class HomeMixin:
         """Po zmianie "ktos jest / nikogo": wyzwalacze "wraca do domu" i "wszyscy wyszli"."""
         if st["home"]:
             la = self.presence.last_away
-            await self.auto.event("arrive", minutes=la.get("minutes", 0), window=la.get("window", ""))
+            await self.auto.event("arrive", minutes=la.get("minutes", 0), window=la.get("window", ""), gap=la.get("gap", 0), gap_ok=la.get("gap_ok", True))
         else:
             await self.auto.event("leave")
 

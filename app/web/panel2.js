@@ -1871,8 +1871,8 @@ function presenceStatusHtml(st) {
 async function openPresence(msg) {
   const r = await api('/api/presence');
   if (!r || !r.ok) return toast('Nie można wczytać ustawień obecności', 'err');
-  const P = S.pres = {phones: r.phones.map((p) => ({name: p.name, mac: p.mac})), schedule: clone(r.schedule || []),
-    bt: (r.bt || []).map((p) => ({name: p.name, mac: p.mac, role: p.role}))};
+  const P = S.pres = {phones: r.phones.map((p) => ({name: p.name, mac: p.mac, gap: p.gap})), schedule: clone(r.schedule || []),
+    bt: (r.bt || []).map((p) => ({name: p.name, mac: p.mac, role: p.role, gap: p.gap}))};
   const ago = (ts) => {
     if (!ts) return 'jeszcze nie widziany';
     const m = Math.round((Date.now() / 1000 - ts) / 60);
@@ -1898,6 +1898,10 @@ async function openPresence(msg) {
     '<div class="form"><label for="pr-btname">Nazwa</label><input type="text" id="pr-btname" data-osk placeholder="np. Mój telefon"><label for="pr-btmac">Adres Bluetooth</label><input type="text" id="pr-btmac" data-osk placeholder="np. A4:5E:60:12:34:56">' +
     '<div class="help">Android: Ustawienia → Informacje o telefonie → Informacje o stanie → Adres Bluetooth. Zegarek zostawiony w domu nie znaczy, że ktoś jest — liczy się tylko, gdy pojawi się po dłuższej przerwie.</div>' +
     '<label for="pr-whrs">Zegarek: znak powrotu po przerwie</label>' + numStepHtml({min: 1, max: 48, step: 1, unit: ' h', presets: [[2, '2 h'], [3, '3 h'], [6, '6 h']]}, 'pr-whrs', r.watch_hours) + '</div>' +
+    '<h4>👋 Powitanie po powrocie</h4>' + (r.greet ? '<div class="form"><label for="pr-greet">Mochi wita: napis „Witaj w domu” i głos</label><input type="checkbox" id="pr-greet"' + (r.greet.enabled ? ' checked' : '') + '>' +
+      (r.greet.minutes == null ? '' : '<label for="pr-gmin">Jak długo widać napis (dotknięcie zawsze go zamyka)</label>' + numStepHtml({min: 0, max: 360, step: 1, unit: ' min', presets: GREET_TIMES}, 'pr-gmin', r.greet.minutes)) + '</div>' : '') +
+    '<p class="muted">Przy każdym telefonie i zegarku wybierasz, po jakiej przerwie powitać. Wrócisz wcześniej — nie ma powitania, a ekran czeka na dotyk. Wyjścia krótsze niż ' + r.away_minutes + ' min DomHub w ogóle pomija. ' +
+    'Ten sam telefon w Wi-Fi i w Bluetooth ustaw tak samo. W ciszy nocnej jest sam napis, bez głosu.</p>' +
     '<h4>Co jeszcze znaczy „ktoś jest”</h4><div class="form">' +
     '<label for="pr-motion">Czujnik ruchu lub obecności' + ((r.motion_now || []).length ? ' (teraz: ' + esc(r.motion_now.join(', ')) + ')' : '') + '</label><input type="checkbox" id="pr-motion"' + (r.motion !== false ? ' checked' : '') + '>' +
     '<label for="pr-touch">Dotyk panelu lub „Hej Mochi” — ktoś jest przez</label>' +
@@ -1920,12 +1924,19 @@ async function openPresence(msg) {
   oskBind($('modal-body'), true);
   $('pr-autos').onclick = () => nav(openAutos);
   const say = (cls, t) => { $('pr-msg').innerHTML = '<div class="' + cls + '">' + t + '</div>'; };
+  // po jakiej nieobecnosci powitac: osobno dla kazdego telefonu i zegarka
+  const gapSel = (list, i, p) => {
+    const v = p.gap ?? (p.role === 'watch' ? 180 : 30), opts = [0, 15, 30, 45, 60, 120, 180, 360, 720];
+    if (!opts.includes(v)) opts.push(v);
+    return '<label class="pr-gap">👋 powitaj <select data-gap="' + list + ':' + i + '" aria-label="Po jakiej przerwie powitać: ' + esc(p.name) + '">' + opts.sort((a, b) => a - b).map((m) =>
+      '<option value="' + m + '"' + (m === v ? ' selected' : '') + '>' + (!m ? 'zawsze' : 'po ' + (m < 60 || m % 60 ? m + ' min' : m / 60 + ' h')) + '</option>').join('') + '</select></label>';
+  };
   const drawPhones = () => {
     $('pr-phones').innerHTML = P.phones.length ? P.phones.map((p, i) => {
       const k = known[p.mac];
       return '<div class="inp-row"><div class="nm"><b>' + (k && k.here ? '🟢 ' : '⚪ ') + esc(p.name) + '</b><span>' + esc(p.mac) + (k && k.ip ? ' · ' + esc(k.ip) : '') +
         ' · ' + esc(k ? ago(k.last) : 'nowy — sprawdzę po zapisaniu') + (k && k.random ? ' · adres prywatny' : '') + '</span></div>' +
-        '<button class="btn small danger" type="button" data-prdel="' + i + '">Usuń</button></div>';
+        gapSel('phones', i, p) + '<button class="btn small danger" type="button" data-prdel="' + i + '">Usuń</button></div>';
     }).join('') : '<p class="muted">Brak telefonu — dodaj go niżej.</p>';
   };
   const addPhone = (name, mac) => {
@@ -1952,7 +1963,7 @@ async function openPresence(msg) {
       const k = knownBt[p.mac];
       return '<div class="inp-row"><div class="nm"><b>' + (k && k.here ? '🟢 ' : '⚪ ') + (p.role === 'watch' ? '⌚ ' : '📱 ') + esc(p.name) + '</b><span>' + esc(p.mac) + ' · ' +
         esc(k ? (k.result === 'error' ? 'Bluetooth DomHuba nie odpowiada' : k.last ? ago(k.last).replace('w sieci', 'w pobliżu') : 'jeszcze nie odpowiedział') : 'nowy — sprawdzę po zapisaniu') + '</span></div>' +
-        '<button class="btn small" type="button" data-btrole="' + i + '">' + (p.role === 'watch' ? 'to telefon' : 'to zegarek') + '</button><button class="btn small" type="button" data-bttest="' + i + '">Sprawdź</button>' +
+        gapSel('bt', i, p) + '<button class="btn small" type="button" data-btrole="' + i + '">' + (p.role === 'watch' ? 'to telefon' : 'to zegarek') + '</button><button class="btn small" type="button" data-bttest="' + i + '">Sprawdź</button>' +
         '<button class="btn small danger" type="button" data-btdel="' + i + '">Usuń</button></div>';
     }).join('') : '<p class="muted">Brak — możesz dodać telefon i zegarek.</p>';
   };
@@ -1964,12 +1975,16 @@ async function openPresence(msg) {
     });
   };
   drawPhones(); drawSched(); drawBt();
+  $('modal-body').onchange = (ev) => {
+    const g = ev.target.closest('[data-gap]');
+    if (g) { const [k, i] = g.dataset.gap.split(':'); P[k][Number(i)].gap = Number(g.value); }
+  };
   $('modal-body').onclick = async (ev) => {
     const bt = ev.target.closest('[data-btdel],[data-btrole],[data-bttest]');
     if (bt) {
       const d = bt.dataset;
       if (d.btdel) P.bt.splice(Number(d.btdel), 1);
-      else if (d.btrole) { const p = P.bt[Number(d.btrole)]; p.role = p.role === 'watch' ? 'phone' : 'watch'; }
+      else if (d.btrole) { const p = P.bt[Number(d.btrole)]; p.role = p.role === 'watch' ? 'phone' : 'watch'; p.gap = p.role === 'watch' ? 180 : 30; }
       else {
         bt.textContent = '⏳…';
         const t = await api('/api/bluetooth/test', {mac: P.bt[Number(d.bttest)].mac});
@@ -2025,6 +2040,7 @@ async function openPresence(msg) {
       touch_minutes: Number($('pr-touch').value) || 30, lights: $('pr-lights').checked, motion: $('pr-motion').checked, watch_hours: Number($('pr-whrs').value) || 3,
       bt_phones: P.bt.filter((p) => p.role !== 'watch'), bt_watches: P.bt.filter((p) => p.role === 'watch'), devices, schedule: P.schedule,
       screen: {away_off: $('pr-off').checked, arrive: $('pr-arr').value}};
+    if ($('pr-greet')) body.greet = Object.assign({enabled: $('pr-greet').checked}, $('pr-gmin') ? {minutes: Number($('pr-gmin').value)} : {});
     if (body.schedule.some((x) => !x.days.length)) return say('err-box', 'W każdym wierszu harmonogramu zaznacz co najmniej jeden dzień.');
     const res = await api('/api/presence', body, 'PUT');
     if (!res.ok) return say('err-box', esc(res.error || 'Błąd zapisu'));

@@ -141,6 +141,18 @@ async def engine():
     h.t = datetime(2026, 12, 14, 23, 30).timestamp()
     ok(await a.event("arrive", minutes=90) == 0 and a.log[0]["result"] == "skip" and "07:00–22:30" in a.log[0]["detail"], a.log[0])
     rule([{"type": "arrive", "min_away": 0, "window": "Trening"}])
+    n = len(a.log)
+    rule([{"type": "arrive", "gap": True}])
+    ok(await a.event("arrive", minutes=18, gap=30, gap_ok=False) == 0 and "18 min" in a.log[0]["detail"] and "30 min" in a.log[0]["detail"] and len(a.log) == n + 1, a.log[0])
+    ok(await a.event("arrive", minutes=31, gap=30, gap_ok=True) == 1, "po przerwie")
+    old = {"id": "a_powitanie", "name": "Witaj w domu", "when": [{"type": "arrive", "min_away": 60}], "if": [{"type": "hours", "from": "07:00", "to": "22:30"}],
+           "do": [{"type": "banner", "title": "Witaj!"}], "cooldown": 30}
+    f = Path(tempfile.mkdtemp()) / "automations.json"
+    for raw, want in ((old, True), (dict(old, when=[{"type": "arrive", "min_away": 90}]), False)):
+        f.write_text(json.dumps({"rules": [raw]}), encoding="utf-8")
+        m = A.Automations(None, f).rules[0]
+        ok(bool(m["when"][0].get("gap")) is want and (not m["if"]) is want and m["do"][0]["minutes"] == 5, ("stare powitanie, wlasnych zmian nie rusza", m))
+    rule([{"type": "arrive", "min_away": 0, "window": "Trening"}])
     ok(await a.event("arrive", minutes=5, window="Praca") == 0 and await a.event("arrive", minutes=5, window="trening") == 1, "okno z harmonogramu")
     # --- warunki
     T = lambda c: a.test(A.clean_condition(c))  # noqa: E731
@@ -235,9 +247,30 @@ async def service():
         await asyncio.sleep(0.2)
         s = (await call("GET", "/api/state"))[1]
         ok(s["banner"]["title"] == "Witaj w domu!" and s["banner"]["text"] == "Nie było Cię 7 godzin i 15 minut" and said == ["Witaj w domu! Nie było cię 7 godzin i 15 minut."], (s["banner"], said))
+        ok(290 < s["banner"]["until"] - time.time() <= 300, "napis 5 minut")
         h.banner["ts"] -= 10
         await call("POST", "/api/presence/touch", {})
         ok((await call("GET", "/api/state"))[1]["banner"] is None, "dotyk chowa napis")
+        # krotkie wyjscie: ani napisu, ani glosu, a dziennik mowi dlaczego
+        h.presence.last_away = {"minutes": 18, "window": "", "at": time.time(), "gap": 30, "gap_ok": False}
+        await h.presence_event({"home": True})
+        await asyncio.sleep(0.1)
+        ok(h.banner is None and len(said) == 1 and "30 min" in h.auto.log[0]["detail"], (h.banner, said, h.auto.log[0]))
+        # noc: zgaszony wygaszacz pokazuje powitanie, po czasie znowu gasnie
+        keep = dict(h.cfg["screen"])
+        h.cfg["screen"].update(night_start="00:00", night_end="23:59", saver_night_off=True, brightness_night=5)
+        h.screen_dim()
+        ok(h.backlight.asleep, "noc: ciemno")
+        await h.auto_action({"type": "banner", "title": "Witaj!", "text": "", "minutes": 1})
+        ok(not h.backlight.asleep and h.backlight.mode == "dim", "noc: powitanie widac")
+        h._banner_end({"stary": 1})
+        ok(h.banner is not None, "koniec starszego napisu nie zamyka nowego")
+        h._banner_end(h.banner)
+        ok(h.banner is None and h.backlight.asleep, "po czasie znowu ciemno")
+        h.cfg["screen"].update(keep)
+        await h.auto_action({"type": "banner", "title": "Witaj!", "text": "", "minutes": 0})
+        ok(h.banner["until"] - time.time() > 1700, "0 = do dotkniecia")
+        h.banner = None
         # dotyk pierwszy zauwaza powrot: tez powitanie
         h.cfg["presence"].update(schedule=["1-7 00:00-23:59"])
         h.auto.last.clear()

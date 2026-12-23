@@ -296,6 +296,7 @@ function openDates(mid) {
 }
 
 /* ===== automatyzacje: opis pol edytora ============================================================ */
+const GREET_TIMES = [[1, '1 min'], [5, '5 min'], [15, '15 min'], [30, '30 min'], [0, 'do dotknięcia']];
 const DAYS_ALL = [1, 2, 3, 4, 5, 6, 7];
 const forF = (l) => ({k: 'for', l: l || 'Od ilu minut (0 = od razu)', t: 'num', min: 0, max: 1440, step: 1, unit: ' min', presets: [[0, 'od razu'], [3, '3'], [10, '10'], [30, '30']]});
 const A_DEV = () => [['bulbs', 'Dowolne światło']].concat(lightTargets().slice(1).filter((x) => x[0].startsWith('room:')), byKind('all').map((e) => [e.id, e.name]));
@@ -307,7 +308,7 @@ const SENS_F = [{k: 'id', l: 'Czujnik', t: 'sel', opts: A_SENS(false), re: 1}, {
 const MIN_F = (k, l, presets, max) => ({k, l, t: 'num', min: 1, max: max || 10080, step: 5, unit: ' min', presets});
 const SPEC = {
   when: {
-    arrive: {e: '🏠', n: 'Ktoś wraca do domu', d: {min_away: 60, window: ''}, need: 'presence', f: [{k: 'min_away', l: 'Tylko gdy nikogo nie było co najmniej', t: 'num', min: 0, max: 10080, step: 5, unit: ' min', presets: [[0, 'zawsze'], [20, '20 min'], [60, '1 h'], [180, '3 h']]},
+    arrive: {e: '🏠', n: 'Ktoś wraca do domu', d: {min_away: 0, window: '', gap: true}, need: 'presence', f: [{k: 'gap', l: 'Tylko po przerwie ustawionej przy telefonie (⚙ → Obecność w domu)', t: 'check'}, {k: 'min_away', l: 'Tylko gdy nikogo nie było co najmniej', t: 'num', min: 0, max: 10080, step: 5, unit: ' min', presets: [[0, 'zawsze'], [20, '20 min'], [60, '1 h'], [180, '3 h']]},
       {k: 'window', l: 'Powrót z', t: 'sel', opts: () => [['', 'dowolnego wyjścia']].concat((ED.windows || []).map((w) => [w, w]))}]},
     leave: {e: '🚪', n: 'Wszyscy wyszli', d: {}, need: 'presence', f: []},
     time: {e: '⏰', n: 'O godzinie', d: {at: '18:00', days: DAYS_ALL}, f: [{k: 'at', l: 'Godzina', t: 'time'}, {k: 'days', l: 'Dni', t: 'days'}]},
@@ -342,7 +343,8 @@ const SPEC = {
     light: {e: '💡', n: 'Światło', d: {target: 'bulbs', op: 'on', brightness: 70, temp: 10}, f: [{k: 'target', l: 'Które', t: 'sel', opts: () => lightTargets()}, {k: 'op', l: 'Co zrobić', t: 'sel', re: 1, opts: [['on', 'zapal / ustaw'], ['off', 'zgaś'], ['toggle', 'przełącz']]},
       {k: 'brightness', l: 'Jasność', t: 'num', min: 1, max: 100, step: 5, unit: '%', opt: 1, presets: [[5, '5%'], [30, '30%'], [70, '70%'], [100, '100%']], show: (x) => x.op === 'on'}, {t: 'look', l: 'Barwa', show: (x) => x.op === 'on'}]},
     say: {e: '🗣️', n: 'Mochi mówi', d: {text: '', where: 'home'}, f: [{k: 'text', l: 'Co powiedzieć', t: 'text', ph: 'np. Witaj w domu!', vars: 1}, {k: 'where', l: 'Gdzie', t: 'sel', opts: [['home', 'w domu (głośnik DomHuba)'], ['phone', 'na telefonie (otwarty panel)'], ['both', 'w domu i na telefonie']]}, {k: 'loud', l: 'Mów także w ciszy nocnej', t: 'check'}]},
-    banner: {e: '👋', n: 'Napis pod zegarem', d: {title: 'Witaj w domu!', text: ''}, f: [{k: 'title', l: 'Duży napis', t: 'text', vars: 1}, {k: 'text', l: 'Pod spodem', t: 'text', vars: 1}]},
+    banner: {e: '👋', n: 'Napis pod zegarem', d: {title: 'Witaj w domu!', text: '', minutes: 5}, f: [{k: 'title', l: 'Duży napis', t: 'text', vars: 1}, {k: 'text', l: 'Pod spodem', t: 'text', vars: 1},
+      {k: 'minutes', l: 'Jak długo (dotknięcie zawsze zamyka)', t: 'num', min: 0, max: 360, step: 1, unit: ' min', presets: GREET_TIMES}]},
     scene: {e: '🎭', n: 'Uruchom scenę', d: {id: ''}, f: [{k: 'id', l: 'Scena', t: 'sel', opts: () => autoNow().scenes.map((x) => [x.id, x.icon + ' ' + x.name])}]},
     device: {e: '🔌', n: 'Gniazdko / urządzenie', d: {id: '', op: 'off'}, f: [{k: 'id', l: 'Urządzenie', t: 'sel', opts: () => byKind('all').filter((e) => e.protect !== 'lock').map((e) => [e.id, e.name])}, {k: 'op', l: 'Co zrobić', t: 'sel', opts: [['on', 'włącz'], ['off', 'wyłącz'], ['toggle', 'przełącz']]}]},
     notify: {e: '🔔', n: 'Powiadomienie w panelu', d: {text: ''}, f: [{k: 'text', l: 'Treść', t: 'text', vars: 1}]},
@@ -651,8 +653,20 @@ async function openSensors() {
 }
 
 /* ===== powitanie, polecenia dla ekranu, mowa na telefonie =================================================== */
+/* powitanie, ktore wlasnie ma byc widoczne: nie minal czas i nikt nie dotknal ekranu */
+function greetNow() {
+  const b = S.state && S.state.banner;
+  return b && b.ts !== S.greetOff && Date.now() / 1000 < b.until ? b : null;
+}
+function greetDismiss() {
+  const b = greetNow();
+  if (!b) return;
+  S.greetOff = b.ts;
+  greetCard(null); $('sv-banner').hidden = true;
+  api('/api/banner/clear', {});
+}
 function homeState(s) {
-  const b = s.banner, sv = $('sv-banner'), now = Date.now() / 1000, first = !S.homeSeen;
+  const b = greetNow(), sv = $('sv-banner'), now = Date.now() / 1000, first = !S.homeSeen;
   S.homeSeen = true;                  // pierwszy stan po wczytaniu strony: stare polecenia nie wykonuja sie drugi raz
   sv.hidden = !b;
   if (b) sv.innerHTML = '<b>' + esc(b.title) + '</b>' + (b.text ? '<span>' + esc(b.text) + '</span>' : '');
@@ -682,10 +696,10 @@ function greetCard(b) {
   let el = $('greet');
   clearTimeout(greetTimer);
   if (!b) { if (el) el.className = 'greet'; return; }
-  if (!el) { el = document.createElement('div'); el.id = 'greet'; document.body.appendChild(el); el.addEventListener('click', () => { greetCard(null); api('/api/banner/clear', {}); }); }
+  if (!el) { el = document.createElement('div'); el.id = 'greet'; document.body.appendChild(el); el.addEventListener('click', greetDismiss); }
   el.innerHTML = '<div class="art">' + mochiArt() + '</div><div><b>' + esc(b.title) + '</b><span>' + esc(b.text || '') + '</span></div>';
   el.className = 'greet show';
-  greetTimer = setTimeout(() => greetCard(null), 20000);
+  greetTimer = setTimeout(() => greetCard(null), Math.min(864e5, Math.max(0, b.until * 1000 - Date.now())));
 }
 
 /* ===== telefon: sceny, automatyzacje, czujniki, lista ======================================================= */

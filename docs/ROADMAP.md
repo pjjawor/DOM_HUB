@@ -16,7 +16,7 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 
 **Testy:** nowy `tests/test_care.py`, rozszerzone `test_home_ui` i `test_gas.js`. Wszystko na udawanym sprzęcie; prawdziwa była tylko odpowiedź IMGW.
 
-- **Powitanie bez powtórek** (⚙ → Obecność w domu): przy każdym telefonie i zegarku przerwa, po której Mochi znowu wita (telefon 30 min, zegarek 3 h). Krótsze wyjście: bez powitania i bez włączania ekranu. „Witaj w domu” widać 5 minut (do zmiany) albo do dotknięcia, o każdej porze; w nocy przyciemnione, w ciszy nocnej bez głosu. Stare powitanie (po godzinie, tylko 7:00–22:30) samo przechodzi na nowe zasady. Sprawdzone w testach i na zrzutach, jeszcze nie na Chromebooku.
+- **Powitanie bez powtórek** (⚙ → Obecność w domu): przy każdym telefonie i zegarku przerwa, po której Mochi znowu wita (telefon 30 min, zegarek 3 h). Krótsze wyjście: bez powitania i bez włączania ekranu. „Witaj w domu” widać 5 minut (do zmiany) albo do dotknięcia, o każdej porze; w nocy przyciemnione, w ciszy nocnej bez głosu. Stare powitanie (po godzinie, tylko 7:00–22:30) samo przechodzi na nowe zasady. Zainstalowane na Chromebooku (`fd36fd5`): testy przeszły, stare powitanie przeszło na nowe zasady; prawdziwe wyjście i powrót jeszcze niesprawdzone.
 
 **Czeka na Piotra:** punkty z 2026-12-22 niżej. (Aktualizacja i nowy `sheets/klucze.gs` w arkuszu „DomHub - klucze” zrobione 2026-12-23: wdrożenie w wersji 2, kopia ustawień zapisana na Dysku.)
 

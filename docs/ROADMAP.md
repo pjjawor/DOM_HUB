@@ -16,13 +16,13 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 
 **Testy:** nowy `tests/test_care.py`, rozszerzone `test_home_ui` i `test_gas.js`. Wszystko na udawanym sprzęcie; prawdziwa była tylko odpowiedź IMGW.
 
-**Czeka na Piotra:** (1) aktualizacja DomHuba; (2) kopia na Dysku: w arkuszu „DomHub - klucze” wkleić nowy `sheets/klucze.gs` i wdrożyć nową wersję (instrukcja w ⚙ → Kopia ustawień); (3) punkty z 2026-12-22 niżej.
+**Czeka na Piotra:** punkty z 2026-12-22 niżej. (Aktualizacja i nowy `sheets/klucze.gs` w arkuszu „DomHub - klucze” zrobione 2026-12-23: wdrożenie w wersji 2, kopia ustawień zapisana na Dysku.)
 
 **Sprawdzone na Chromebooku po aktualizacji do `81010bb` (2026-12-23):** jądro przyjmuje przełączenie na pracę z baterii, a ładowarka przy tym nie „znika”; raport za 14–20 grudnia powstał z prawdziwych pomiarów i z kwotami z arkusza; kopia zapisała się na Chromebooku bez haseł, a stary skrypt na Dysku został rozpoznany; IMGW odpowiada; 22 okna ustawień i 4 strony otwierają się bez błędów.
 
 **Naprawione przy okazji:** usługa przy zamykaniu czekała na otwarte panele dłużej niż 20 s, więc system ją zabijał, zanim zapisała dane (prawie każdy restart od 15 grudnia). Teraz najpierw zamyka połączenia (`Hub.on_shutdown`). Na Chromebooku (`a121d27`): restart z otwartym panelem 0,6 s, bez zabijania.
 
-**Nieprzetestowane na prawdziwym sprzęcie:** doładowanie baterii od 75% (samo zatrzymanie przy 80% działa: po nocy 80%, `inhibit-charge`, prąd 0); prawdziwy brak prądu; zapis kopii na prawdziwym Dysku; prawdziwe ostrzeżenie dla Poznania.
+**Nieprzetestowane na prawdziwym sprzęcie:** doładowanie baterii od 75% (samo zatrzymanie przy 80% działa: po nocy 80%, `inhibit-charge`, prąd 0); prawdziwy brak prądu; przywrócenie kopii ustawień (z Chromebooka i z Dysku); prawdziwe ostrzeżenie dla Poznania.
 
 ## Poprzedni stan (2026-12-22)
 

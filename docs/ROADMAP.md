@@ -18,7 +18,7 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 
 **Czeka na Piotra:** punkty z 2026-12-22 niżej. (Aktualizacja i nowy `sheets/klucze.gs` w arkuszu „DomHub - klucze” zrobione 2026-12-23: wdrożenie w wersji 2, kopia ustawień zapisana na Dysku.)
 
-**Sprawdzone na Chromebooku po aktualizacji do `81010bb` (2026-12-23):** jądro przyjmuje przełączenie na pracę z baterii, a ładowarka przy tym nie „znika”; raport za 14–20 grudnia powstał z prawdziwych pomiarów i z kwotami z arkusza; kopia zapisała się na Chromebooku bez haseł, a stary skrypt na Dysku został rozpoznany; IMGW odpowiada; 22 okna ustawień i 4 strony otwierają się bez błędów. Obecność przez Bluetooth: telefon z wyłączonym Wi-Fi odpowiada wbudowanej karcie bez parowania (pierwsza próba 1,2 s) i zmienia stan na „ktoś jest”.
+**Sprawdzone na Chromebooku po aktualizacji do `81010bb` (2026-12-23):** jądro przyjmuje przełączenie na pracę z baterii, a ładowarka przy tym nie „znika”; raport za 14–20 grudnia powstał z prawdziwych pomiarów i z kwotami z arkusza; kopia zapisała się na Chromebooku bez haseł, a stary skrypt na Dysku został rozpoznany; IMGW odpowiada; 22 okna ustawień i 4 strony otwierają się bez błędów. Obecność przez Bluetooth: telefon z wyłączonym Wi-Fi odpowiada wbudowanej karcie bez parowania (pierwsza próba 1,2 s) i zmienia stan na „ktoś jest”. Zegarek z Wear OS, sparowany z telefonem, nie odpowiedział na 4 próby (telefon w tej samej minucie tak), więc nie został dodany.
 
 **Naprawione przy okazji:** usługa przy zamykaniu czekała na otwarte panele dłużej niż 20 s, więc system ją zabijał, zanim zapisała dane (prawie każdy restart od 15 grudnia). Teraz najpierw zamyka połączenia (`Hub.on_shutdown`). Na Chromebooku (`a121d27`): restart z otwartym panelem 0,6 s, bez zabijania.
 
@@ -30,7 +30,7 @@ Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Pi
 
 **Testy:** wszystkie testy z `CLAUDE.md` przechodzą lokalnie (nowe: `test_lan`, `test_bluetooth`, `test_automations`, `test_home_ui`) — na udawanym sprzęcie.
 
-**Czeka na Piotra:** (1) adres Bluetooth telefonu i zegarka do próby bez parowania; (2) ⚙ → Obecność w domu: Wi-Fi w telefonie musi być włączone (od 2026-12-19 do 22 było wyłączone; po włączeniu telefon widoczny od razu) i/lub dodać adres Bluetooth telefonu, który działa także bez Wi-Fi; (3) ⚙ → Szukaj w domu, gdy pojawi się Shelly albo czujnik Bluetooth.
+**Czeka na Piotra:** (1) zrobione 2026-12-23: próba Bluetooth telefonu i zegarka; (2) ⚙ → Obecność w domu: Wi-Fi w telefonie musi być włączone (od 2026-12-19 do 22 było wyłączone; po włączeniu telefon widoczny od razu) i/lub dodać adres Bluetooth telefonu, który działa także bez Wi-Fi; (3) ⚙ → Szukaj w domu, gdy pojawi się Shelly albo czujnik Bluetooth.
 
 **Nieprzetestowane na prawdziwym sprzęcie (2026-12-22):**
 

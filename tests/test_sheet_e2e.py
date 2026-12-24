@@ -5,7 +5,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
 from domhub.energy import collector as energy
-from domhub.energy.collector import Reading
+from domhub.energy.sources import Reading
+from domhub.energy.settings import merged_config  # noqa: E402
 from aiohttp import ClientSession
 
 if not shutil.which("node"):
@@ -29,7 +30,7 @@ def feed(st, uid, name, start, end, p):
 
 async def main():
     d = Path(tempfile.mkdtemp())
-    cfg = energy.merged_config({"db_file": str(d / "e.db"), "sheet_url": f"http://127.0.0.1:{PORT}/exec",
+    cfg = merged_config({"db_file": str(d / "e.db"), "sheet_url": f"http://127.0.0.1:{PORT}/exec",
                                 "sheet_secret": "tajne", "batch_rows": 100, "shelly": {"enabled": False}})
     col = energy.EnergyCollector(cfg)
     async with ClientSession() as cs:

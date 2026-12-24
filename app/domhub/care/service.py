@@ -4,10 +4,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import datetime
 
-from domhub.care import attention, battery
-from domhub.energy import report
+from domhub.care import attention, now
 from domhub.screen.panel import validate_panel
 
 log = logging.getLogger("domhub.care")
@@ -98,55 +96,7 @@ class CareService:
         return changed
 
     def now_sources(self) -> list[dict]:
-        it, out = attention.item, []
-        bat, b = self.hub.battery, self.hub.battery.state
-        outage = bool(bat.open)
-        for s in self.hub.sensors.list():
-            for k in ("smoke", "gas", "co", "water"):
-                if s["online"] and s["values"].get(k) is True:
-                    out.append(it(f"alarm:{s['id']}:{k}", "bad", "🚨", f"{s['name']}: {s['text'].get(k, 'alarm')}", "", "sensors"))
-        if outage:
-            kind = bat.open["kind"]
-            since = time.strftime("%H:%M", time.localtime(bat.open["from"]))
-            out.append(it("power:lost", "bad" if kind != "charger" else "warn", "🔋",
-                          {"outage": "Brak prądu w domu", "charger": "Ładowarka DomHuba odłączona"}.get(kind, "DomHub działa na baterii"),
-                          f"Od {since}. Bateria {b.get('pct', '?')}%.", "battery"))
-        elif bat.history and bat.history[-1]["kind"] == "outage" and time.time() - bat.history[-1]["to"] < 12 * 3600:
-            h = bat.history[-1]
-            out.append(it(f"power:{h['from']}", "info", "⚡", f"Prądu nie było {battery.minutes(h['to'] - h['from'])}",
-                          time.strftime("%H:%M", time.localtime(h["from"])) + "–" + time.strftime("%H:%M", time.localtime(h["to"])) + ". Sprawdź zegary i lodówkę.", "battery"))
-        for w in self.hub.imgw.current():
-            out.append(it(f"imgw:{w['id']}", "bad" if w["level"] >= 3 else "warn", w["icon"], f"{w['name']} (stopień {w['level']})", w["when"][0].upper() + w["when"][1:] + ".", "warnings", True))
-        out += self.hub.attention.offline(self.hub.catalog.entities(), outage) if not self.hub.devices.demo else []
-        if self.hub.energy:
-            out += self.hub.attention.long_runs(self.hub.energy.live) + self.hub.attention.usage_items
-            e = self.hub.energy.brief()
-            if e["disk_low"]:
-                out.append(it("disk", "bad", "💾", "Mało miejsca na dysku", "Pomiary mogą przestać się zapisywać.", "status"))
-            if e["sheet_set"] and not e["sheet_ok"] and time.time() - (e["sheet_last_ok"] or 0) > 2 * 3600:      # "arkusz zajety" mija samo
-                out.append(it("sheet", "warn", "📄", "Arkusz nie przyjmuje danych", "Nic nie ginie, dane czekają na Chromebooku.", "status"))
-        net = self.hub.health.state
-        if net.get("internet") in ("down", "dns") and time.time() - net.get("since", 0) > 120 and not outage:
-            out.append(it("net", "bad", "🌐", "Brak internetu", "Światła i pomiar prądu działają dalej.", "status"))
-        for n in self.hub.presence.state.get("stale") or []:
-            out.append(it(f"phone:{n}", "info", "📱", f"{n}: niewidoczny od ponad doby", "Włącz Wi-Fi w telefonie, inaczej DomHub nie zauważy powrotu.", "presence"))
-        u = self.hub.updater.brief()
-        if u.get("runner") == "error":
-            out.append(it("update:err", "bad", "⬆️", "Aktualizacja się nie udała", "Działa poprzednia wersja.", "update"))
-        elif u.get("available"):
-            out.append(it(f"update:{u.get('latest')}", "info", "⬆️", "Jest nowa wersja DomHuba", "⚙ → Aktualizacje.", "update"))
-        m = self.hub.backup.meta
-        if m.get("drive") == "old_script":
-            out.append(it("backup:script", "info", "🗄️", "Kopia ustawień nie trafia na Dysk", "Trzeba wkleić nowy skrypt. Dotknij, pokażę jak.", "backup"))
-        elif m.get("error") or (m.get("drive") == "error" and time.time() - (m.get("drive_at") or 0) > 3 * 86400):
-            out.append(it("backup:err", "warn", "🗄️", "Kopia ustawień się nie udaje", str(m.get("error") or m.get("drive_error") or "")[:80], "backup"))
-        r = self.hub.reports.unseen()
-        if r:
-            out.append(it(f"report:{r['id']}", "info", "📊", "Raport tygodniowy jest gotowy", f"{r['title']}: {report.pl(r['kwh'])} kWh" + (f", {report.zl(r['zl'])}" if r.get("zl") else ""), "report"))
-        hour, lit = datetime.now().hour, [e["name"] for e in self.hub.catalog.entities() if e["kind"] == "bulb" and e["on"] and e.get("online")]
-        if 1 <= hour < 6 and lit:
-            out.append(it("night", "info", "💡", "Światło w nocy", ", ".join(lit), ""))
-        return out
+        return now.collect(self.hub)
 
     async def attention_tick(self):
         before = self.hub.attention.brief()
@@ -171,8 +121,7 @@ class CareService:
             None, lambda: self.hub.backup.restore(data, self.hub.config.write, validate_panel))
         # to, co w pamieci, tez od razu nowe - zaden zapis przed restartem nie moze przywrocic starego
         self.hub.prefs.load()
-        for x in (self.hub.auto, self.hub.estimates, self.hub.sensors, self.hub.rotation):
+        for x in (self.hub.auto, self.hub.estimates, self.hub.sensors, self.hub.rotation, self.hub.lists):
             x.load()
-        self.hub.lists.__init__(self.hub.lists.path)
         self.restart_later()
         return dict(res, ok=True)

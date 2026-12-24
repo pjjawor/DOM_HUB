@@ -5,7 +5,7 @@ import asyncio
 import re
 
 from domhub.assistant import llm as assistant
-from domhub.home import automations
+from domhub.home.rules import norm_text
 
 LIST_OPS = {"dodaj": "add", "pokaz": "read", "skresl": "done", "wyczysc": "clear"}
 NO_METER = {"blad": "pomiar prądu wyłączony"}
@@ -34,8 +34,8 @@ class Tools:
         return await self.call(name, args)
 
     async def scene(self, args: dict) -> dict:
-        want, scenes = automations.norm_text(str(args.get("nazwa") or "")), self.hub.auto.scenes
-        s = next((x for x in scenes if automations.norm_text(x["name"]) == want or x["id"] == args.get("nazwa")), None)
+        want, scenes = norm_text(str(args.get("nazwa") or "")), self.hub.auto.scenes
+        s = next((x for x in scenes if norm_text(x["name"]) == want or x["id"] == args.get("nazwa")), None)
         if not s:
             return {"ok": False, "blad": "nie ma takiej sceny", "sceny": [x["name"] for x in scenes]}
         return await self.hub.auto.run_scene(s["id"], "asystent")

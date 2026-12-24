@@ -38,6 +38,7 @@ from domhub.devices.manager import DeviceManager
 from domhub.devices.prefs import DevicePrefs
 from domhub.energy import collector as energy, estimates, report
 from domhub.energy.costs import CostService
+from domhub.energy.settings import check_config
 from domhub.home import automations, presence
 from domhub.home.greeting import Greeting
 from domhub.home.house import House
@@ -164,7 +165,7 @@ class Hub:
         ecfg, lan = self.cfg["energy"], self.cfg["lan"]
         if not ecfg.get("enabled", True):
             return None
-        errors = energy.check_config(ecfg)
+        errors = check_config(ecfg)
         if errors:
             for e in errors:
                 log.error("Konfiguracja [energy]: %s", e)

@@ -5,7 +5,7 @@ import asyncio
 import time
 from datetime import datetime, timedelta
 
-from domhub.home import automations
+from domhub.home.rules import WELCOME_ID
 
 BANNER_HOURS = 6
 
@@ -32,12 +32,12 @@ class Greeting:
 
     def info(self) -> dict | None:
         """Powitanie po powrocie do okna "Obecnosc w domu" (to automatyzacja "Witaj w domu"); None = usunieta."""
-        r = self.hub.auto.rule(automations.WELCOME_ID)
+        r = self.hub.auto.rule(WELCOME_ID)
         b = next((a for a in r["do"] if a["type"] == "banner"), None) if r else None
         return {"enabled": r["enabled"], "minutes": b["minutes"] if b else None} if r else None
 
     def save(self, d: dict):
-        r = self.hub.auto.rule(automations.WELCOME_ID)
+        r = self.hub.auto.rule(WELCOME_ID)
         if not r or self.info() == {"enabled": bool(d.get("enabled", r["enabled"])), "minutes": d.get("minutes")}:
             return
         do = [dict(a, minutes=d["minutes"]) if a["type"] == "banner" and d.get("minutes") is not None else a for a in r["do"]]

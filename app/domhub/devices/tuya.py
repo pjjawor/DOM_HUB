@@ -7,7 +7,7 @@ import time
 
 from domhub.devices import sensors
 from domhub.devices.light import hex_to_hsv, hsv_format, hsv_parse, hsv_to_hex
-from domhub.energy import collector as energy
+from domhub.energy.sources import TuyaSource
 
 log = logging.getLogger("domhub.tuya")
 
@@ -55,7 +55,7 @@ class TuyaDevice:
         self.bulb_type = "B"
         self._dev = None
         # DPS pomiaru (moc, napiecie, prad) - do prosby o swiezy odczyt przed status()
-        dm = energy.TuyaSource.dps_map(self.mapping, override)
+        dm = TuyaSource.dps_map(self.mapping, override)
         self.meter_dps = [int(d) for d, _ in dm.values() if str(d).isdigit()]
         self.power_dps = dm["power"][0]
         self.updatedps = updatedps

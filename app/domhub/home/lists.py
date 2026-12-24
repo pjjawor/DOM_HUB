@@ -17,6 +17,10 @@ class Lists:
     def __init__(self, path: Path):
         self.path = Path(path)
         self.data: dict[str, list[dict]] = {k: [] for k in LIST_TITLES}
+        self.load()
+
+    def load(self):
+        self.data = {k: [] for k in LIST_TITLES}
         try:
             d = json.loads(self.path.read_text(encoding="utf-8"))
             for k in LIST_TITLES:

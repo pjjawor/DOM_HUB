@@ -101,6 +101,7 @@ from domhub.config import load_config  # noqa: E402
 from domhub.hub import Hub  # noqa: E402
 from domhub.voice import audio  # noqa: E402
 from domhub.screen import rotation  # noqa: E402
+from domhub.energy.sources import Reading  # noqa: E402
 
 # Dzwiek bez prawdziwego sprzetu (2026-12-19): test aktualizacji na Chromebooku zawiesil sie na liscie urzadzen
 # PortAudio (sounddevice), a audio_loop co 30 s wolal prawdziwe pw-dump/wpctl (mogl zmienic glosnik w domu).
@@ -430,7 +431,7 @@ version_file = "{d / 'VERSION'}"
     names = {x["id"]: x["name"] for x in FIX if x.get("category") != "dj"}
     now = int(time.time())
     for ts in range(now - days * 86400, now - 30, 120):
-        rows = [energy.Reading(f"tuya:{i}", n, "tuya", ok=True, power_w=round(profile(i, ts), 1), voltage_v=231.8,
+        rows = [Reading(f"tuya:{i}", n, "tuya", ok=True, power_w=round(profile(i, ts), 1), voltage_v=231.8,
                                on=profile(i, ts) > 2) for i, n in names.items()]
         await h.energy.db(h.energy.store.add_samples, ts, rows)
     await h.energy.summary()

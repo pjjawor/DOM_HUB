@@ -33,6 +33,7 @@ from domhub.devices.manager import DeviceManager  # noqa: E402
 
 from domhub.hub import Hub  # noqa: E402
 from domhub.energy import collector as energy
+from domhub.energy.sources import TuyaSource  # noqa: E402
 
 ok = 0
 def check(c, m):
@@ -55,7 +56,7 @@ async def main():
     check(len(plugs) == 6, "6 gniazdek jako przelaczniki (DPS 20 = napiecie NIE robi z nich zarowek)")
     check(sum(1 for w in written if w[0] == "updatedps") >= 6, "prosba o swiezy pomiar tylko do gniazdek")
     check(not any(w[0] == "updatedps" and "room_led" in w[1] for w in written), "zarowka bez updatedps")
-    src = energy.TuyaSource(lambda: dm.devices.values(), {})
+    src = TuyaSource(lambda: dm.devices.values(), {})
     rs = await src.read()
     check(len(rs) == 6 and all(r.power_w == 163.6 and r.voltage_v == 241.2 for r in rs), "6 miernikow: 163,6 W / 241,2 V ze skali w mapping")
     check({r.name for r in rs} >= {"ODKURZACZ", "LODÓWKA", "KĄCIK KUCHENNY"}, "nazwy z polskimi znakami")

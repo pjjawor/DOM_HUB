@@ -21,7 +21,7 @@ import time
 import unicodedata
 from pathlib import Path
 
-from domhub.energy.collector import Reading
+from domhub.energy.sources import Reading
 from domhub.storage import write_json
 
 log = logging.getLogger("domhub.estimates")

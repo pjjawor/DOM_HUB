@@ -9,7 +9,7 @@ from pathlib import Path
 
 from domhub.assistant import llm as assistant
 from domhub.care import battery
-from domhub.energy import collector as energy
+from domhub.energy.settings import merged_config
 from domhub.home import presence
 from domhub.info import imgw, news
 from domhub.screen import inputs
@@ -74,7 +74,7 @@ def load_config(path: Path) -> dict:
                 cfg[section] = values
     else:
         log.warning("Brak pliku konfiguracji %s - uzywam wartosci domyslnych", path)
-    cfg["energy"] = energy.merged_config(cfg.get("energy"))
+    cfg["energy"] = merged_config(cfg.get("energy"))
     cfg["update"] = dict(updater.UPDATE_DEFAULTS, **(cfg.get("update") or {}))
     cfg["assistant"] = dict(assistant.ASSISTANT_DEFAULTS, **(cfg.get("assistant") or {}))
     cfg["input"] = dict(inputs.INPUT_DEFAULTS, **(cfg.get("input") or {}))

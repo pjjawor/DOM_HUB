@@ -3,12 +3,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import time
 from datetime import datetime
 
 from domhub.energy import estimates
-from domhub.home import presence
+from domhub.home import presence, presence_form
 
 log = logging.getLogger("domhub.presence")
 
@@ -70,58 +69,7 @@ class Occupancy:
                 "screen": {k: self.hub.cfg["screen"].get(k) for k in ("away_off", "arrive", "saver_minutes", "off_method")}}
 
     def save(self, body: dict) -> dict:
-        new: dict = {}
-        if "enabled" in body:
-            new["enabled"] = bool(body["enabled"])
-        for k in ("lights", "motion"):
-            if k in body:
-                new[k] = bool(body[k])
-        if "watch_hours" in body:
-            new["watch_hours"] = max(1, min(48, int(float(body["watch_hours"]))))
-        for k, what in (("bt_phones", "telefonu"), ("bt_watches", "zegarka")):
-            if k in body:
-                lines = []
-                for p in body[k] or []:
-                    mac = presence.norm_mac(p.get("mac", "")) if isinstance(p, dict) else ""
-                    if not mac:
-                        raise ValueError(f"Zły adres Bluetooth {what} (6 par znaków, np. A4:5E:60:12:34:56).")
-                    lines.append(re.sub(r"[|\"\n]", " ", str(p.get("name") or "Telefon")).strip()[:30] + "|" + mac)
-                new[k] = [f"{p['name']}|{p['mac']}" for p in presence.parse_phones(lines)]
-        gaps = presence.parse_gaps(self.hub.cfg["presence"].get("greet_gap"))
-        for p in [p for k in ("phones", "bt_phones", "bt_watches") for p in body.get(k) or [] if isinstance(p, dict) and p.get("gap") is not None]:
-            gaps.update(presence.parse_gaps([f"{p.get('mac', '')}|{p['gap']}"]))
-        for k, lo, hi in (("away_minutes", 3, 240), ("touch_minutes", 1, 240)):
-            if k in body:
-                new[k] = max(lo, min(hi, int(body[k])))
-        if "phones" in body:
-            lines = []
-            for p in body["phones"] or []:
-                mac = presence.norm_mac(p.get("mac", "")) if isinstance(p, dict) else ""
-                if not mac:
-                    raise ValueError("Zły adres MAC telefonu (6 par znaków, np. a4:5e:60:12:34:56).")
-                name = re.sub(r"[|\"\n]", " ", str(p.get("name") or "Telefon")).strip()[:30] or "Telefon"
-                lines.append(f"{name}|{mac}")
-            new["phones"] = [f"{p['name']}|{p['mac']}" for p in presence.parse_phones(lines)]
-        if "devices" in body:
-            new["devices"] = [f"{d['id']}|{d['watts']:g}" for d in presence.parse_devices(
-                [f"{d.get('id')}|{d.get('watts', 20)}" for d in body["devices"] or [] if isinstance(d, dict)])]
-        if "schedule" in body:
-            rules = []
-            for r in body["schedule"] or []:
-                days = sorted({int(x) for x in (r.get("days") or []) if str(x).isdigit() and 1 <= int(x) <= 7})
-                name = re.sub(r"[|\"\n]", " ", str(r.get("name") or "")).strip()[:24]
-                line = ",".join(str(x) for x in days) + f" {r.get('start', '')}-{r.get('end', '')}" + (f"|{name}" if name else "")
-                parsed = presence.parse_schedule([line])
-                if not parsed:
-                    raise ValueError("Harmonogram: wybierz dni i dwie różne godziny (GG:MM).")
-                rules.append(presence.schedule_text(parsed[0]))
-            new["schedule"] = rules
-        kept = {p["mac"] for k in ("phones", "bt_phones", "bt_watches")
-                for p in presence.parse_phones(new.get(k, self.hub.cfg["presence"].get(k)))}
-        gaps = [f"{m}|{v}" for m, v in gaps.items() if m in kept]
-        if gaps != list(self.hub.cfg["presence"].get("greet_gap") or []):
-            new["greet_gap"] = gaps
-        self.hub.config.write("presence", new)
+        self.hub.config.write("presence", presence_form.check(body, self.hub.cfg["presence"]))
         if isinstance(body.get("greet"), dict):
             self.hub.greeting.save(body["greet"])
         scr = {k: v for k, v in (body.get("screen") or {}).items() if k in ("away_off", "arrive")}

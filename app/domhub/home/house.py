@@ -6,7 +6,7 @@ import logging
 import time
 from datetime import datetime
 
-from domhub.home import automations
+from domhub.home.rules import BANNER_MINUTES, minutes_text
 
 log = logging.getLogger("domhub.house")
 
@@ -81,7 +81,7 @@ class House:
         h = now.hour
         vals = {"godzina": f"{h}:{now.minute:02d}", "dzien": DAYS_FULL[now.weekday()], "data": f"{now.day}.{now.month:02d}",
                 "powitanie": "Dzień dobry!" if 4 <= h < 18 else "Dobry wieczór!",
-                "nieobecnosc": automations.minutes_text(self.away_minutes()), "temp": str(w.get("temp", "?")), "pogoda": str(w.get("desc") or "brak danych o pogodzie").lower(),
+                "nieobecnosc": minutes_text(self.away_minutes()), "temp": str(w.get("temp", "?")), "pogoda": str(w.get("desc") or "brak danych o pogodzie").lower(),
                 "deszcz": "" if rain is None else f"Szansa opadów {rain}%." if rain >= 50 else "Raczej bez deszczu.",
                 "pogoda_jutro": f"od {tm['min']} do {tm['max']} stopni, {(tm.get('desc') or '').lower()}".rstrip(", ") if tm else "bez prognozy",
                 "moc": str(round(self.hub.energy.brief()["power_w"])) if self.hub.energy else "?", "zakupy": f"{n} rzeczy" if n else "nic"}
@@ -104,7 +104,7 @@ class House:
                 elif self.hub.cfg["sound"].get("voice", True):
                     await self.hub.voice.say(a["text"])
         elif t == "banner":
-            mins = int(a.get("minutes", automations.BANNER_MINUTES))
+            mins = int(a.get("minutes", BANNER_MINUTES))
             self.hub.greeting.banner = {"title": a["title"], "text": a["text"], "ts": time.time(), "until": time.time() + mins * 60 if mins else self.hub.greeting._until()}
             if self.hub.screen.backlight.mode == "dim":
                 self.hub.screen.dim()                    # noc: zgaszony wygaszacz pokazuje powitanie

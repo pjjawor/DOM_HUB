@@ -24,7 +24,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from domhub.energy.collector import num, Reading
+from domhub.energy.sources import num, Reading
 from domhub.storage import PRIVATE, write_json
 
 log = logging.getLogger("domhub.lan")

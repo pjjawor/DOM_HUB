@@ -12,6 +12,7 @@ from domhub.devices.tuya import TuyaDevice  # noqa: E402
 from domhub.home.timers import Timers  # noqa: E402
 from domhub.assistant import intents  # noqa: E402
 from domhub.devices import sensors  # noqa: E402
+from domhub.home.rules import TEMPLATES, clean_condition, clean_rule, minutes_text  # noqa: E402
 from aiohttp import ClientSession  # noqa: E402
 
 N = 0
@@ -156,7 +157,7 @@ async def engine():
     rule([{"type": "arrive", "min_away": 0, "window": "Trening"}])
     ok(await a.event("arrive", minutes=5, window="Praca") == 0 and await a.event("arrive", minutes=5, window="trening") == 1, "okno z harmonogramu")
     # --- warunki
-    T = lambda c: a.test(A.clean_condition(c))  # noqa: E731
+    T = lambda c: a.test(clean_condition(c))  # noqa: E731
     ok(T({"type": "hours", "from": "22:00", "to": "06:00"}) and not T({"type": "hours", "from": "22:00", "to": "06:00", "not": True}), "godziny przez polnoc")
     ok(T({"type": "dark"}) and T({"type": "days", "days": [1]}) and T({"type": "presence", "is": "home"}), "ciemno, dzien, obecnosc")
     ok(T({"type": "device", "id": "bulbs", "is": "on"}) and T({"type": "device", "id": "room:pokój", "is": "on"}) and not T({"type": "device", "id": "nie-ma", "is": "off"}), "swiatla, pokoj")
@@ -195,11 +196,11 @@ async def engine():
             ok(False, bad)
         except ValueError as exc:
             ok(why in str(exc), (why, exc))
-    for t in A.TEMPLATES:                                       # wszystkie przyklady da sie zapisac po uzupelnieniu urzadzenia
+    for t in TEMPLATES:                                       # wszystkie przyklady da sie zapisac po uzupelnieniu urzadzenia
         raw = json.loads(json.dumps(t["rule"]).replace('"id": ""', '"id": "p1"'))
-        c = A.clean_rule(raw)
+        c = clean_rule(raw)
         ok(all(a.describe(x) for x in c["when"] + c["if"]) and all(a.describe_action(x) for x in c["do"]), t["id"])
-    ok([A.minutes_text(m) for m in (1, 22, 60, 135, 1500)] == ["1 minutę", "22 minuty", "1 godzinę", "2 godziny i 15 minut", "1 dzień i 1 godzinę"], [A.minutes_text(m) for m in (1, 22, 60, 135, 1500)])
+    ok([minutes_text(m) for m in (1, 22, 60, 135, 1500)] == ["1 minutę", "22 minuty", "1 godzinę", "2 godziny i 15 minut", "1 dzień i 1 godzinę"], [minutes_text(m) for m in (1, 22, 60, 135, 1500)])
     # --- zapis, pierwszy start, uszkodzony plik
     f = Path(tempfile.mkdtemp()) / "automations.json"
     b = A.Automations(h, f, clock=h.clock)

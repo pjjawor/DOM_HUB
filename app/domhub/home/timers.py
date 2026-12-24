@@ -8,7 +8,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from domhub.home import automations
+from domhub.home.rules import minutes_text
 from domhub.storage import write_json
 
 log = logging.getLogger("domhub.timers")
@@ -139,7 +139,7 @@ class Timers:
         """-> (za ile sekund, tekst po polsku)."""
         if "after" in when:
             m = round(when["after"] / 60)
-            return int(when["after"]), "za " + (automations.minutes_text(m) if when["after"] >= 60 else f"{when['after']} sekund")
+            return int(when["after"]), "za " + (minutes_text(m) if when["after"] >= 60 else f"{when['after']} sekund")
         now = now or datetime.now()
         h, mi = when["at"]
         at = now.replace(hour=h, minute=mi, second=0, microsecond=0)
@@ -156,4 +156,4 @@ class Timers:
 
     def after_on(self, ids: list[str], names: str, seconds: int) -> str:
         self.hub.timers.add(seconds, f"Wyłącz: {names}"[:60], {"type": "set", "ids": list(ids), "on": False})
-        return f"Dobrze, włączone na {automations.minutes_text(round(seconds / 60))}."
+        return f"Dobrze, włączone na {minutes_text(round(seconds / 60))}."

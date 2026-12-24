@@ -4,7 +4,7 @@ import asyncio, json, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 from domhub.energy import estimates  # noqa: E402
-from domhub.energy.collector import Store  # noqa: E402
+from domhub.energy.store import Store  # noqa: E402
 
 N = 0
 

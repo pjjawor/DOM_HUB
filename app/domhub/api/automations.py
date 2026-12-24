@@ -6,7 +6,7 @@ import logging
 from aiohttp import web
 
 from domhub.api.http import body_of, fail, HUB, reply
-from domhub.home import automations
+from domhub.home.rules import clean_action, clean_list, MAX_ACTIONS
 
 log = logging.getLogger("domhub.api")
 routes = web.RouteTableDef()
@@ -58,7 +58,7 @@ async def auto_try(request):
     hub = request.app[HUB]
     b = await body_of(request)
     try:
-        do = automations._list(b.get("do"), automations.clean_action, "Akcja", automations.MAX_ACTIONS)
+        do = clean_list(b.get("do"), clean_action, "Akcja", MAX_ACTIONS)
     except ValueError as exc:
         return fail(exc)
     do = [dict(a, seconds=min(a["seconds"], 2)) if a["type"] == "wait" else a for a in do]

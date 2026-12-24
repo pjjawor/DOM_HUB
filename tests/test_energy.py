@@ -3,7 +3,9 @@ import asyncio, json, math, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 from domhub.energy import collector as energy
-from domhub.energy.collector import Reading, Store, EnergyCollector, TuyaSource, ShellySource
+from domhub.energy.sources import Reading, ShellySource, TuyaSource  # noqa: E402
+from domhub.energy.store import Store  # noqa: E402
+from domhub.energy.settings import merged_config  # noqa: E402
 from aiohttp import web, ClientSession
 
 POLL, GAP, THR = 20, 60, 2.0
@@ -158,7 +160,7 @@ async def sheet_test():
     fs = FakeSheet()
     app = web.Application(); app.router.add_post("/exec", fs.exec_); app.router.add_get("/echo", fs.echo)
     runner = web.AppRunner(app); await runner.setup(); await web.TCPSite(runner, "127.0.0.1", 18090).start()
-    cfg = energy.merged_config({"db_file": str(d / "e.db"), "sheet_url": "http://127.0.0.1:18090/exec",
+    cfg = merged_config({"db_file": str(d / "e.db"), "sheet_url": "http://127.0.0.1:18090/exec",
                                 "sheet_secret": "tajne", "batch_rows": 50, "samples_keep_days": 1,
                                 "shelly": {"enabled": False}})
     col = EnergyCollector(cfg)

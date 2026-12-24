@@ -256,10 +256,9 @@ async def main():
             st2 = rot.status()
             ok(st2["using"] is None and st2["sensors"] == [], st2)
             ok(h.state()["rotation"]["sensor"] in (True, False), "stan obrotu w state")
-            # pliki panelu: wersja zmienia sie tez po zmianie panel2.js (pamiec przegladarki)
             async with cs.get(api + "/") as resp:
                 html = await resp.text()
-            ok('id="sbar"' in html and "panel2.js?v=" in html, "pasek stanu w panelu")
+            ok('id="sbar"' in html and "/js/status/bar.js" in html, "pasek stanu w panelu")
     finally:
         await runner.cleanup()
 

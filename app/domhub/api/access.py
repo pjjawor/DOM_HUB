@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 from aiohttp import web
 
@@ -13,12 +14,28 @@ log = logging.getLogger("domhub.api")
 routes = web.RouteTableDef()
 
 
+def web_files(kind: str) -> list[Path]:
+    return sorted((WEB_DIR / kind).rglob(f"*.{kind}"))
+
+
 @routes.get("/")
 async def index(_):
-    web_dir = WEB_DIR
-    ver = str(int(max((web_dir / f).stat().st_mtime for f in ("panel.js", "panel2.js", "panel3.js", "panel4.js", "panel.css", "panel3.css", "wake-worklet.js"))))
-    html = (web_dir / "index.html").read_text(encoding="utf-8").replace("__V__", ver)
+    """Strona panelu. Pliki JS i CSS maja wersje w adresie (/static/v<wersja>/...), a moduly JS sa wczytywane z gory naraz."""
+    scripts = web_files("js")
+    ver = str(int(max(f.stat().st_mtime for f in scripts + web_files("css"))))
+    preload = "\n".join(f'<link rel="modulepreload" href="/static/v{ver}/{f.relative_to(WEB_DIR).as_posix()}">'
+                        for f in scripts if not f.name.endswith("-worklet.js"))
+    html = (WEB_DIR / "index.html").read_text(encoding="utf-8").replace("__PRELOAD__", preload).replace("__V__", ver)
     return web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-store"})
+
+
+@routes.get(r"/static/v{ver:\d+}/{path:(js|css)/.+}")
+async def versioned_file(request):
+    """Plik panelu z wersja w adresie: przegladarka trzyma go na stale, nowa wersja panelu ma nowe adresy."""
+    path = (WEB_DIR / request.match_info["path"]).resolve()
+    if not (path.is_file() and path.is_relative_to(WEB_DIR.resolve())):
+        raise web.HTTPNotFound()
+    return web.FileResponse(path, headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
 @routes.get("/login")

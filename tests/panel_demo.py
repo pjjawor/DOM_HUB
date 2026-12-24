@@ -95,7 +95,6 @@ class FakeDevice:
 
 
 tinytuya.Device = FakeDevice
-from domhub.energy import collector as energy  # noqa: E402
 from domhub.api import make_app  # noqa: E402
 from domhub.config import load_config  # noqa: E402
 from domhub.hub import Hub  # noqa: E402
@@ -436,6 +435,24 @@ version_file = "{d / 'VERSION'}"
         await h.energy.db(h.energy.store.add_samples, ts, rows)
     await h.energy.summary()
     return h, runner, d
+
+
+# Test wola funkcje panelu po nazwie ("wake()", "S.page"): udostepniamy to, co eksportuja moduly z index.html.
+PANEL_NAMES = """document.addEventListener('DOMContentLoaded', async () => {
+  for (const l of document.querySelectorAll('link[rel=modulepreload]')) {
+    if (l.href.endsWith('/js/main.js')) continue;                    // start panelu robi sama strona
+    const mod = await import(l.href);
+    for (const k of Object.keys(mod)) Object.defineProperty(window, k, {get: () => mod[k], configurable: true});
+  }
+  window.__names = true;
+});"""
+
+
+async def open_panel(page, url):
+    """Strona panelu z nazwami z modulow dostepnymi dla testu."""
+    await page.add_init_script(PANEL_NAMES)
+    await page.goto(url)
+    await page.wait_for_function("window.__names === true")
 
 
 async def main():

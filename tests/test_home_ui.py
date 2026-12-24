@@ -1,4 +1,4 @@
-"""Nowe ekrany panelu (panel3.js) w prawdziwej przegladarce: automatyzacje, sceny, szukanie, czujniki, moduly, wlaczniki,
+"""Nowe ekrany panelu w prawdziwej przegladarce: automatyzacje, sceny, szukanie, czujniki, moduly, wlaczniki,
 motywy, gotowe strony, powitanie, polecenia dla ekranu, telefon. Bez Playwrighta albo Chrome test sie pomija (kod 0)."""
 import asyncio, os, shutil, sys, time
 from pathlib import Path
@@ -13,6 +13,8 @@ if not CHROME:
     print("POMINIETO: brak przegladarki Chrome/Chromium")
     sys.exit(0)
 import panel_demo  # noqa: E402
+from domhub.care import attention  # noqa: E402
+from domhub.energy import report  # noqa: E402
 
 N = 0
 LED = "bf_test_room_led"
@@ -54,7 +56,7 @@ async def main():
         pg = await b.new_page(viewport={"width": 1366, "height": 768}, has_touch=True)
         errs = []
         pg.on("pageerror", lambda e: errs.append(str(e)))
-        await pg.goto("http://127.0.0.1:18647/")
+        await panel_demo.open_panel(pg, "http://127.0.0.1:18647/")
         await pg.wait_for_selector(".mod[data-mid=d-clock] .clock")
         ev, txt = pg.evaluate, pg.inner_text
 
@@ -281,7 +283,7 @@ async def main():
         await pg.select_option("#lk-bg", "serca")
         await pg.select_option("#lk-sw", "neon")
         await pg.select_option("#lk-night", "oled")
-        await until(lambda: h.panel_cfg()["theme"].get("night") == "oled" if hasattr(h, "panel_cfg") else True, "zapis motywu")
+        await until(lambda: h.panel.load()["theme"].get("night") == "oled", "zapis motywu")
         ok(await ev("[document.body.dataset.theme, document.body.dataset.bg, document.body.dataset.sw]") == ["goth", "serca", "neon"], "motyw i tlo")
         await ev("(S.state.screen.night = true, homeState(S.state))")
         ok(await ev("document.body.dataset.theme") == "oled", "motyw nocny")
@@ -291,10 +293,10 @@ async def main():
         await ev("(() => { for (let i = 0; i < 10; i++) S.panel.pages.push({id: 'z' + i, title: 'Strona numer ' + i, modules: []}); renderPage(); goPage(14); })()")
         await pg.wait_for_timeout(600)
         ok(await ev("(() => { const a = document.querySelector('#pages .on').getBoundingClientRect(), b = $('pages').getBoundingClientRect(); return a.left >= b.left - 1 && a.right <= b.right + 1; })()"), "aktywna zakladka miesci sie w pasku")
-        # --- opieka nad domem (panel4.js): "Na teraz", pasek, wygaszacz, bateria, ostrzezenia, raport, kopia
+        # --- opieka nad domem: "Na teraz", pasek, wygaszacz, bateria, ostrzezenia, raport, kopia
         await ev("closeModal()")
         real_src = h.care.now_sources
-        it = panel_demo.hub.care.attention.item
+        it = attention.item
         fake = [it("power:lost", "bad", "🔋", "Brak prądu w domu", "Od 14:10. Bateria 71%.", "battery"),
                 it("long:tuya:x", "warn", "🔥", "PIEKARNIK działa od 2 h", "Pobiera ok. 1900 W.", "energy"),
                 it("report:x", "info", "📊", "Raport tygodniowy jest gotowy", "", "report")]
@@ -332,7 +334,7 @@ async def main():
         await pg.fill("#wa-t", "3064, 3021")
         await pg.click("#wa-ok")
         await until(lambda: h.cfg["alerts"]["teryt"] == "3064, 3021", "powiaty z panelu")
-        rep = panel_demo.hub.report
+        rep = report
         mon = rep.monday(time.time(), h.reports.tz, 1)
         b0, b1 = rep.bounds(mon, h.reports.tz)[0] - 8 * 86400, rep.bounds(mon, h.reports.tz)[7]
         rows = [(u, t, w, 3600) for u, w in (("a", 60), ("b", 90)) for t in range(b0 // 3600 * 3600, b1, 3600)]
@@ -356,7 +358,7 @@ async def main():
         h.care.now_sources = real_src
         # stary uklad: druga pogoda na stronie Centrum zamienia sie raz na "Na teraz"; zmieniony uklad zostaje bez zmian
         mig = await ev("""() => { const m = (x) => [{id: 'dom', modules: [{type: 'weather'}]}, {id: 'centrum', modules: [Object.assign({id: 'w', type: 'weather', x: 8, y: 0, w: 4, h: 2}, x)]}];
-            const a = {mig: 1, pages: m({})}, b = {mig: 1, pages: m({x: 0})}, c = {mig: 2, pages: m({})}; return [migratePanel3(a), a.pages[1].modules[0].type, a.mig, migratePanel3(b), b.pages[1].modules[0].type, migratePanel3(c), c.pages[1].modules[0].type]; }""")
+            const a = {mig: 1, pages: m({})}, b = {mig: 1, pages: m({x: 0})}, c = {mig: 2, pages: m({})}; return [migratePages(a), a.pages[1].modules[0].type, a.mig, migratePages(b), b.pages[1].modules[0].type, migratePages(c), c.pages[1].modules[0].type]; }""")
         ok(mig == [True, "alerts", 2, True, "weather", False, "weather"], mig)
         ok(not errs, errs)
 
@@ -365,7 +367,7 @@ async def main():
         ph = await c.new_page()
         ph.on("pageerror", lambda e: errs.append(str(e)))
         await ph.add_init_script("window.__said=[];Object.defineProperty(window,'speechSynthesis',{value:{speak(u){window.__said.push(u.text);setTimeout(()=>u.onend&&u.onend(),30)},cancel(){},getVoices(){return[{lang:'pl-PL',name:'P'}]}}});")
-        await ph.goto("http://127.0.0.1:18647/?view=simple")
+        await panel_demo.open_panel(ph, "http://127.0.0.1:18647/?view=simple")
         await ph.wait_for_selector("#mb-dyn .p3-scenes")
         ok("Okno sypialni" in await ph.inner_text("#mb-dyn3") and "Zakupy" in await ph.inner_text("#mb-dyn3"), "telefon: czujniki i lista")
         await ph.click("#mb-dyn3 [data-a=todo-add] >> nth=0")

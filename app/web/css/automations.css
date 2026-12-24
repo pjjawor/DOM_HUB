@@ -1,0 +1,31 @@
+/* Automatyzacje i sceny. */
+/* --- automatyzacje ---------------------------------------------------------------------------------- */
+.sheet-foot { align-items: center; } .sheet-foot .grow { flex: 1; }
+.info-box + .au-list, .info-box + .info-box { margin-top: 12px; }
+.au-list { display: flex; flex-direction: column; gap: 10px; }
+.au { display: flex; align-items: center; gap: 12px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 10px 14px 10px 10px; }
+.au-m { flex: 1; min-width: 0; border: 0; background: none; color: var(--text); text-align: left; display: flex; gap: 12px; padding: 0; align-items: flex-start; }
+.au .e { flex: none; width: 46px; height: 46px; border-radius: 13px; display: grid; place-items: center; font-size: 24px; background: var(--bg2); }
+.au-t { min-width: 0; flex: 1; } .au-t > b { font-size: 17px; } .au-t p { margin: 3px 0 0; color: var(--muted); font-size: 14px; line-height: 1.4; } .au-t p i { font-style: normal; color: var(--dim); font-weight: 700; margin-right: 4px; }
+.au-t small { color: var(--dim); font-size: 12.5px; } .au-t .yes { color: var(--teal); } .au-t .no { color: var(--muted); }
+.au-b { flex: none; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+.need { font-style: normal; color: var(--amber); font-size: 12px; white-space: nowrap; }
+.ed-sec { margin-top: 16px; border-left: 4px solid var(--line); padding-left: 14px; } .ed-when { border-color: var(--amber); } .ed-if { border-color: var(--blue); } .ed-do { border-color: var(--teal); }
+.ed-sec h4 { margin: 0 0 8px; font-size: 18px; } .ed-sec h4 small { color: var(--dim); font-weight: 500; font-size: 13.5px; margin-left: 10px; }
+.ed-card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; margin-bottom: 8px; }
+.ed-h { display: flex; align-items: center; gap: 10px; } .ed-h .e { font-size: 20px; } .ed-h b { flex: 1; font-size: 16px; } .ed-h + .form { margin-top: 10px; } .ed-card .info-box { margin: 8px 0 0; }
+.ed-not { color: var(--muted); font-size: 13.5px; display: inline-flex; align-items: center; gap: 6px; } .ed-not input { width: 22px; height: 22px; accent-color: var(--amber); }
+.ed-types { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; } .ed-types button { border: 1px solid var(--line); background: var(--card2); color: var(--text); border-radius: 12px; min-height: 50px; padding: 6px 12px; font-size: 14.5px; font-weight: 600; text-align: left; display: flex; align-items: center; gap: 10px; }
+.ed-types span { font-size: 20px; }
+.ed-name { display: flex; gap: 10px; } .ed-ic { flex: none; width: 52px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-size: 24px; }
+.ed-icons { display: flex; flex-wrap: wrap; gap: 6px; } .ed-icons button { width: 46px; height: 46px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-size: 22px; }
+.ed-vars { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; color: var(--dim); font-size: 13px; align-items: center; } .ed-vars button { border: 1px solid var(--line); border-radius: 999px; background: var(--bg2); color: var(--muted); font-size: 13px; padding: 6px 10px; }
+.ed-cmp { display: flex; gap: 10px; } .ed-cmp select { width: 130px !important; flex: none; }
+.form input[type=date] { width: 100%; background: var(--card); border: 1px solid var(--line); border-radius: 12px; color: var(--text); font: inherit; font-size: 16px; padding: 11px 12px; }
+.pr-rule > input[type=text] { width: 100%; margin: 8px 0; background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; color: var(--text); font: inherit; font-size: 15px; padding: 9px 12px; }
+#sn-body .inp-row, .sheet-body .inp-row { margin-bottom: 8px; } .sn-more summary { padding: 12px 4px; color: var(--muted); font-weight: 600; }
+.sen { margin-bottom: 12px; } .sen .p3-sens { background: var(--card); border: 1px solid var(--line); border-radius: 14px 14px 0 0; }
+.sen-f { display: flex; gap: 8px; align-items: center; background: var(--card); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 14px 14px; padding: 8px 10px; }
+.sen-f input { flex: 1; min-width: 0; background: var(--bg2); border: 1px solid var(--line); border-radius: 10px; color: var(--text); font: inherit; font-size: 15px; padding: 8px 10px; }
+
+.pr-gap { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; } .pr-gap select { width: auto; min-height: 40px; padding: 6px 10px; font: inherit; font-weight: 600; color: var(--text); background: var(--card-2, var(--card)); border: 1px solid var(--line); border-radius: 10px; }

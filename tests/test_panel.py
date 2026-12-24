@@ -1,8 +1,10 @@
 """Testy nowego panelu po stronie uslugi: kolory zarowki (Tuya v2), uklad panelu, minutniki,
 ustawienia ekranu w config.toml, podsumowanie energii i API przez HTTP (na udawanym sprzecie)."""
 import asyncio
-import json, sys, tempfile, time
+import json, re, sys, tempfile, time
 from pathlib import Path
+
+from yarl import URL
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import panel_demo  # noqa: E402  (podmienia tinytuya i speech, zanim zaladuje hub)
@@ -89,9 +91,18 @@ async def main():
 
         async with cs.get(api + "/") as r:
             html = await r.text()
-        ok("panel.js?v=" in html and "__V__" not in html, "index z wersja plikow")
-        async with cs.get(api + "/static/panel.js") as r:
-            ok(r.status == 200, "statyczny panel.js")
+        ok(re.search(r'<script type="module" src="/static/v\d+/js/main\.js">', html) and "__" not in html, "index z wersja plikow")
+        links = re.findall(r'(?:src|href)="(/static/v\d+/[^"]+)"', html)
+        ok(len(links) > 80 and not any("worklet" in x for x in links), "moduly JS i CSS wczytywane z gory")
+        bad = []
+        for x in links:
+            async with cs.get(api + x) as r:
+                if r.status != 200 or "immutable" not in r.headers["Cache-Control"] or ("css" if x.endswith(".css") else "javascript") not in r.content_type:
+                    bad.append(x)
+        ok(not bad, bad)
+        for x in ("/static/v1/js/nie_ma.js", "/static/v1/js/..%2f..%2fhub.py", "/static/v1/js/%2e%2e/%2e%2e/hub.py"):
+            async with cs.get(URL(api + x, encoded=True)) as r:
+                ok(r.status == 404, f"bez wychodzenia z katalogu: {x}")
         st, pnl = await call("GET", "/api/panel")
         ok([x["title"] for x in pnl["pages"]] == ["Dom", "Centrum", "Prąd", "Narzędzia"], "domyslny panel")
         pnl["pages"][0]["title"] = "Mój dom"

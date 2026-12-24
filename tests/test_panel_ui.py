@@ -76,12 +76,12 @@ async def main():
 
         async def settings_menu():
             """⚙ od nowa: po "Zastosuj" ekran ustawien wraca do listy (Wstecz), wiec najpierw zamykamy okno."""
-            await pg.evaluate("if (typeof closeModal === 'function' && !document.getElementById('modal').hidden) closeModal()")
+            await pg.evaluate("if (!document.getElementById('modal').hidden) closeModal()")
             await pg.click("#btn-settings")
         errs = []
         pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
         pg.on("pageerror", lambda e: errs.append(str(e)))
-        await pg.goto(url)
+        await panel_demo.open_panel(pg, url)
         await pg.wait_for_selector(".mod .dev-tile")
         ok(await pg.locator("#pages button").count() == 4, "4 strony (Dom, Centrum, Prad, Narzedzia)")
         ok(await pg.locator(".mod").count() == 10, "10 modulow na stronie Dom")
@@ -607,7 +607,7 @@ async def main():
         ok(await pg.is_checked("[data-wake='hej panelu']"), "wlasne slowo widoczne po zapisie")
         await pg.click("[data-close]")
 
-        # ---- dodatki (panel2.js) ----
+        # ---- dodatki ----
         # stary przycisk "Zgaś światła" (z ukladu sprzed tej wersji) staje sie przelacznikiem
         mig = await pg.evaluate("""() => { const p = {pages: [{modules: [{type: 'button', config: {action: 'lights_off', label: 'Zgaś światła', target: 'bulbs'}},
           {type: 'button', config: {action: 'lights_off', label: 'Moje'}}]}]}; const ch = migratePanel(p); return [ch, p.pages[0].modules.map((m) => m.config.action)]; }""")
@@ -643,7 +643,7 @@ async def main():
             {"id": "q10", "type": "value", "x": 6, "y": 6, "w": 3, "h": 2, "config": {"source": "cost_month"}},
             {"id": "q11", "type": "button", "x": 9, "y": 7, "w": 3, "h": 1, "config": {"action": "lights_toggle"}}]})
         h.panel.save(panel)
-        await pg.reload(); await pg.wait_for_selector(".mod")
+        await pg.reload(); await pg.wait_for_function("window.__names === true"); await pg.wait_for_selector(".mod")
         await pg.click(".pages button:last-child")
         await pg.wait_for_timeout(1300)
         txt = await pg.inner_text("#grid")
@@ -909,7 +909,7 @@ async def main():
         h.phones.detector = fake_phone_wake
         sent = []
         ph.on("request", lambda rq: sent.append((rq.url, rq.post_data)) if "/api/command" in rq.url or "/api/tts" in rq.url else None)
-        await ph.goto(f"http://127.0.0.1:18620/?view=simple")
+        await panel_demo.open_panel(ph, "http://127.0.0.1:18620/?view=simple")
         await ph.wait_for_selector(".mb-card")
         ok(await ph.evaluate("document.documentElement.scrollWidth") <= 392, "bez przewijania w bok")
         ok(await ph.locator("#grid").is_hidden() and await ph.locator(".mb-dev").count() >= 3, "widok prosty zamiast siatki")
@@ -1166,7 +1166,7 @@ async def main():
         ok(man["shortcuts"][0]["url"] == "/?view=simple&ask=1", "skrot w manifescie")
         n_sr = await ph.evaluate("window.__sr.length")
         await ph.evaluate("window.__srScript = [{r: [['która godzina', true]]}]")
-        await ph.goto("http://127.0.0.1:18620/?view=simple&ask=1")
+        await panel_demo.open_panel(ph, "http://127.0.0.1:18620/?view=simple&ask=1")
         await ph.wait_for_function("window.__sr.length >= 1", timeout=8000)
         await ph.wait_for_function("document.querySelector('#mb-reply').innerText.includes('Jest')", timeout=8000)
         ok("ask=1" not in ph.url, "skrot: od razu slucha, adres wyczyszczony")

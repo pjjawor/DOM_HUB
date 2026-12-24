@@ -1,0 +1,33 @@
+/* Kolory, czcionka i podstawowe elementy. */
+:root {
+  --bg: #0b0e13;
+  --bg2: #10151c;
+  --card: #161c25;
+  --card2: #1c2430;
+  --line: #263041;
+  --text: #eef2f7;
+  --muted: #8a97ab;
+  --dim: #5d6a7e;
+  --amber: #ffb547;
+  --amber-ink: #2b1c03;
+  --teal: #34d3a6;
+  --blue: #6aa8ff;
+  --red: #ff6b6b;
+  --violet: #b58cff;
+  --r: 18px;
+  --gap: 10px;
+  --cols: 12;
+  --rows: 8;
+  --font: Inter, "Noto Sans", "DejaVu Sans", system-ui, sans-serif;
+  font-family: var(--font);
+  font-feature-settings: "tnum" 1, "cv11" 1;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+body { font-family: var(--font); }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden;
+  user-select: none; -webkit-user-select: none; }
+body { display: flex; flex-direction: column;
+  background: radial-gradient(1200px 600px at 15% -10%, #18233a 0%, transparent 60%), var(--bg); }
+button { font: inherit; color: inherit; }
+svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round; }

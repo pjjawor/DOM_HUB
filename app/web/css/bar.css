@@ -1,0 +1,36 @@
+/* Gorny pasek, zakladki stron i pasek edycji. */
+/* --- gorny pasek ---------------------------------------------------------- */
+.bar { height: 52px; flex: none; display: flex; align-items: center; justify-content: space-between;
+  padding: 0 14px 0 10px; }
+.pages { display: flex; gap: 4px; overflow: hidden; }
+.pages button { border: 0; background: transparent; color: var(--muted); font-size: 17px; font-weight: 600;
+  padding: 9px 16px; border-radius: 999px; letter-spacing: .01em; }
+.pages button.on { background: var(--card2); color: var(--text); }
+.bar-right { display: flex; align-items: center; gap: 8px; }
+.bar-clock { font-size: 17px; font-weight: 600; color: var(--muted); min-width: 52px; text-align: right; }
+.conn { width: 9px; height: 9px; border-radius: 50%; background: var(--red); box-shadow: 0 0 0 3px #ff6b6b22; }
+.conn.ok { background: var(--teal); box-shadow: 0 0 0 3px #34d3a622; }
+.icon-btn { width: 44px; height: 44px; border-radius: 14px; border: 0; background: transparent; color: var(--muted);
+  display: grid; place-items: center; font-size: 18px; }
+.icon-btn:active { background: var(--card2); }
+body.editing #btn-edit { background: var(--amber); color: var(--amber-ink); }
+
+/* --- pasek edycji --------------------------------------------------------- */
+.editbar { display: none; gap: 8px; align-items: center; padding: 0 14px 8px; flex: none; }
+body.editing .editbar { display: flex; }
+.editbar .grow { flex: 1; }
+.edit-hint { color: var(--dim); font-size: 13px; }
+.btn { border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 12px;
+  padding: 10px 14px; font-size: 15px; font-weight: 600; white-space: nowrap; }
+.btn:active { transform: scale(.97); }
+.btn.primary { background: var(--amber); border-color: var(--amber); color: var(--amber-ink); }
+.btn.danger { color: var(--red); }
+.btn.small { padding: 7px 11px; font-size: 14px; border-radius: 10px; }
+.btn.on { background: var(--amber); color: var(--amber-ink); border-color: var(--amber); }
+
+/* --- zakladki: przewijane palcem, gdy jest ich duzo ---------------------------------------------- */
+.pages { overflow-x: auto; scrollbar-width: none; flex: 1; min-width: 0; margin-right: 8px; scroll-behavior: smooth; }
+.pages::-webkit-scrollbar { display: none; }
+.pages button { flex: none; white-space: nowrap; }
+.bar-right { flex: none; }
+.osk { position: sticky; bottom: -12px; background: var(--bg2); padding: 8px 0; z-index: 4; }

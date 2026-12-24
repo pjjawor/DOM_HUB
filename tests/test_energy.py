@@ -2,7 +2,7 @@
 import asyncio, json, math, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
-from domhub.energy import collector as energy
+from domhub.energy.collector import EnergyCollector  # noqa: E402
 from domhub.energy.sources import Reading, ShellySource, TuyaSource  # noqa: E402
 from domhub.energy.store import Store  # noqa: E402
 from domhub.energy.settings import merged_config  # noqa: E402

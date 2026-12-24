@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 from domhub.devices.light import clean_light
+from domhub.storage import write_json
 
 WEB_DIR = Path(__file__).resolve().parents[2] / "web"
 PANEL_LIMITS = {"cols": 12, "rows": 8, "pages": 16, "modules": 160}
@@ -65,7 +66,7 @@ def validate_panel(data) -> dict:
                           "title": str(p.get("title") or "Strona")[:30], "modules": mods})
     theme = data.get("theme") if isinstance(data.get("theme"), dict) else {}
     out = {"version": 1, "pages": out_pages, "theme": theme, "presets": clean_presets(data.get("presets"))}
-    if data.get("mig"):                   # ktore jednorazowe dodatki do ukladu juz zrobiono (migratePanel w panel3.js)
+    if data.get("mig"):                   # ktore jednorazowe dodatki do ukladu juz zrobiono (js/panel/templates.js)
         out["mig"] = max(0, min(99, int(data["mig"])))
     if len(json.dumps(out)) > 400_000:
         raise ValueError("uklad za duzy")
@@ -88,8 +89,5 @@ class PanelStore:
 
     def save(self, data) -> dict:
         panel = validate_panel(data)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(panel, ensure_ascii=False, indent=1), encoding="utf-8")
-        tmp.replace(self.path)
+        write_json(self.path, panel, indent=1)
         return panel

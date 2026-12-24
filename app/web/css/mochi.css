@@ -1,0 +1,52 @@
+/* Mochi. */
+/* --- Mochi ----------------------------------------------------------------- */
+/* W spoczynku stoi (mruga co 20 s, mochiBlink), rusza sie tylko, gdy slucha, mysli, mowi albo sie cieszy: ciagla animacja
+   brala na Chromebooku ok. 40% rdzenia (strona Dom: 53% z ruchem, 11% bez; 2026-12-22). */
+.mochi-wrap { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 0; }
+.mochi { width: 100%; height: 100%; max-height: 100%; min-height: 0; flex: 1; }
+.mochi-img { max-width: 100%; max-height: 100%; object-fit: contain; flex: 1; min-height: 0; }
+.mochi-say { font-size: 14px; color: var(--muted); text-align: center; margin-top: 4px; min-height: 18px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.mochi .body { transform-origin: 100px 160px; }
+.mochi .eye { transform-box: fill-box; transform-origin: center; }
+.mochi[data-s=listening] .body, .mochi[data-s=thinking] .body, .mochi[data-s=speaking] .body { animation: bob 3.2s ease-in-out infinite; }
+.mochi[data-s=listening] .eye, .mochi[data-s=thinking] .eye, .mochi[data-s=speaking] .eye { animation: blink 4.6s infinite; }
+.mochi.blinks .eye { animation: blinks .3s 1; }
+.mochi .mouth-o { opacity: 0; }
+.mochi .zz, .mochi .dots, .mochi .waves { opacity: 0; }
+.mochi[data-s=listening] .waves { opacity: 1; animation: pulseW 1.2s infinite; }
+.mochi[data-s=listening] .body { animation-duration: 1.4s; }
+.mochi[data-s=thinking] .dots { opacity: 1; }
+.mochi[data-s=thinking] .dots circle { animation: dot 1.2s infinite; }
+.mochi[data-s=thinking] .dots circle:nth-child(2) { animation-delay: .2s; }
+.mochi[data-s=thinking] .dots circle:nth-child(3) { animation-delay: .4s; }
+.mochi[data-s=thinking] .pupil { transform: translate(3px, -3px); }
+.mochi[data-s=speaking] .mouth { opacity: 0; }
+.mochi[data-s=speaking] .mouth-o { opacity: 1; animation: talk .32s infinite alternate; transform-box: fill-box; transform-origin: center; }
+.mochi[data-s=sleep] .eye { animation: none; transform: scaleY(.12); }
+.mochi[data-s=sleep] .zz { opacity: .85; }
+.mochi[data-s=happy] .body { animation: hop .5s ease-out 2; }
+.mochi[data-s=happy] .eye { animation: none; transform: scaleY(.55); }
+.mochi[data-s=happy] .blush { opacity: 1; }
+.mochi .blush { opacity: .6; transition: opacity .3s; }
+@keyframes bob { 0%, 100% { transform: translateY(0) scale(1, 1); } 50% { transform: translateY(-4px) scale(1.02, .98); } }
+@keyframes hop { 0% { transform: translateY(0); } 40% { transform: translateY(-22px) scale(.95, 1.06); } 100% { transform: translateY(0); } }
+@keyframes blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.1); } }
+@keyframes talk { from { transform: scaleY(.45); } to { transform: scaleY(1.05); } }
+@keyframes dot { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+@keyframes blinks { 50% { transform: scaleY(.1); } }
+@keyframes pulseW { 0% { opacity: .9; } 100% { opacity: .2; } }
+
+/* Mochi pixel art */
+.mochi.px .body { transform-origin: 8px 13px; }
+.mochi.px[data-s=listening] .body, .mochi.px[data-s=thinking] .body, .mochi.px[data-s=speaking] .body { animation: bobpx 1.6s steps(2) infinite; }
+@keyframes bobpx { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-.5px); } }
+.mochi.px.blinks .eye-px { opacity: 0; }
+@keyframes blinkpx { 0%, 94% { opacity: 1; } 95%, 100% { opacity: 0; } }
+.mochi.px[data-s=sleep] .eye-px { opacity: .15; animation: none; }
+.mochi.px[data-s=happy] .body { animation: hoppx .5s steps(3) 2; }
+@keyframes hoppx { 50% { transform: translateY(-2px); } }
+.mochi.px[data-s=speaking] .mouth { animation: blinkpx .4s steps(1) infinite; }
+
+.mochi.px, .mochi.px * { stroke: none; }
+.form input[type=range] { background: var(--card2); }

@@ -1,0 +1,39 @@
+/* Style wlacznikow. */
+/* --- wlaczniki ------------------------------------------------------------------------------------- */
+.swk-one { flex: 1; display: grid; min-height: 0; }
+.swk-grid { flex: 1; min-height: 0; display: grid; gap: 8px; grid-template-columns: repeat(var(--k, 2), minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); max-height: calc(var(--kr, 1) * 190px); }
+.swk { --on: var(--amber); --onink: var(--amber-ink); border: 0; border-radius: 14px; background: var(--bg2); color: var(--text); padding: 8px 10px; min-width: 0; min-height: 0;
+  display: flex; align-items: center; gap: 10px; text-align: left; overflow: hidden; }
+.swk.plug { --on: var(--teal); --onink: #03261c; }
+.swk:active { transform: scale(.97); }
+.swk-l { min-width: 0; flex: 1; }
+.swk-l b { display: block; font-size: 15px; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.swk-l small { display: block; color: var(--muted); font-size: 12.5px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.swk-art { flex: none; display: grid; place-items: center; }
+.swk-wall, .swk-power, .swk-lever { flex-direction: column; justify-content: center; text-align: center; gap: 7px; }
+.swk-wall .swk-l, .swk-power .swk-l, .swk-lever .swk-l { flex: none; width: 100%; }
+/* klawisz scienny: ramka i klawisz, ktory przechyla sie w gore albo w dol */
+.swk-wall .swk-art { flex: 1 1 0; min-height: 34px; max-height: 118px; aspect-ratio: 1 / 1.12; border-radius: 12px; padding: 6px; background: linear-gradient(160deg, #fbfbf8, #dcdcd6); box-shadow: 0 2px 6px #0005; }
+.swk-wall .swk-art i { width: 100%; height: 100%; border-radius: 8px; position: relative; background: linear-gradient(180deg, #d2d2cb 0, #f4f4f0 55%, #fff); box-shadow: inset 0 3px 4px #0002; }
+.swk-wall.on .swk-art i { background: linear-gradient(180deg, #fff, #f2f2ee 45%, #cfcfc8); box-shadow: inset 0 -3px 4px #0002; }
+.swk-wall .swk-art i::after { content: ""; position: absolute; left: 50%; top: 16%; width: 26%; height: 5px; margin-left: -13%; border-radius: 9px; background: #b9b9b2; }
+.swk-wall.on .swk-art i::after { background: var(--on); box-shadow: 0 0 8px var(--on); }
+.swk-power .swk-art { flex: 1 1 0; min-height: 36px; max-height: 104px; aspect-ratio: 1; border-radius: 50%; color: var(--muted); border: 3px solid var(--line); background: var(--card2); }
+.swk-power .swk-art svg { width: 46%; height: 46%; stroke-width: 2.2; }
+.swk-power.on .swk-art { color: var(--on); border-color: var(--on); box-shadow: 0 0 20px color-mix(in srgb, var(--on) 45%, transparent), inset 0 0 14px color-mix(in srgb, var(--on) 25%, transparent); }
+.swk-pill { border-radius: 999px; padding: 6px 14px 6px 6px; }
+.swk-pill .swk-art { width: 78px; height: 40px; border-radius: 999px; background: var(--line); justify-items: start; padding: 0 4px; }
+.swk-pill .swk-art i { font-style: normal; font-size: 11px; font-weight: 800; width: 38px; height: 32px; border-radius: 999px; background: #cfd6e2; color: #28313f; display: grid; place-items: center; transition: transform .18s; }
+.swk-pill.on .swk-art { background: var(--on); } .swk-pill.on .swk-art i { transform: translateX(32px); background: #fff; }
+.swk-lever .swk-art { flex: 1 1 0; min-height: 40px; max-height: 120px; width: 46px; border-radius: 12px; background: linear-gradient(90deg, #0004, transparent 40%, #0003), var(--line); position: relative; }
+.swk-lever .swk-art i { position: absolute; left: 7px; right: 7px; height: 46%; bottom: 6px; border-radius: 8px; background: linear-gradient(180deg, #e9edf3, #98a3b3); box-shadow: 0 3px 5px #0006; }
+.swk-lever.on .swk-art { background: linear-gradient(90deg, #0004, transparent 40%, #0003), var(--on); } .swk-lever.on .swk-art i { bottom: auto; top: 6px; }
+.swk-neon { background: transparent; border: 2px solid var(--line); }
+.swk-neon .swk-art { color: var(--dim); }
+.swk-neon.on { border-color: var(--on); box-shadow: 0 0 14px color-mix(in srgb, var(--on) 50%, transparent), inset 0 0 12px color-mix(in srgb, var(--on) 22%, transparent); }
+.swk-neon.on b, .swk-neon.on .swk-art { color: var(--on); text-shadow: 0 0 10px color-mix(in srgb, var(--on) 70%, transparent); }
+.swk-tile.on { background: var(--on); color: var(--onink); } .swk-tile.on small { color: inherit; opacity: .8; }
+.swk-tile .swk-art { color: var(--muted); } .swk-tile.on .swk-art { color: inherit; }
+.swk-led { background: linear-gradient(180deg, var(--card2), var(--bg2)); border: 1px solid var(--line); box-shadow: 0 2px 0 var(--line); }
+.swk-led .swk-art i { width: 13px; height: 13px; border-radius: 50%; background: var(--dim); } .swk-led.on .swk-art i { background: var(--on); box-shadow: 0 0 10px var(--on); }
+.swk-led.on { transform: translateY(1px); box-shadow: none; }

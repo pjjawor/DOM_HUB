@@ -80,7 +80,7 @@ async def main():
         async with s.get(R + "/login") as r:
             ok(r.status == 200 and "Zaloguj" in await r.text() and r.headers.get("X-Frame-Options") == "DENY"
                and "frame-ancestors 'none'" in r.headers.get("Content-Security-Policy", ""), "strona logowania i naglowki")
-        async with s.get(R + "/static/panel.css") as r:
+        async with s.get(R + "/static/css/base.css") as r:
             ok(r.status == 200, "pliki statyczne publiczne")
         for _ in range(3):
             async with s.post(R + "/api/login", json={"password": "zle-haslo-zle-haslo"}, headers=O) as r:

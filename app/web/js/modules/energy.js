@@ -2,7 +2,7 @@
 import {api} from '../core/api.js';
 import {esc} from '../core/dom.js';
 import {F, RANGES} from '../core/fields.js';
-import {fmt, kwhPl, zl, zlPl} from '../core/format.js';
+import {fmt, hmOf, kwhPl, zl, zlPl} from '../core/format.js';
 import {S} from '../core/state.js';
 import {toast} from '../core/toast.js';
 import {source, sourceOptions, sumDev, valueHtml} from '../home/sources.js';
@@ -10,7 +10,7 @@ import {drawChart} from './chart.js';
 
 export function estRowHtml(x) {
   const run = x.type === 'use' && x.until;
-  const st = x.type === 'use' ? (run ? 'pracuje do ' + new Date(x.until * 1000).toLocaleTimeString('pl-PL', {hour: '2-digit', minute: '2-digit'}) + ' · ≈ ' + fmt(x.power_w) + ' W' : 'wyłączone')
+  const st = x.type === 'use' ? (run ? 'pracuje do ' + hmOf(x.until) + ' · ≈ ' + fmt(x.power_w) + ' W' : 'wyłączone')
     : '≈ ' + fmt(x.power_w, x.power_w < 10 ? 1 : 0) + ' W średnio';
   return '<div class="est-item' + (run ? ' on' : '') + '"><span class="mb-name">' + esc(x.name) + '<small>' + esc(st) + '</small></span>' +
     (x.type === 'use' ? '<button class="btn small' + (run ? ' danger' : ' primary') + '" data-a="est-run" data-id="' + esc(x.id) + '" data-op="' + (run ? 'stop' : 'start') + '">' +
@@ -21,7 +21,7 @@ export async function estRun(id, op) {
   const r = await api('/api/estimates/run', {id, op});
   if (!r.ok) return toast(r.error || 'Nie udało się', 'err');
   const it = (r.manual || []).find((x) => x.id === id);
-  toast(op === 'start' ? '▶ ' + (it ? it.name : '') + ': liczę zużycie do ' + new Date(r.item.until * 1000).toLocaleTimeString('pl-PL', {hour: '2-digit', minute: '2-digit'}) : '■ Zatrzymano');
+  toast(op === 'start' ? '▶ ' + (it ? it.name : '') + ': liczę zużycie do ' + hmOf(r.item.until) : '■ Zatrzymano');
 }
 
 function gaugeSvg(v, min, max, warn, txt, unit) {
@@ -121,7 +121,7 @@ export const energyModules = {
     def: {title: 'Koszt prądu', forecast: true, prev: true, devices: true},
     render: (m, c) => {
       const k = (S.state && S.state.costs) || {};
-      const head = '<h3>' + esc(m.config.title || 'Koszt prądu') + '<span class="r">' + (k.at ? 'arkusz · ' + new Date(k.at * 1000).toLocaleTimeString('pl-PL', {hour: '2-digit', minute: '2-digit'}) : '') +
+      const head = '<h3>' + esc(m.config.title || 'Koszt prądu') + '<span class="r">' + (k.at ? 'arkusz · ' + hmOf(k.at) : '') +
         ' <button class="mini" data-a="cost-refresh" aria-label="Odśwież">↻</button></span></h3>';
       if (!k.set) return head + '<div class="empty">Arkusz Google nie jest połączony<br><small>hubctl sheet-setup</small></div>';
       if (!k.today) return head + '<div class="empty">' + (k.error ? 'Błąd arkusza: ' + esc(k.error) : 'Pytam arkusz…') + '</div>';

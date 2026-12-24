@@ -2,7 +2,23 @@
 
 Ten plik jest dziennikiem projektu: co działa, co jest zrobione, co czeka na Piotra i co dalej. Aktualizowany przy każdej większej zmianie (zasada w `CLAUDE.md`). Szczegóły techniczne („jak to jest zbudowane”) są w `CLAUDE.md`, a pełna historia zmian w historii commitów na GitHubie.
 
-## Stan na 2026-12-23
+## Stan na 2026-12-24
+
+**Etap:** porządek w kodzie. Działanie i wygląd bez zmian, zmienił się podział na pliki.
+
+**Zrobione 2026-12-24:**
+
+- **Usługa:** `hub.py` (187 kB, jedna klasa z większością zachowań) rozdzielony na pakiet `app/domhub`: po jednym katalogu na temat, `Hub` tylko składa części. Adresy API w osobnych plikach. Kolektor prądu, reguły automatyzacji i „Na teraz” podzielone na dane, zapis i silnik.
+- **Panel:** cztery pliki `panel*.js`, z których późniejsze podmieniały funkcje wcześniejszych, zastąpione modułami ES według tematów (`app/web/js`). Dwa arkusze stylów zastąpione 17 plikami tematycznymi (`app/web/css`). Usunięty martwy kod i powtórzenia (zapis plików, formatowanie godzin).
+- **Wczytywanie:** pliki panelu mają wersję w adresie, więc przeglądarka trzyma je na stałe, a po aktualizacji pobiera nowe.
+
+**Testy:** wszystkie zestawy z `CLAUDE.md`, które działają na Windows, oraz oba testy w Chrome. Stan z API na udawanym sprzęcie jak przed zmianą. Stary i nowy CSS porównane element po elemencie na 312 ekranach i po 240 kliknięciach: bez różnic (jedna znaleziona i poprawiona). Testy tylko dla Linuksa (kiosk, aktualizacja) sprawdza GitHub.
+
+**Cena podziału:** pierwsze wczytanie panelu na komputerze spowolnionym 4 razy trwa 1,5 s zamiast 1,25 s, kolejne 0,6 s zamiast 0,5 s.
+
+**Nieprzetestowane na prawdziwym sprzęcie:** nowa wersja na Chromebooku i na telefonie (instaluje się sama o 3:30 po zielonych testach na GitHubie). Punkty z 2026-12-23 niżej są aktualne.
+
+## Poprzedni stan (2026-12-23)
 
 **Etap:** „opieka nad domem”: ochrona baterii Chromebooka i wykrywanie braku prądu, kopia ustawień, moduł „Na teraz”, ostrzeżenia pogodowe IMGW, raport tygodniowy.
 

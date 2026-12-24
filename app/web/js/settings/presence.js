@@ -5,7 +5,7 @@ import {GREET_TIMES} from '../automations/spec.js';
 import {api} from '../core/api.js';
 import {closeModal, nav, showModal} from '../core/dialog.js';
 import {$, clone, esc} from '../core/dom.js';
-import {DAYS_PL} from '../core/format.js';
+import {DAYS_PL, hmOf} from '../core/format.js';
 import {oskBind, oskHtml} from '../core/keyboard.js';
 import {isKiosk, S} from '../core/state.js';
 import {bindSteppers, numStepHtml, timeStepHtml} from '../core/steppers.js';
@@ -21,7 +21,7 @@ export function presenceLine() {
 
 function presenceStatusHtml(st) {
   if (!st.configured) return '<div class="info-box">Wykrywanie jest wyłączone albo nie ma telefonu ani harmonogramu — ekran działa jak dotąd (wygaszacz, potem wyłączenie po czasie z „Ekran i wygaszacz”).</div>';
-  const since = st.since ? new Date(st.since * 1000).toLocaleTimeString('pl-PL', {hour: '2-digit', minute: '2-digit'}) : '';
+  const since = st.since ? hmOf(st.since) : '';
   const why = (st.home ? st.reasons : st.away_reasons) || [];
   const stale = (st.stale || []).length ? '<div class="err-box"><b>📱 ' + esc(st.stale.join(', ')) + ': nie widać od ponad doby, choć ktoś jest w domu.</b> ' +
     'Sprawdź, czy w telefonie jest włączone Wi-Fi (albo Bluetooth) i domowa sieć. Jeśli tak, telefon zmienił adres: usuń go z listy i wybierz ponownie. Do tego czasu nie decyduje o tym, czy ktoś jest.</div>' : '';

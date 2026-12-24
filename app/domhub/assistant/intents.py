@@ -4,7 +4,6 @@ parse(tekst, encje) -> {"kind": "lights"|"time"|"weather"|"silent"|"unknown", ..
 """
 from __future__ import annotations
 
-import json
 import re
 import unicodedata
 
@@ -402,32 +401,3 @@ def parse(text: str, entities: list[dict]) -> dict:
     if any(k in n for k in ("pogod", "temperatur", "ile stopni", "ile jest stopni")):
         return {"kind": "weather"}
     return {"kind": "unknown"}
-
-
-def parse_model_json(raw: str) -> tuple[str, list[dict]]:
-    """Wyciaga {"say", "actions"} z odpowiedzi modelu; toleruje ozdobniki."""
-    text = raw.strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", text).strip()
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
-        m = re.search(r"\{.*\}", text, re.S)
-        try:
-            data = json.loads(m.group(0)) if m else None
-        except json.JSONDecodeError:
-            data = None
-    if isinstance(data, list) and data and isinstance(data[0], dict):
-        data = data[0]
-    if not isinstance(data, dict):
-        return raw.strip(), []
-    actions = [a for a in (data.get("actions") or []) if isinstance(a, dict)]
-    clean = []
-    for a in actions:
-        item = {"id": a.get("id")}
-        if isinstance(a.get("on"), bool):
-            item["on"] = a["on"]
-        if isinstance(a.get("brightness"), (int, float)):
-            item["brightness"] = int(a["brightness"])
-        clean.append(item)
-    return str(data.get("say") or "").strip(), clean

@@ -1,5 +1,5 @@
 /* Pasek stanu i okno "Stan systemu". */
-/* --- pasek stanu (status.py -> state.status; panel2.js renderStatusBar) ------------------------------------
+/* --- pasek stanu (system/status.py -> state.status; js/status/bar.js) ------------------------------------
    Zielony dziala, zolty slabiej/zapasowo, czerwony nie dziala, szary wylaczone, niebieski pracuje. */
 :root { --st-ok: #34d3a6; --st-warn: #ffb547; --st-bad: #ff6b6b; --st-off: #6b7689; --st-busy: #6aa8ff; }
 .lv-ok { --c: var(--st-ok); } .lv-warn { --c: var(--st-warn); } .lv-bad { --c: var(--st-bad); }

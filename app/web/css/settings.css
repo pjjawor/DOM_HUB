@@ -185,7 +185,7 @@ details.adv > summary { cursor: pointer; color: var(--text); font-size: 15px; pa
 /* obracanie ekranu */
 .rot-now { display: flex; gap: 14px; align-items: center; padding: 14px 16px; border-radius: 14px; margin-bottom: 6px;
   background: color-mix(in srgb, var(--c) 13%, var(--card)); }
-.rot-now .st-ico { width: 16px; } .rot-now .st-dot { position: static; width: 13px; height: 13px; }
+.rot-now .st-ico { width: 16px; } .rot-now .st-ico .st-dot { position: static; width: 13px; height: 13px; }
 .rot-now b { font-size: 17px; } .rot-now span { color: var(--muted); font-size: 14.5px; display: block; margin-top: 2px; }
 .rot-now span b { font-size: inherit; color: var(--text); display: inline; }
 .rot-pick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 6px 0 8px; }

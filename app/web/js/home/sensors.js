@@ -1,7 +1,6 @@
 /* Miary czujnikow (te same klucze co MEASURES w devices/sensors.py). */
 import {S} from '../core/state.js';
 
-/* miary czujnikow: te same klucze co MEASURES w sensors.py */
 export const MEAS = {
   temperature: {n: 'Temperatura', u: '°C', d: 1, e: '🌡️'}, humidity: {n: 'Wilgotność', u: '%', d: 0, e: '💧'}, pressure: {n: 'Ciśnienie', u: 'hPa', d: 0, e: '🧭'},
   illuminance: {n: 'Jasność', u: 'lx', d: 0, e: '☀️'}, co2: {n: 'CO₂', u: 'ppm', d: 0, e: '🫧'}, pm25: {n: 'Pył PM2.5', u: 'µg/m³', d: 0, e: '🌫️'},

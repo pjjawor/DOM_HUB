@@ -18,7 +18,7 @@ import {openUpdates} from '../settings/updates.js';
 import {openVoice} from '../settings/voice.js';
 
 /* pasek stanu (na dole ekranu DomHuba, u gory na telefonie) i okno "Stan systemu"
-   Dane: state.status z uslugi (app/status.py): internet i rodzaj sieci, urzadzenia Tuya, jak Mochi rozumie
+   Dane: state.status z uslugi (system/status.py): internet i rodzaj sieci, urzadzenia Tuya, jak Mochi rozumie
    (Gemini / Vosk), kto nasluchuje "Hej Mochi", arkusz, system. Kolory: zielony dziala, zolty dziala gorzej albo
    zapasowo, czerwony nie dziala, szary wylaczone/nieustawione, niebieski wlasnie pracuje. Dotkniecie = szczegoly. */
 const ST_LEVEL = {ok: 'działa', warn: 'działa słabiej, zapasowo albo czeka na Ciebie', bad: 'nie działa', off: 'wyłączone lub nieustawione', busy: 'właśnie pracuje'};

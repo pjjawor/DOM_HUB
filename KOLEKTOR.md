@@ -14,8 +14,8 @@
 |---|---|---|
 | Tuya (gniazdko z pomiarem) | sparować w aplikacji Tuya, `hubctl tuya-wizard` | samo: wykrycie DPS mocy i skali z `devices.json` („mapping”), rejestracja, arkusz |
 | Shelly (Gen1, Gen2+) | podłączyć do tej samej sieci | samo: wykrycie przez mDNS (albo adres w `[energy.shelly] hosts`) |
-| Inna firma | nowy adapter w `energy.py` (klasa z metodą `read()` zwracającą `Reading`) | reszta bez zmian |
-| Bez czujnika (żarówka, pralka, router) | ⚙ → Szacowanie zużycia: moc żarówki albo urządzenie ręczne (stały pobór / kWh na użycie + Start) | samo: źródło `szacunek` (`app/estimates.py`), nazwa z dopiskiem „(szacunek)” |
+| Inna firma | nowy adapter w `app/domhub/energy/sources.py` (klasa z metodą `read()` zwracającą `Reading`) | reszta bez zmian |
+| Bez czujnika (żarówka, pralka, router) | ⚙ → Szacowanie zużycia: moc żarówki albo urządzenie ręczne (stały pobór / kWh na użycie + Start) | samo: źródło `szacunek` (`app/domhub/energy/estimates.py`), nazwa z dopiskiem „(szacunek)” |
 
 Identyfikator urządzenia jest stały: `tuya:<id>`, `shelly:<id>:<kanał>`, szacunki `szac:<id>` i `reczne:<id>` (`zrodlo` = `szacunek`). Zmiana nazwy nie psuje historii. Żeby pominąć urządzenie, dopisz jego ID do `ignore` w `[energy]`.
 

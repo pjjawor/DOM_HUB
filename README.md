@@ -231,6 +231,19 @@ Repozytorium jest publiczne, więc nie ma w nim żadnych haseł ani kluczy. Kluc
 | `hubctl tuya-cloud-setup` / `hubctl tuya-sync` | sejf z danymi chmury Tuya / szukanie nowych urządzeń (to samo co w panelu) |
 | `hubctl remote-password`, `remote-on`, `remote-off`, `remote-status`, `remote-token`, `remote-revoke` | dostęp z innych urządzeń |
 
+## Budowa kodu
+
+| Katalog | Co tam jest |
+|---|---|
+| `app/domhub/hub.py` | składa usługę z części, uruchamia pętle, oddaje stan panelom |
+| `app/domhub/{devices,energy,home,care,voice,assistant,info,screen,system}` | po jednym pakiecie na temat, każda klasa ma jedno zadanie |
+| `app/domhub/api` | adresy HTTP i WebSocket, po jednym pliku na temat |
+| `app/web/js` | panel: moduły JavaScript bez budowania (`core` → `home` → ekrany) |
+| `app/web/css` | wygląd według tematów, motywy w `themes.css` |
+| `tests` | testy na udawanym sprzęcie |
+
+Zasady dla zmian w kodzie: `CLAUDE.md`, punkt „ARCHITEKTURA”.
+
 ## Testy
 
 Przy każdym pushu GitHub Actions uruchamia testy kolektora (`tests/test_energy.py`), całej usługi z udawanymi gniazdkami (`tests/test_hub.py`), panelu przez API (`tests/test_panel.py`), asystenta z Claude i Gemini na atrapach API (`tests/test_assistant.py`), głosu (`tests/test_voice.py`), sejfu i dodawania urządzeń (`tests/test_tuya_cloud.py`), aktualizacji z powrotem do poprzedniej wersji (`tests/test_update_runner.py`) i w prawdziwym Chrome (`tests/test_panel_ui.py`: klikanie, przesuwanie stron, edytor), Apps Script na atrapie arkusza oraz składni skryptów.

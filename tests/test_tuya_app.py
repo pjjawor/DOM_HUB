@@ -1,4 +1,4 @@
-"""Testy app/tuya_app.py (logowanie kodem QR z aplikacji Tuya) i jego wpiecia w tuya_cloud.py.
+"""Testy domhub/devices/tuya_app.py (logowanie kodem QR z aplikacji Tuya) i jego wpiecia w tuya_cloud.py.
 
 Chmura Tuya udawana w tests/fake_tuya_app.py (podpis, szyfrowanie, odpowiedzi jak w protokole).
 Uruchom: python -I tests/test_tuya_app.py

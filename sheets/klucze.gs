@@ -15,7 +15,7 @@
  *   *.txt (Twoj)                    akcja "sekrety" oddaje najnowszy, zeby DomHub raz zalozyl sejf; potem mozna usunac
  *
  *   ustawienia-RRRR-MM-DD_GGMMSS.json  uklad panelu, automatyzacje, nazwy, listy i ustawienia (bez kluczy i hasel);
- *                                   KOPII_MAX najnowszych (app/backup.py)
+ *                                   KOPII_MAX najnowszych (app/domhub/care/backup.py)
  *
  * Akcje (POST JSON z polem secret): save, load, sekrety, sejf_zapisz, sejf_wczytaj, ustawienia_zapisz, ustawienia_wczytaj.
  */

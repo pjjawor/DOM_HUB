@@ -93,7 +93,7 @@ check(live.length === 10 && D.files.filter((f) => f.trashed).length === 3 && l.d
   '10 najnowszych plików, starsze w koszu (do odzyskania), odczyt najnowszego');
 check(!D.files[0].trashed, 'arkusz w folderze nietknięty');
 
-// kopia ustawien (app/backup.py)
+// kopia ustawien (app/domhub/care/backup.py)
 check(k.post({secret: 'inne', action: 'ustawienia_wczytaj'}).ok === false, 'brak kopii ustawien -> czytelny blad');
 check(k.post({secret: 'inne', action: 'ustawienia_zapisz', dane: {}}).ok === false, 'pusta kopia ustawien odrzucona');
 check(k.post({secret: 'zle', action: 'ustawienia_wczytaj'}).ok === false, 'ustawienia tylko z kluczem');

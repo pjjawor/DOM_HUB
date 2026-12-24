@@ -1,4 +1,4 @@
-"""Szacowanie zuzycia urzadzen bez czujnika (app/estimates.py): model zarowki, urzadzenia reczne, zapis,
+"""Szacowanie zuzycia urzadzen bez czujnika (domhub/energy/estimates.py): model zarowki, urzadzenia reczne, zapis,
 droga przez baze kolektora (kWh w godzinach) i historia po wylaczeniu. Uruchom: python3 -I tests/test_estimates.py"""
 import asyncio, json, sys, tempfile
 from pathlib import Path

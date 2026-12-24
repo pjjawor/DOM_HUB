@@ -158,7 +158,7 @@ WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload
 systemctl enable --now domhub-wifi-nopowersave.service >/dev/null 2>&1 || warn "Nie wylaczono oszczedzania energii Wi-Fi"
-# Ochrona baterii: DomHub sam wstrzymuje ladowanie przy 80% (app/battery.py) - potrzebuje prawa zapisu do jednego pliku w /sys
+# Ochrona baterii: DomHub sam wstrzymuje ladowanie przy 80% (app/domhub/care/battery.py) - potrzebuje prawa zapisu do jednego pliku w /sys
 cat > /etc/systemd/system/domhub-battery.service <<'UNIT'
 [Unit]
 Description=DomHub: prawo do wstrzymywania ladowania baterii

@@ -17,7 +17,7 @@ jobs:
       - name: Biblioteki
         run: pip install "aiohttp>=3.9" "tinytuya>=1.17" "zeroconf>=0.130" "dbus-fast>=2.24" playwright
       - name: Skladnia Pythona
-        run: python -m py_compile app/*.py tests/*.py
+        run: python -m compileall -q app tests
       - name: Skladnia skryptow
         run: for f in bootstrap.sh install.sh hubctl kiosk/*.sh; do bash -n "$f" && echo "OK $f"; done
       - name: ShellCheck (tylko bledy)

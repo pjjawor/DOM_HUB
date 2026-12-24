@@ -3,7 +3,7 @@
 Pozycja: {"id", "level": bad|warn|info, "icon", "title", "text", "go", "tell"}
 - id jest stale, dopoki trwa ta sama sprawa (np. "long:tuya:x"): "Wiem" (dismiss) chowa ja, az zniknie i pojawi sie od nowa;
 - tell: przy pierwszym pojawieniu sie takze powiadomienie na ekranie (raz, pamietane w attention.json, wiec nie po restarcie);
-- go: ktore okno otworzyc (NOW_GO w panel4.js).
+- go: ktore okno otworzyc (NOW_GO w web/js/settings/now.js).
 Zrodla danych daje Hub przez CareMixin.now_sources() - ten modul nie zna Hub. Test: tests/test_care.py.
 """
 from __future__ import annotations

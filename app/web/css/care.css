@@ -1,5 +1,5 @@
 /* "Na teraz", bateria, raport, kopia ustawien. */
-/* "Na teraz", bateria, raport tygodniowy, kopia ustawien (panel4.js) */
+/* "Na teraz", bateria, raport tygodniowy, kopia ustawien */
 .now-list { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: hidden; }
 .now-row { display: flex; align-items: stretch; gap: 6px; border-radius: 14px; background: var(--card2); box-shadow: inset 4px 0 0 var(--line); min-height: 50px; }
 .now-row.lv-bad { box-shadow: inset 4px 0 0 var(--red); } .now-row.lv-warn { box-shadow: inset 4px 0 0 var(--amber); }

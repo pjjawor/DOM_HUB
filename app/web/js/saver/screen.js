@@ -32,7 +32,7 @@ export function saverMode() {
   return sc.saver || 'news';
 }
 
-/* Obecnosc w domu (usluga: presence.py): "poza domem" tylko, gdy wykrywanie jest ustawione. */
+/* Obecnosc w domu (usluga: home/presence.py): "poza domem" tylko, gdy wykrywanie jest ustawione. */
 function isAway() { const p = S.state && S.state.presence; return !!(p && p.configured && p.home === false); }
 
 /* Wygaszacz -> po saver_minutes ekran calkowicie wylaczony (usluga: podswietlenie 0 + DPMS off). */

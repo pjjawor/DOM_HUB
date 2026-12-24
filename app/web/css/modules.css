@@ -101,7 +101,7 @@
 .nm-item b { font-size: 15px; line-height: 1.25; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .nm-item span { display: block; font-size: 12px; color: var(--dim); margin-top: 2px; }
 
-/* ====== panel2.js: nowe moduly, przelacznik swiatel, wygaszacz, widok prosty ====== */
+/* ====== zegary, kalendarz, odliczanie, powietrze, koszty ====== */
 /* zegary */
 .clock.clk-bold .t { font-family: "Space Grotesk", var(--font); font-weight: 700; letter-spacing: -.02em; }
 .clock.clk-thin .t { font-family: Inter, var(--font); font-weight: 200; }

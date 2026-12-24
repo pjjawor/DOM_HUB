@@ -1,4 +1,4 @@
-"""Testy app/tuya_cloud.py: sejf (scrypt + AES-GCM), plik .txt z Dysku, scalanie devices.json,
+"""Testy domhub/devices/tuya_cloud.py: sejf (scrypt + AES-GCM), plik .txt z Dysku, scalanie devices.json,
 szukanie nowych urzadzen z atrapa chmury i skanu, blokada po zlych haslach.
 
 Uruchom: python -I tests/test_tuya_cloud.py

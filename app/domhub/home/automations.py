@@ -11,7 +11,7 @@ Zasady (sprawdzone wzorce, m.in. Home Assistant):
 - zapetlenie (regula A wlacza, B wylacza...): ponad LOOP_RUNS uruchomien w minute wylacza regule i mowi o tym.
 - urzadzenia zablokowane w panelu nie przelaczaja sie nigdy; "Pytaj" - tak, bo regule ustawil sam uzytkownik.
 - dziennik: kiedy reguła ruszyla, a kiedy nie i DLACZEGO (ktory warunek nie byl spelniony).
-Zapis: /var/lib/domhub/automations.json. Edytor: panel3.js. Test: tests/test_automations.py.
+Zapis: /var/lib/domhub/automations.json. Edytor: web/js/automations/. Test: tests/test_automations.py.
 """
 from __future__ import annotations
 

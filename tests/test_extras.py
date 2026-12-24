@@ -1,4 +1,4 @@
-"""Dodatki: koszty w zl z arkusza (Hub.refresh_costs na atrapie arkusza), zrodla wiadomosci (katalog, wlasne RSS,
+"""Dodatki: koszty w zl z arkusza (CostService.refresh na atrapie arkusza), zrodla wiadomosci (katalog, wlasne RSS,
 zapis w config.toml), pogoda godzinowa / slonce / powietrze, ustawienia zegara i Mochi na wygaszaczu."""
 import asyncio, json, sys, time
 from datetime import datetime
@@ -7,8 +7,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "app"))
 import panel_demo  # noqa: E402
-import hub  # noqa: E402
-import news  # noqa: E402
+from domhub.energy.costs import CostService  # noqa: E402
+from domhub.info.weather import _hm, aqi_label, hours_from  # noqa: E402
+from domhub.info import news  # noqa: E402
 import tomllib  # noqa: E402
 from aiohttp import ClientSession, web  # noqa: E402
 
@@ -23,14 +24,14 @@ def ok(cond, msg):
 
 
 # --- pogoda: pomocnicze -------------------------------------------------------------------------
-ok(hub._hm("2026-12-13T07:52") == "07:52" and hub._hm(None) == "", "godzina z ISO")
-ok(hub.aqi_label(15) == ("bardzo dobre", "#2fd16b") and hub.aqi_label(55)[0] == "umiarkowane" and hub.aqi_label(140)[0] == "skrajnie złe", "AQI")
+ok(_hm("2026-12-13T07:52") == "07:52" and _hm(None) == "", "godzina z ISO")
+ok(aqi_label(15) == ("bardzo dobre", "#2fd16b") and aqi_label(55)[0] == "umiarkowane" and aqi_label(140)[0] == "skrajnie złe", "AQI")
 hourly = {"time": [f"2026-12-13T{h:02d}:00" for h in range(24)], "temperature_2m": [h / 2 for h in range(24)],
           "precipitation_probability": [h for h in range(24)], "weather_code": [0] * 24, "is_day": [1 if 8 <= h < 16 else 0 for h in range(24)]}
-hs = hub.hours_from(hourly, "2026-12-13T14:45", 6)
+hs = hours_from(hourly, "2026-12-13T14:45", 6)
 ok([x["h"] for x in hs] == ["14", "15", "16", "17", "18", "19"] and hs[0]["temp"] == 7 and hs[0]["icon"] == "☀️" and hs[2]["icon"] == "🌙",
    ("prognoza od biezacej godziny, w nocy ksiezyc", hs))
-ok(hub.hours_from({}, None) == [] and len(hub.hours_from(hourly, "2026-12-13T23:10")) == 1, "brzegi prognozy")
+ok(hours_from({}, None) == [] and len(hours_from(hourly, "2026-12-13T23:10")) == 1, "brzegi prognozy")
 
 # --- wiadomosci: katalog i wlasne kanaly ----------------------------------------------------------
 ok(len(news.CATALOG) >= 12 and len({c["id"] for c in news.CATALOG}) == len(news.CATALOG), "katalog bez dubli")
@@ -64,7 +65,7 @@ async def main():
                                "tuya:b": {"nazwa": "Komputer", "kwh": span * 2, "zl": span * 2.4}}}
     h.energy.sheet["configured"] = True
     h.energy.sheet_cost = fake_cost
-    real = hub.Hub.refresh_costs.__get__(h)
+    real = CostService.refresh.__get__(h.costs)
     c = await real()
     now = datetime.now().astimezone()
     ok(c["ok"] and len(calls) == 3 and c["today"]["zl"] >= 0 and c["month"]["zl"] >= c["today"]["zl"], c)
@@ -84,7 +85,7 @@ async def main():
         ok(not c2["ok"] and c2["error"] == "zly klucz" and c2["month"] == c["month"], "blad arkusza: zostaja ostatnie kwoty")
         h.energy.sheet["configured"] = False
         ok((await real())["set"] is False, "bez arkusza: czytelny komunikat")
-        h.refresh_costs = real
+        h.costs.refresh = real
         async with s.post(api + "/api/costs/refresh", json={}) as r:
             ok((await r.json())["set"] is False, "odswiezenie z panelu")
 
@@ -188,11 +189,11 @@ async def main():
         dps = panel_demo.STATE[did]
 
         def ent():
-            return next(e for e in h.entities() if e["id"] == eid)
+            return next(e for e in h.catalog.entities() if e["id"] == eid)
         async with s.put(api + "/api/devices/prefs", json={eid: {"default": {"brightness": "100", "temp": 0, "name": "Pełne ciepłe"},
                                                                "default_power": True}}) as r:
             ok((await r.json())["ok"], "zapis ustawienia domyslnego")
-        ok(h.prefs[eid]["default"] == {"brightness": 100, "temp": 0, "name": "Pełne ciepłe"} and ent()["default_power"] is True, h.prefs[eid])
+        ok(h.prefs.data[eid]["default"] == {"brightness": 100, "temp": 0, "name": "Pełne ciepłe"} and ent()["default_power"] is True, h.prefs.data[eid])
         async with s.post(api + f"/api/device/{eid}", json={"on": False}) as r:
             await r.json()
         dps["22"], dps["23"] = 300, 800
@@ -245,13 +246,13 @@ async def main():
         for bad in ({"brightness": "x"}, {}, {"temp": None}):
             async with s.put(api + "/api/devices/prefs", json={eid: {"default": bad}}) as r:
                 await r.json()
-            ok("default" not in h.prefs.get(eid, {}), ("zle albo puste = bez ustawienia domyslnego", bad))
+            ok("default" not in h.prefs.data.get(eid, {}), ("zle albo puste = bez ustawienia domyslnego", bad))
         async with s.put(api + "/api/devices/prefs", json={eid: {"default": {"brightness": 60, "color": "#FF0000"}}}) as r:
             await r.json()
-        ok(h.prefs[eid]["default"] == {"brightness": 60, "color": "#ff0000"}, "domyslny kolor")
+        ok(h.prefs.data[eid]["default"] == {"brightness": 60, "color": "#ff0000"}, "domyslny kolor")
 
         # --- wlasne tryby w ukladzie panelu ---------------------------------------------------------
-        pnl = h.load_panel()
+        pnl = h.panel.load()
         pnl["presets"] = [{"id": "u_1", "n": "Pełne ciepłe", "e": "⭐", "v": {"on": True, "brightness": 140, "temp": -5}},
                           {"id": "zly", "n": "x", "v": {"brightness": 50}}, {"id": "u_2", "n": "Pusty", "v": {}},
                           {"id": "u_3", "n": "Czerwony", "e": "❤️", "v": {"brightness": 40, "color": "#FF2D2D"}}] + \

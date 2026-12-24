@@ -4,8 +4,8 @@ import asyncio, json, sys, tempfile, types
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "app"))
-speech = types.ModuleType("speech"); speech.Speaker = speech.VoiceListener = object; sys.modules["speech"] = speech
-sys.modules["intents"] = types.ModuleType("intents")
+speech = types.ModuleType("speech"); speech.Speaker, speech.VoiceListener = lambda cfg: None, object; sys.modules["domhub.voice.speech"] = speech
+sys.modules["domhub.assistant.intents"] = types.ModuleType("intents")
 import tinytuya
 
 SP6 = {"1": True, "7": True, "9": 0, "15": 0, "17": 71, "18": 678, "19": 1636, "20": 2412,
@@ -25,7 +25,14 @@ class FakeDevice:
     def set_multiple_values(self, vals): written.append((self.id, dict(vals))); return {}
 tinytuya.Device = FakeDevice
 
-import hub, energy
+from domhub.api import make_app  # noqa: E402
+
+from domhub.config import load_config  # noqa: E402
+
+from domhub.devices.manager import DeviceManager  # noqa: E402
+
+from domhub.hub import Hub  # noqa: E402
+from domhub.energy import collector as energy
 
 ok = 0
 def check(c, m):
@@ -34,11 +41,11 @@ def check(c, m):
     ok += 1; print("  OK", m)
 
 async def main():
-    cfg = hub.load_config(Path("/nonexistent"))
+    cfg = load_config(Path("/nonexistent"))
     cfg["update"]["state_dir"] = tempfile.mkdtemp()      # nigdy prawdziwe /var/lib/domhub (automatyzacje, minutniki)
     cfg["lan"], cfg["bluetooth"] = {"enabled": False}, {"enabled": False}
     cfg["tuya"]["devices_file"] = str(HERE / "fixtures" / "devices.sample.json")
-    dm = hub.DeviceManager(cfg)
+    dm = DeviceManager(cfg)
     check(len(dm.devices) == 7 and not dm.demo, "7 urzadzen z devices.json, bez trybu demo")
     check(all(d.version == 3.5 for d in dm.devices.values()), "wersja protokolu 3.5 z pliku")
     await dm.poll_all()
@@ -60,14 +67,14 @@ async def main():
     check(len(dm.entities()) == 7, "jeden kafel na gniazdko (DPS 7 = port USB nie jest drugim kanalem)")
     # "zgas wszystko" (panel i glos) nie moze wylaczyc lodowki ani komputera
     from aiohttp.test_utils import TestClient, TestServer
-    h = hub.Hub.__new__(hub.Hub); h.devices = dm; h.ws = set(); h.broadcast = lambda: asyncio.sleep(0)
-    app = hub.make_app(h); app.on_startup.clear(); app.on_shutdown.clear(); app.on_cleanup.clear()
+    h = Hub(cfg); h.devices = dm
+    app = make_app(h); app.on_startup.clear(); app.on_shutdown.clear(); app.on_cleanup.clear()
     async with TestClient(TestServer(app)) as cl:
         written.clear()
         r = await (await cl.post("/api/all", json={"on": False})).json()
         check(r["ok"] and {w[0] for w in written} == {"bf_test_room_led"}, f"/api/all bez 'kind' wylacza tylko swiatla: {written}")
-    del sys.modules["intents"]
-    import importlib; intents = importlib.import_module("intents")
+    del sys.modules["domhub.assistant.intents"]
+    import importlib; intents = importlib.import_module("domhub.assistant.intents")
     t = intents.parse("zgaś wszystko", dm.entities())
     check(t["targets"] == ["bf_test_room_led"] and t["on"] is False, "glos 'zgas wszystko' -> tylko zarowka")
     t = intents.parse("wyłącz lodówkę", dm.entities())

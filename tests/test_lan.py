@@ -6,8 +6,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "app"))
 import panel_demo  # noqa: E402
-import lan_devices as L  # noqa: E402
-import scanner  # noqa: E402
+from domhub.devices import lan as L  # noqa: E402
+from domhub.devices import scanner  # noqa: E402
 from aiohttp import ClientSession, web  # noqa: E402
 
 N = 0
@@ -244,10 +244,10 @@ async def hub_side():
         await h.energy.tick(time.time())
         lv = h.energy.live["shelly:shellytest-aabbccddeeff:switch:0"]
         ok(lv["power_w"] == 512.5, "pomiar Shelly w kolektorze pradu (jedno polaczenie)")
-        e = next(x for x in h.entities() if x["id"] == "shelly_aabbccddeeff")
+        e = next(x for x in h.catalog.entities() if x["id"] == "shelly_aabbccddeeff")
         ok(e["power_w"] == 512.5 and e["uid"].startswith("shelly:"), e)
         ok(h.state()["status"]["items"][1]["short"].startswith("Razem"), "pasek stanu: nie tylko Tuya")
-        h.sensors_from_devices()
+        h.feed.from_devices()
         ok(any(x["values"].get("temperature") == 21.4 for x in h.sensors.list()), "czujnik temperatury z Shelly")
         ok(not any(r[0]["id"] == "shelly_aabbccddeeff" for r in h.est_source.device_rows()), "gniazdko z licznikiem nie jest szacowane")
         # zapis i ponowne wczytanie
@@ -257,19 +257,19 @@ async def hub_side():
         await h.devices.poll_all()
         # skaner: to samo id pod nowym adresem -> nowy adres, bez dubla
         rs2, host2 = await serve(s.routes())
-        await h.scanner.check(host2)
+        await h.lan.scanner.check(host2)
         ok(h.devices.devices["shelly_aabbccddeeff"].host == host2 and h.devices.lan.find("shelly_aabbccddeeff")["host"] == host2, "nowy adres IP")
         # nowe Shelly z mDNS dodaje sie samo
-        h.scanner.cfg["auto_add"] = ["shelly"]        # panel_demo ma [energy.shelly] enabled = false
+        h.lan.scanner.cfg["auto_add"] = ["shelly"]        # panel_demo ma [energy.shelly] enabled = false
         s2 = Shelly3("rgbcct:0", mac="112233445566")
         rs3, host3 = await serve(s2.routes())
-        await h.scanner.check(host3)
+        await h.lan.scanner.check(host3)
         ok("shelly_112233445566" in h.devices.devices and "Dodano" in h.flash["text"], h.flash)
         # usuniete nie wraca samo
         st, res = await call("POST", "/api/lan/remove", {"id": "shelly_112233445566"})
         ok(res["ok"] and "shelly_112233445566" not in h.devices.devices, res)
-        h._lan_told.clear()
-        await h.scanner.check(host3)
+        h.lan.told.clear()
+        await h.lan.scanner.check(host3)
         ok("shelly_112233445566" not in h.devices.devices, "usuniete przez uzytkownika nie dodaje sie samo")
         # z haslem: panel pyta o haslo
         s3 = Shelly3("switch:0", "abc", mac="0000000000AA")
@@ -287,7 +287,7 @@ async def hub_side():
         nb = h.presence.nb
         nb.rows = [{"ip": "192.168.1.1", "mac": "a4:aa:aa:00:00:01", "state": "REACHABLE"}, {"ip": "192.168.1.30", "mac": "da:a1:19:00:00:01", "state": "STALE"},
                    {"ip": "192.168.1.40", "mac": "a4:aa:aa:00:00:40", "state": "REACHABLE"}]
-        sc = h.scanner
+        sc = h.lan.scanner
         sc.scan_wait = 0.01
 
         async def none():
@@ -321,7 +321,7 @@ async def hub_side():
         async def check2(ip, *a, **k):
             seen.append(ip)
         sc.check = check2
-        await h.lan_seek([dev])
+        await h.lan.seek([dev])
         ok(seen == ["192.168.1.77"], seen)
         for r in (rs, rs2, rs3, rs4):
             await r.cleanup()

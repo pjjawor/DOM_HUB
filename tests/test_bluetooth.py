@@ -5,9 +5,9 @@ import asyncio, errno, json, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
-import bluetooth as B  # noqa: E402
-import presence as P  # noqa: E402
-import sensors as S  # noqa: E402
+from domhub.devices import bluetooth as B  # noqa: E402
+from domhub.home import presence as P  # noqa: E402
+from domhub.devices import sensors as S  # noqa: E402
 
 N = 0
 

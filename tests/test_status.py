@@ -7,8 +7,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "app"))
 import panel_demo  # noqa: E402
-import rotation  # noqa: E402
-import status  # noqa: E402
+from domhub.screen import rotation  # noqa: E402
+from domhub.system import status  # noqa: E402
 from aiohttp import ClientSession  # noqa: E402
 
 N = 0
@@ -42,7 +42,7 @@ ok(rotation.rotation_for(2, c3) == "normal", "sprzecznosc: nowsza probka")
 
 async def audio_hang():
     """Zawieszona lista mikrofonow (PortAudio) nie zatrzymuje uslugi: po limicie ostatnia znana lista."""
-    import audio
+    from domhub.voice import audio
     first = await audio.list_inputs_async(2)
     ok(first and first[0]["name"].startswith("Atrapa mikrofonu"), first)
     keep = audio.list_inputs
@@ -169,19 +169,19 @@ async def main():
             ok(items["sheet"]["level"] == "ok" and items["sheet"]["short"] == "10 min temu", items["sheet"])
 
             # nasluch: telefon polaczony, Mochi wlasnie slucha
-            h.phone_wakes.add(object())
-            h.voice["state"] = "listening"
+            h.phones.listening.add(object())
+            h.voice.state["state"] = "listening"
             items = {i["id"]: i for i in h.state()["status"]["items"]}
             ok(items["listen"]["level"] == "ok" and items["listen"]["short"] == "telefon", items["listen"])
             ok(items["voice"]["level"] == "busy" and items["voice"]["short"].startswith("słucha"), items["voice"])
-            h.phone_wakes.clear()
-            h.voice["state"] = "off"
+            h.phones.listening.clear()
+            h.voice.state["state"] = "off"
             # potwierdzenie "tak/nie" to nie usterka
-            h.pending = {"ids": ["x"], "args": {"on": True}, "name": "PIEKARNIK", "verb": "włączyć", "since": time.time(),
+            h.confirm.pending = {"ids": ["x"], "args": {"on": True}, "name": "PIEKARNIK", "verb": "włączyć", "since": time.time(),
                          "until": time.time() + 30}
             items = {i["id"]: i for i in h.state()["status"]["items"]}
             ok(items["voice"]["level"] in ("ok", "busy"), items["voice"])
-            h.pending = None
+            h.confirm.pending = None
             # wybrany silnik "tylko lokalnie" = zielony (to wybor, nie awaria)
             h.cfg["voice"]["engine"] = "local"
             items = {i["id"]: i for i in h.state()["status"]["items"]}

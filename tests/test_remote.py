@@ -6,8 +6,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import panel_demo  # noqa: E402
-import remote  # noqa: E402
-import hub  # noqa: E402
+from domhub.system import remote  # noqa: E402
+
 
 N = 0
 

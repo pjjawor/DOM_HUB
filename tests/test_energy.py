@@ -2,8 +2,8 @@
 import asyncio, json, math, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
-import energy
-from energy import Reading, Store, EnergyCollector, TuyaSource, ShellySource
+from domhub.energy import collector as energy
+from domhub.energy.collector import Reading, Store, EnergyCollector, TuyaSource, ShellySource
 from aiohttp import web, ClientSession
 
 POLL, GAP, THR = 20, 60, 2.0

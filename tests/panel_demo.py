@@ -25,7 +25,7 @@ class Speaker:
 
 
 speech.Speaker, speech.VoiceListener = Speaker, object
-sys.modules["speech"] = speech
+sys.modules["domhub.voice.speech"] = speech
 
 import tinytuya  # noqa: E402
 
@@ -95,9 +95,12 @@ class FakeDevice:
 
 
 tinytuya.Device = FakeDevice
-import energy  # noqa: E402
-import hub  # noqa: E402
-import audio  # noqa: E402
+from domhub.energy import collector as energy  # noqa: E402
+from domhub.api import make_app  # noqa: E402
+from domhub.config import load_config  # noqa: E402
+from domhub.hub import Hub  # noqa: E402
+from domhub.voice import audio  # noqa: E402
+from domhub.screen import rotation  # noqa: E402
 
 # Dzwiek bez prawdziwego sprzetu (2026-12-19): test aktualizacji na Chromebooku zawiesil sie na liscie urzadzen
 # PortAudio (sounddevice), a audio_loop co 30 s wolal prawdziwe pw-dump/wpctl (mogl zmienic glosnik w domu).
@@ -322,7 +325,7 @@ def fake_rotation(h, d):
         return 0, ""
     h.rotation.iio_dir, h.rotation.run = iio, run
     h.rotation.path = d / "rotation.json"
-    h.rotation.cfg = dict(hub.rotation.DEFAULTS, calib={})
+    h.rotation.cfg = dict(rotation.DEFAULTS, calib={})
 
 
 async def start(port=18600, days=7):
@@ -375,9 +378,9 @@ version_file = "{d / 'VERSION'}"
     (d / "VERSION").write_text(OLD_SHA[:7] + " 2026-12-10 Poprzednia wersja\n")
     import os
     os.environ["DOMHUB_CONFIG"] = str(d / "config.toml")
-    cfg = hub.load_config(d / "config.toml")
-    h = hub.Hub(cfg)
-    h.cfg_path = d / "config.toml"
+    cfg = load_config(d / "config.toml")
+    h = Hub(cfg)
+    h.config.path = d / "config.toml"
 
     async def no_weather(session):
         h.weather.data = WEATHER
@@ -385,15 +388,15 @@ version_file = "{d / 'VERSION'}"
     h.weather.data = WEATHER
 
     async def fake_costs():          # koszty liczy arkusz - w podgladzie przykladowe kwoty
-        h.costs = {"ok": True, "set": True, "at": int(time.time()), "today": {"zl": 3.84, "kwh": 3.12, "no_rate": 0},
+        h.costs.data = {"ok": True, "set": True, "at": int(time.time()), "today": {"zl": 3.84, "kwh": 3.12, "no_rate": 0},
                    "month": {"zl": 41.27, "kwh": 33.5, "no_rate": 0}, "prev": {"zl": 96.15, "kwh": 78.2, "no_rate": 0},
                    "forecast": 104.0, "no_rate": 0,
                    "devices": [{"id": "tuya:bf_test_lodowka", "name": "LODÓWKA", "zl": 14.8, "kwh": 12.0},
                                {"id": "tuya:bf_test_komputer", "name": "KOMPUTER", "zl": 12.1, "kwh": 9.8},
                                {"id": "tuya:bf_test_tv", "name": "TELEWIZOR", "zl": 6.3, "kwh": 5.1}]}
         await h.broadcast()
-        return h.costs
-    h.refresh_costs = fake_costs
+        return h.costs.data
+    h.costs.refresh = fake_costs
     h.updater._get = fake_github
     h.news._get = fake_get
     h.inputs._run = fake_xinput
@@ -402,23 +405,23 @@ version_file = "{d / 'VERSION'}"
     async def fake_volume():                       # bez prawdziwego wpctl/amixer (glosnik w domu)
         h.volume_calls.append(h.cfg["sound"].get("volume"))
         return True
-    h.apply_volume = fake_volume
+    h.sound.apply_volume = fake_volume
     h.tuya.fetch, h.tuya.scan, h.tuya.keys_call = fake_cloud_fetch, fake_cloud_scan, fake_keys_call
     h.tuya.keys = {"url": "https://script.google.com/demo", "secret": "demo"}
     # ekran i siec: test na Chromebooku (aktualizacja z panelu) nie moze gasic prawdziwego ekranu
     # ani szturchac prawdziwej sieci domowej
-    h.backlight.dir = None
+    h.screen.backlight.dir = None
     h.xset_calls = []
 
     async def fake_xset(calls):
         h.xset_calls.extend(" ".join(c) for c in calls)
-    h._xset = fake_xset
+    h.screen.run_xset = fake_xset
     h.presence.nb = FakeNeighbors()
     # siec i internet (health.py) na udawanym /sys i /proc: test nie zalezy od prawdziwej sieci Chromebooka
     fake_net(h, d)
     fake_rotation(h, d)
     h.presence.probe_wait = h.presence.scan_wait = 0.05
-    app = hub.make_app(h)
+    app = make_app(h)
     from aiohttp import web
     runner = web.AppRunner(app)
     await runner.setup()

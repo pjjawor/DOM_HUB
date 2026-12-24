@@ -10,8 +10,8 @@ class Speaker:
     async def say(self, t): pass
     async def beep(self): pass
 speech.Speaker, speech.VoiceListener = Speaker, object
-sys.modules["speech"] = speech
-intents = types.ModuleType("intents"); sys.modules["intents"] = intents
+sys.modules["domhub.voice.speech"] = speech
+intents = types.ModuleType("intents"); sys.modules["domhub.assistant.intents"] = intents
 
 import tinytuya
 calls = {"updatedps": 0, "status": 0}
@@ -33,7 +33,11 @@ class FakeDevice:
         return {"dps": {"1": True, "18": 400, "19": self.W.get(self.id, 50), "20": 2305}}
 tinytuya.Device = FakeDevice
 
-import hub
+from domhub.api import make_app  # noqa: E402
+
+from domhub.config import load_config  # noqa: E402
+
+from domhub.hub import Hub  # noqa: E402
 from aiohttp import ClientSession
 
 async def main():
@@ -71,8 +75,8 @@ state_dir = "{d}"
 [energy.shelly]
 enabled = false
 ''')
-    cfg = hub.load_config(d / "config.toml")
-    h = hub.Hub(cfg)
+    cfg = load_config(d / "config.toml")
+    h = Hub(cfg)
     # obrot ekranu i siec bez prawdziwego X i internetu (test bywa uruchamiany na Chromebooku)
     async def no_run(*a, **k):
         return 127, "test"
@@ -84,7 +88,7 @@ enabled = false
         return ""
     h.rotation.run, h.rotation.iio_dir, h.rotation.path = no_run, d / "brak-iio", d / "rotation.json"
     h.health.connect, h.health.run = no_net, no_iw
-    app = hub.make_app(h)
+    app = make_app(h)
     from aiohttp import web
     runner = web.AppRunner(app); await runner.setup(); await web.TCPSite(runner, "127.0.0.1", 18555).start()
     api = "http://127.0.0.1:18555"

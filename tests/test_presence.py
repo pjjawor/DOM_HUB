@@ -8,8 +8,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "app"))
 import panel_demo  # noqa: E402
-import presence  # noqa: E402
-import news  # noqa: E402
+from domhub.home import presence  # noqa: E402
+from domhub.info import news  # noqa: E402
 import tomllib  # noqa: E402
 from aiohttp import ClientSession  # noqa: E402
 
@@ -223,10 +223,10 @@ async def main():
             h.xset_calls.clear()
             await send("/api/screen", {"action": "sleep"})
             await asyncio.sleep(0.05)
-            ok(h.backlight.mode == "off" and h.xset_calls == [], ("domyslnie bez xset", h.xset_calls))
+            ok(h.screen.backlight.mode == "off" and h.xset_calls == [], ("domyslnie bez xset", h.xset_calls))
             await send("/api/screen", {"action": "wake"})
             await asyncio.sleep(0.05)
-            ok(h.backlight.mode == "on" and h.xset_calls == [], "pobudka bez xset")
+            ok(h.screen.backlight.mode == "on" and h.xset_calls == [], "pobudka bez xset")
             # stara wartosc "dpms" (zapisana formularzem przed poprawka) = podswietlenie
             st_, res = await send("/api/settings", {"screen": {"off_method": "dpms", "saver_minutes": 5}}, "put")
             ok(res["screen"]["off_method"] == "backlight" and res["screen"]["saver_minutes"] == 5, res)
@@ -235,15 +235,15 @@ async def main():
             ok(res["screen"]["off_method"] == "display_off", res)
             await send("/api/screen", {"action": "sleep"})
             await asyncio.sleep(0.05)
-            ok(h.backlight.mode == "off" and h.xset_calls == ["dpms force off"], ("ekran wylaczony przez DPMS", h.xset_calls))
+            ok(h.screen.backlight.mode == "off" and h.xset_calls == ["dpms force off"], ("ekran wylaczony przez DPMS", h.xset_calls))
             await send("/api/screen", {"action": "sleep"})
             await asyncio.sleep(0.05)
             ok(h.xset_calls == ["dpms force off"], "drugi raz bez xset")
-            h.backlight.last_pct = 0
+            h.screen.backlight.last_pct = 0
             await send("/api/screen", {"action": "wake"})
             await asyncio.sleep(1.2)
-            ok(h.backlight.mode == "on" and h.xset_calls[1:] == ["dpms force on", "-dpms"], ("dotyk: force on i znow -dpms", h.xset_calls))
-            ok(h.backlight.last_pct == h.cfg["screen"]["brightness_day"], ("jasnosc ponowiona po wlaczeniu", h.backlight.last_pct))
+            ok(h.screen.backlight.mode == "on" and h.xset_calls[1:] == ["dpms force on", "-dpms"], ("dotyk: force on i znow -dpms", h.xset_calls))
+            ok(h.screen.backlight.last_pct == h.cfg["screen"]["brightness_day"], ("jasnosc ponowiona po wlaczeniu", h.screen.backlight.last_pct))
             await send("/api/screen", {"action": "wake"})
             await asyncio.sleep(0.05)
             ok(len(h.xset_calls) == 3, "wlaczony ekran: bez xset")
@@ -284,56 +284,56 @@ async def main():
             h.presence.seen["da:a1:19:00:00:01"]["ts"] = time.time() - 11 * 60
             h.presence.last_touch = 0
             nb.rows[0]["state"] = "FAILED"
-            h.screen_wake()
+            h.screen.wake()
             h.xset_calls.clear()
-            st2 = await h.presence_tick()
+            st2 = await h.occupancy.tick()
             await asyncio.sleep(0.05)
-            ok(not st2["home"] and h.backlight.mode == "off" and h.xset_calls == ["dpms force off"], ("wyjscie: ekran wylaczony", st2, h.xset_calls))
+            ok(not st2["home"] and h.screen.backlight.mode == "off" and h.xset_calls == ["dpms force off"], ("wyjscie: ekran wylaczony", st2, h.xset_calls))
             st = await get("/api/state")
             ok(st["presence"]["home"] is False and st["screen"]["mode"] == "off", "panel dostaje stan 'nikogo'")
             r = (await send("/api/command", {"text": "czy ktoś jest w domu", "speak": False}))[1]["reply"]
-            ok(r.startswith("Nikogo nie ma w domu od ") and r in h.llm_context(), ("Mochi i model wiedza, ze nikogo nie ma", r))
+            ok(r.startswith("Nikogo nie ma w domu od ") and r in h.dialog.llm_context(), ("Mochi i model wiedza, ze nikogo nie ma", r))
             ok(h.presence.state["home"] is False, "samo pytanie nie udaje obecnosci")
-            on = {e["id"]: e["on"] for e in h.entities()}
-            sw = next(e for e in h.entities() if e["kind"] == "switch" and e.get("online", True))
+            on = {e["id"]: e["on"] for e in h.catalog.entities()}
+            sw = next(e for e in h.catalog.entities() if e["kind"] == "switch" and e.get("online", True))
             r = (await send("/api/command", {"text": f"czy {sw['name']} jest {'wyłączony' if sw['on'] else 'włączony'}", "speak": False}))[1]["reply"]
-            ok(r == f"{'Włączone' if sw['on'] else 'Wyłączone'}: {sw['name']}." and h.pending is None
-               and on == {e["id"]: e["on"] for e in h.entities()}, ("pytanie o stan: odpowiedz bez przelaczania", r))
+            ok(r == f"{'Włączone' if sw['on'] else 'Wyłączone'}: {sw['name']}." and h.confirm.pending is None
+               and on == {e["id"]: e["on"] for e in h.catalog.entities()}, ("pytanie o stan: odpowiedz bez przelaczania", r))
             # wygaszacz w czasie nieobecnosci nie zapala ekranu
             await send("/api/screen", {"action": "dim"})
-            ok(h.backlight.mode == "off", "wygaszacz przy nieobecnosci = ekran wylaczony")
+            ok(h.screen.backlight.mode == "off", "wygaszacz przy nieobecnosci = ekran wylaczony")
             # krotkie wyjscie (przerwa przy telefonie 30 min): ekran czeka na dotyk
             seen, left = dict(h.presence.seen["da:a1:19:00:00:01"]), h.presence.left_at
             h.presence.left_at = time.time() - 12 * 60
             nb.rows[0]["state"] = "REACHABLE"
-            st3 = await h.presence_tick()
-            ok(st3["home"] and st3.get("quiet") and h.backlight.mode == "off", ("krotkie wyjscie: ciemno", st3, h.backlight.mode))
+            st3 = await h.occupancy.tick()
+            ok(st3["home"] and st3.get("quiet") and h.screen.backlight.mode == "off", ("krotkie wyjscie: ciemno", st3, h.screen.backlight.mode))
             nb.rows[0]["state"] = "FAILED"
             h.presence.seen["da:a1:19:00:00:01"] = seen
-            st3 = await h.presence_tick()
+            st3 = await h.occupancy.tick()
             ok(not st3["home"], st3)
             st_, res = await send("/api/presence", {"phones": [{"name": "Telefon", "mac": "da:a1:19:00:00:01", "gap": 0}]}, "put")
             ok(h.cfg["presence"]["greet_gap"] == ["da:a1:19:00:00:01|0"] and res["phones"][0]["gap"] == 0, h.cfg["presence"]["greet_gap"])
             # powrot: telefon znowu odpowiada -> wygaszacz (arrive = saver)
             nb.rows[0]["state"] = "REACHABLE"
-            st3 = await h.presence_tick()
+            st3 = await h.occupancy.tick()
             await asyncio.sleep(0.05)
-            ok(st3["home"] and h.backlight.mode == "dim" and h.xset_calls[-2:] == ["dpms force on", "-dpms"], ("powrot: wygaszacz", h.backlight.mode, h.xset_calls))
+            ok(st3["home"] and h.screen.backlight.mode == "dim" and h.xset_calls[-2:] == ["dpms force on", "-dpms"], ("powrot: wygaszacz", h.screen.backlight.mode, h.xset_calls))
             # powrot z arrive = dark: zostaje ciemno
             h.cfg["screen"]["arrive"] = "dark"
             h.presence.seen["da:a1:19:00:00:01"]["ts"] = time.time() - 11 * 60
             nb.rows[0]["state"] = "FAILED"
-            await h.presence_tick()
+            await h.occupancy.tick()
             nb.rows[0]["state"] = "REACHABLE"
-            await h.presence_tick()
-            ok(h.backlight.mode == "off", "arrive=dark: ekran czeka na dotyk")
+            await h.occupancy.tick()
+            ok(h.screen.backlight.mode == "off", "arrive=dark: ekran czeka na dotyk")
             # dotyk w czasie nieobecnosci = ktos jest (np. telefon zostal w pracy)
             h.presence.seen["da:a1:19:00:00:01"]["ts"] = time.time() - 11 * 60
             nb.rows[0]["state"] = "FAILED"
-            await h.presence_tick()
+            await h.occupancy.tick()
             ok(not h.presence.state["home"], "znow nikogo")
             await send("/api/screen", {"action": "wake"})
-            ok(h.presence.state["home"] and h.backlight.mode == "on", "dotyk ekranu = ktos jest")
+            ok(h.presence.state["home"] and h.screen.backlight.mode == "on", "dotyk ekranu = ktos jest")
             await send("/api/presence/touch")
             ok(time.time() - h.presence.last_touch < 5, "panel zglasza dotyk")
             # lista urzadzen w sieci i "to jest moj telefon"

@@ -43,8 +43,8 @@ async def main():
 
     async def say(t):
         said.append(t)
-    h.speaker.say = say
-    h.quiet_now = lambda: False
+    h.sound.speaker.say = say
+    h.sound.quiet = lambda: False
     h.weather_backup = h.weather
     sid = "ble:11:22:33:44:55:66"
     h.sensors.set(sid, {"added": True, "name": "Okno", "room": "Kuchnia"})
@@ -179,7 +179,7 @@ async def main():
         await pg.click("#ed-save")
         await until(lambda: h.auto.voice("robimy kino"), "scena z haslem")
         # --- szukaj w domu: udawane Shelly w sieci i czujnik, glosnik, telefon przez Bluetooth
-        h.scanner.result = {"at": int(time.time()), "busy": False, "problem": "", "rows": [
+        h.lan.scanner.result = {"at": int(time.time()), "busy": False, "problem": "", "rows": [
             {"ip": "10.0.0.7", "mac": "aa", "random": False, "name": "Żarówka <b>", "icon": "💡", "desc": "Shelly — można dodać", "driver": "shelly", "state": "new", "auth": False, "model": "S3"},
             {"ip": "10.0.0.8", "mac": "ab", "random": False, "name": "TV", "icon": "📺", "desc": "Chromecast", "driver": "", "state": "info", "auth": False, "model": ""}]}
         base = {"rssi": -60, "paired": False, "connected": False, "values": {}, "random": False, "encrypted": False, "added": False}
@@ -217,37 +217,37 @@ async def main():
         await pg.click("#pr-save")
         await until(lambda: h.presence.schedule() and h.presence.schedule()[0]["name"] == "Praca" and h.cfg["presence"]["bt_watches"], (h.cfg["presence"]["schedule"], h.cfg["presence"]["bt_watches"]))
         await pg.wait_for_function("$('modal').hidden")
-        ok(h.cfg["presence"]["greet_gap"] == ["aa:00:00:00:00:03|60"] and h.greet_info() == {"enabled": True, "minutes": 15}, (h.cfg["presence"]["greet_gap"], h.greet_info()))
+        ok(h.cfg["presence"]["greet_gap"] == ["aa:00:00:00:00:03|60"] and h.greeting.info() == {"enabled": True, "minutes": 15}, (h.cfg["presence"]["greet_gap"], h.greeting.info()))
         # --- czujniki: nazwa i pokoj
         await ev("navRoot(openSensors)")
         await pg.fill(f"[data-sn-n='{sid}']", "Okno sypialni")
         await pg.click("#sen-ok")
         await until(lambda: h.sensors.name(sid) == "Okno sypialni", "nazwa czujnika")
         # --- powitanie: karta na panelu, napis pod zegarem, dotyk zamyka
-        await h.auto_action({"type": "banner", "title": "Witaj w domu!", "text": "Nie było Cię 2 godziny"})
+        await h.house.auto_action({"type": "banner", "title": "Witaj w domu!", "text": "Nie było Cię 2 godziny"})
         await pg.wait_for_selector("#greet.show")
         ok("Nie było Cię 2 godziny" in await txt("#greet") and await txt("#sv-banner b") == "Witaj w domu!", "powitanie")
-        h.banner["ts"] -= 10
+        h.greeting.banner["ts"] -= 10
         await pg.click("#greet")
-        await until(lambda: h.banner is None, "dotyk zamyka powitanie")
-        await h.auto_action({"type": "banner", "title": "Witaj w domu!", "text": "", "minutes": 5})
+        await until(lambda: h.greeting.banner is None, "dotyk zamyka powitanie")
+        await h.house.auto_action({"type": "banner", "title": "Witaj w domu!", "text": "", "minutes": 5})
         await pg.wait_for_selector("#greet.show")
         await pg.mouse.click(400, 740)           # dotyk obok karty, zaraz po poprzednim
-        await until(lambda: h.banner is None, "dotyk gdziekolwiek zamyka powitanie")
+        await until(lambda: h.greeting.banner is None, "dotyk gdziekolwiek zamyka powitanie")
         await pg.wait_for_function("!$('greet').classList.contains('show')")
-        await h.auto_action({"type": "banner", "title": "Witaj w domu!", "text": "", "minutes": 5})
+        await h.house.auto_action({"type": "banner", "title": "Witaj w domu!", "text": "", "minutes": 5})
         await pg.wait_for_selector("#greet.show")
-        h.banner["until"] = 0
-        h._banner_end(h.banner)
+        h.greeting.banner["until"] = 0
+        h.greeting.end(h.greeting.banner)
         await pg.wait_for_function("!$('greet').classList.contains('show') && $('sv-banner').hidden")
         # --- polecenia dla ekranu z automatyzacji
-        await h.auto_action({"type": "screen", "op": "saver"})
+        await h.house.auto_action({"type": "screen", "op": "saver"})
         await pg.wait_for_function("S.asleep === true && !S.dark")
-        await h.auto_action({"type": "page", "page": 3})
+        await h.house.auto_action({"type": "page", "page": 3})
         await pg.wait_for_function("S.asleep === false && S.page === 2")
-        await h.auto_action({"type": "screen", "op": "off"})
+        await h.house.auto_action({"type": "screen", "op": "off"})
         await pg.wait_for_function("S.dark === true")
-        await h.auto_action({"type": "banner", "title": "Hej!", "text": ""})
+        await h.house.auto_action({"type": "banner", "title": "Hej!", "text": ""})
         await pg.wait_for_function("S.dark === false && S.asleep === true")
         ok(await pg.locator("#sv-banner").is_visible(), "ciemny ekran: powitanie pokazuje wygaszacz")
         await ev("wake()")
@@ -293,13 +293,13 @@ async def main():
         ok(await ev("(() => { const a = document.querySelector('#pages .on').getBoundingClientRect(), b = $('pages').getBoundingClientRect(); return a.left >= b.left - 1 && a.right <= b.right + 1; })()"), "aktywna zakladka miesci sie w pasku")
         # --- opieka nad domem (panel4.js): "Na teraz", pasek, wygaszacz, bateria, ostrzezenia, raport, kopia
         await ev("closeModal()")
-        real_src = h.now_sources
+        real_src = h.care.now_sources
         it = panel_demo.hub.care.attention.item
         fake = [it("power:lost", "bad", "🔋", "Brak prądu w domu", "Od 14:10. Bateria 71%.", "battery"),
                 it("long:tuya:x", "warn", "🔥", "PIEKARNIK działa od 2 h", "Pobiera ok. 1900 W.", "energy"),
                 it("report:x", "info", "📊", "Raport tygodniowy jest gotowy", "", "report")]
-        h.now_sources = lambda: fake
-        await h.attention_tick()
+        h.care.now_sources = lambda: fake
+        await h.care.attention_tick()
         await ev("goPage(1)")
         await until(lambda: has(".mod[data-mid=c-now]", "Brak prądu w domu"), "modul Na teraz na stronie Centrum")
         await until(lambda: has("#sbar .st-now", "2 sprawy"), "liczba spraw na pasku")
@@ -318,7 +318,7 @@ async def main():
             (d / f).parent.mkdir(parents=True, exist_ok=True)
             (d / f).write_text(v)
         h.battery.history = [{"from": time.time() - 9000, "to": time.time() - 6300, "kind": "outage"}]
-        await h.battery_tick()
+        await h.care.battery_tick()
         await pg.click("#modal [data-a=now-open][data-go=battery]")
         await until(lambda: has("#modal-title", "Bateria"), "okno baterii")
         ok("Brak prądu: 45 min" in await txt("#modal-body") and "64% fabrycznej" in await txt("#modal-body"), await txt("#modal-body"))
@@ -346,14 +346,14 @@ async def main():
         await pg.click("#bk-now")
         await until(lambda: has("#modal-body .ok-box", "Kopia zapisana"), "kopia zapisana")
         restarts = []
-        h.restart_later = lambda: restarts.append(1)
+        h.care.restart_later = lambda: restarts.append(1)
         await pg.locator("[data-bk]").first.click()
         await until(lambda: has("#modal-body", "Przywrócić kopię"), "pytanie przed przywroceniem")
         ok(not restarts, "samo dotkniecie nic nie przywraca")
         await pg.click("#modal-foot button:has-text('Przywróć')")
         await until(lambda: restarts, "przywrocone i restart")
         await ev("closeModal()")
-        h.now_sources = real_src
+        h.care.now_sources = real_src
         # stary uklad: druga pogoda na stronie Centrum zamienia sie raz na "Na teraz"; zmieniony uklad zostaje bez zmian
         mig = await ev("""() => { const m = (x) => [{id: 'dom', modules: [{type: 'weather'}]}, {id: 'centrum', modules: [Object.assign({id: 'w', type: 'weather', x: 8, y: 0, w: 4, h: 2}, x)]}];
             const a = {mig: 1, pages: m({})}, b = {mig: 1, pages: m({x: 0})}, c = {mig: 2, pages: m({})}; return [migratePanel3(a), a.pages[1].modules[0].type, a.mig, migratePanel3(b), b.pages[1].modules[0].type, migratePanel3(c), c.pages[1].modules[0].type]; }""")
@@ -372,7 +372,7 @@ async def main():
         await ph.fill("#f_text", "Masło")
         await ph.click("#form-ok")
         await until(lambda: any(x["text"] == "Masło" for x in h.lists.data["zakupy"]), "telefon: dopisane")
-        await h.auto_action({"type": "say", "text": "Witaj!", "where": "phone"})
+        await h.house.auto_action({"type": "say", "text": "Witaj!", "where": "phone"})
         await ph.wait_for_function("window.__said.includes('Witaj!')")
         ok(True, "telefon: mowa z automatyzacji")
         ok("Raport tygodniowy" in await ph.inner_text("#mb-dyn3") and "Kopia ustawień" in await ph.inner_text("#mb-dyn3"), "telefon: raport i opieka")

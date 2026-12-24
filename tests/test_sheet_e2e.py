@@ -4,8 +4,8 @@ import asyncio, json, shutil, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
-import energy
-from energy import Reading
+from domhub.energy import collector as energy
+from domhub.energy.collector import Reading
 from aiohttp import ClientSession
 
 if not shutil.which("node"):
@@ -50,7 +50,8 @@ async def main():
         await col.stop()
 
 def keys_test():
-    import os, keysync
+    import os
+    from domhub.devices import keysync
     d = Path(tempfile.mkdtemp())
     dev = d / "devices.json"
     real = json.loads((ROOT / "tests/fixtures/devices.sample.json").read_text(encoding="utf-8"))
@@ -70,7 +71,8 @@ def keys_test():
         check("zly klucz" in str(e), "klucz arkusza zuzycia nie otwiera arkusza kluczy")
 
 def setup_test():
-    import sheet_setup, tomllib
+    import tomllib
+    from domhub.system import sheet_setup
     check(sheet_setup.check_energy(f"http://127.0.0.1:{PORT}/exec", "tajne") == "", "sheet-setup: test polaczenia z arkuszem zuzycia")
     check("zly klucz" in sheet_setup.check_energy(f"http://127.0.0.1:{PORT}/exec", "zle"), "sheet-setup: zly klucz wykryty")
     check(sheet_setup.check_keys(f"http://127.0.0.1:{PORT}/keys", "tajne-klucze") == "", "sheet-setup: test polaczenia z arkuszem kluczy")

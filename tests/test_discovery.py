@@ -14,8 +14,8 @@ class Speaker:
 
 
 speech.Speaker, speech.VoiceListener = Speaker, object
-sys.modules["speech"] = speech
-intents = types.ModuleType("intents"); sys.modules["intents"] = intents
+sys.modules["domhub.voice.speech"] = speech
+intents = types.ModuleType("intents"); sys.modules["domhub.assistant.intents"] = intents
 
 import tinytuya
 from tinytuya.core import udp_helper
@@ -47,9 +47,12 @@ class FakeDevice:
 
 tinytuya.Device = FakeDevice
 
-import discovery  # noqa: E402
-import hub  # noqa: E402
-import tuya_cloud  # noqa: E402
+from domhub.devices import discovery  # noqa: E402
+from domhub.devices.finder import DeviceFinder  # noqa: E402
+from domhub.api import make_app  # noqa: E402
+from domhub.config import load_config  # noqa: E402
+from domhub.hub import Hub  # noqa: E402
+from domhub.devices import tuya_cloud  # noqa: E402
 from aiohttp import ClientSession, web  # noqa: E402
 
 n_ok = 0
@@ -131,8 +134,8 @@ state_dir = "{d}"
 ''')
     other = {"bf_new": {"ip": "10.0.0.50", "version": "3.3"}}
     tuya_cloud.scan_lan = lambda devices, seconds=10: dict(other)      # bez prawdziwego skanu sieci
-    cfg = hub.load_config(d / "config.toml")
-    h = hub.Hub(cfg)
+    cfg = load_config(d / "config.toml")
+    h = Hub(cfg)
     # obrot ekranu i siec bez prawdziwego X i internetu (test bywa uruchamiany na Chromebooku)
     async def no_run(*a, **k):
         return 127, "test"
@@ -148,8 +151,8 @@ state_dir = "{d}"
     probes = []
     h.discovery.probe = lambda: probes.append(time.time())
     h.discovery.probe_seconds, h.discovery.fast_seconds = 3, 0.5
-    h._schedule_ip_save = lambda delay=0.5: hub.Hub._schedule_ip_save(h, delay)
-    runner = web.AppRunner(hub.make_app(h)); await runner.setup()
+    h.finder.schedule_ip_save = lambda delay=0.5: DeviceFinder.schedule_ip_save(h.finder, delay)
+    runner = web.AppRunner(make_app(h)); await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", 18656).start()
     api = "http://127.0.0.1:18656"
     tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -163,7 +166,7 @@ state_dir = "{d}"
         bulb, pc = h.devices.devices["bf_bulb"], h.devices.devices["bf_pc"]
         ok(h.discovery.listening == list(PORTS), h.discovery.listening)
         ok(not bulb.online and pc.online, "start: zarowka pod starym adresem nie odpowiada")
-        ok(h.devices_missing(), "brak urzadzenia -> czestsze zapytania")
+        ok(h.finder.missing(), "brak urzadzenia -> czestsze zapytania")
         await asyncio.sleep(1.2)
         ok(len(probes) >= 2, ("zapytania 'from app' czesciej, gdy ktos nie odpowiada", probes))
 
@@ -258,13 +261,13 @@ state_dir = "{d}"
         # --- 10. ekran: noc -> wygaszacz staje sie zgaszonym ekranem i z powrotem, bez dotyku
         sc = h.cfg["screen"]
         sc.update(saver="news", saver_night_off=True, night_start="00:00", night_end="23:59")
-        h.screen_dim()
-        ok(h.backlight.mode == "dim" and h.backlight.asleep, "w nocy wygaszacz = zgaszony ekran")
+        h.screen.dim()
+        ok(h.screen.backlight.mode == "dim" and h.screen.backlight.asleep, "w nocy wygaszacz = zgaszony ekran")
         sc.update(night_start="23:59", night_end="23:59")
-        h.screen_dim()
-        ok(h.backlight.mode == "dim" and not h.backlight.asleep, "w dzien wygaszacz przyciemniony")
-        h.screen_wake()
-        ok(h.backlight.mode == "on", "dotyk budzi")
+        h.screen.dim()
+        ok(h.screen.backlight.mode == "dim" and not h.screen.backlight.asleep, "w dzien wygaszacz przyciemniony")
+        h.screen.wake()
+        ok(h.screen.backlight.mode == "on", "dotyk budzi")
         async with cs.get(api + "/api/state") as r:
             ok((await r.json())["screen"]["saver_night_off"] is True, "panel zna ustawienie nocy")
 
@@ -274,7 +277,7 @@ state_dir = "{d}"
         send(pkt("bf_new", "10.0.0.50"))
         await asyncio.sleep(0.3)
         ok(set(h.devices.devices) == before, "bez wlaczonej opcji nic sie nie dzieje")
-        h._auto_tried.clear()
+        h.finder.auto_tried.clear()
         creds = {"api_key": "abcd1234efgh5678ijkl", "api_secret": "0123456789abcdef0123456789abcdef", "region": "eu"}
         (d / "tuya_cloud.enc").write_text(json.dumps(tuya_cloud.seal(creds, "dlugie-haslo-1")))
         ok(h.tuya.set_auto(True, "dlugie-haslo-1")["auto"] and h.tuya.auto_ready(), "wlaczone haslem")
@@ -288,7 +291,7 @@ state_dir = "{d}"
             fetches.append(c["api_key"])
             return [dict(x) for x in CLOUD]
         h.tuya.fetch = fake_fetch
-        h.auto_delay, h.AUTO_MIN_GAP = 0.2, 0
+        h.finder.auto_delay, h.finder.AUTO_MIN_GAP = 0.2, 0
         CURRENT["bf_new"] = "10.0.0.50"
         send(pkt("bf_new", "10.0.0.50"))
         send(pkt("bf_new", "10.0.0.50"))            # kilka rozgloszen naraz = jedno szukanie
@@ -314,7 +317,7 @@ state_dir = "{d}"
         CLOUD[1]["key"] = "kp2"
         await h.devices.poll_all()
         ok(h.devices.devices["bf_pc"].key_error, "zly klucz wykryty")
-        h.check_key_errors()
+        h.finder.check_key_errors()
         ok(await _await_for(lambda: not h.devices.devices["bf_pc"].key_error and h.devices.devices["bf_pc"].online, 5), "klucz naprawiony sam")
         await _await_for(lambda: h.flash and "Odświeżono klucze" in h.flash["text"], 3)   # powiadomienie idzie po odczycie
         ok(len(fetches) == 3 and "Odświeżono klucze" in h.flash["text"], (fetches, h.flash))
@@ -325,7 +328,7 @@ state_dir = "{d}"
         h.tuya.fetch = cloud_down
         send(pkt("bf_inny", "10.0.0.88"))
         ok(await _await_for(lambda: "IoT Core" in (h.flash or {}).get("text", ""), 5), "blad chmury w panelu")
-        h._auto_tried.clear()
+        h.finder.auto_tried.clear()
         send(pkt("bf_inny2", "10.0.0.89"))
         await asyncio.sleep(0.6)
         ok(fetches.count("x") == 2 and "bf_inny2" not in h.devices.devices, "drugi blad bez drugiego powiadomienia w ciagu doby")
@@ -333,7 +336,7 @@ state_dir = "{d}"
         bulb = h.devices.devices["bf_bulb"]
 
         # --- 12. nowy adres zapisany takze przy zatrzymaniu uslugi (zanim minie opoznienie zapisu)
-        h._schedule_ip_save = lambda delay=30: hub.Hub._schedule_ip_save(h, delay)
+        h.finder.schedule_ip_save = lambda delay=30: DeviceFinder.schedule_ip_save(h.finder, delay)
         CURRENT["bf_bulb"] = "10.0.0.123"
         send(pkt("bf_bulb", "10.0.0.123"))
         await asyncio.sleep(0.4)

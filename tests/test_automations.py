@@ -7,10 +7,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "app"))
 import panel_demo  # noqa: E402
-import automations as A  # noqa: E402
-import hub  # noqa: E402
-import intents  # noqa: E402
-import sensors  # noqa: E402
+from domhub.home import automations as A  # noqa: E402
+from domhub.devices.tuya import TuyaDevice  # noqa: E402
+from domhub.home.timers import Timers  # noqa: E402
+from domhub.assistant import intents  # noqa: E402
+from domhub.devices import sensors  # noqa: E402
 from aiohttp import ClientSession  # noqa: E402
 
 N = 0
@@ -232,8 +233,8 @@ async def service():
 
     async def say(t):
         said.append(t)
-    h.speaker.say = say
-    h.quiet_now = lambda: False
+    h.sound.speaker.say = say
+    h.sound.quiet = lambda: False
     async with ClientSession() as cs:
         async def call(m, p, body=None, raw=None):
             async with cs.request(m, base + p, **({"data": raw} if raw is not None else {"json": body})) as r:
@@ -243,44 +244,44 @@ async def service():
         # --- powitanie po powrocie
         h.auto.rules[0]["if"] = []
         h.presence.last_away = {"minutes": 435, "window": "Praca", "at": time.time()}
-        await h.presence_event({"home": True})
+        await h.occupancy.announce({"home": True})
         await asyncio.sleep(0.2)
         s = (await call("GET", "/api/state"))[1]
         ok(s["banner"]["title"] == "Witaj w domu!" and s["banner"]["text"] == "Nie było Cię 7 godzin i 15 minut" and said == ["Witaj w domu! Nie było cię 7 godzin i 15 minut."], (s["banner"], said))
         ok(290 < s["banner"]["until"] - time.time() <= 300, "napis 5 minut")
-        h.banner["ts"] -= 10
+        h.greeting.banner["ts"] -= 10
         await call("POST", "/api/presence/touch", {})
         ok((await call("GET", "/api/state"))[1]["banner"] is None, "dotyk chowa napis")
         # krotkie wyjscie: ani napisu, ani glosu, a dziennik mowi dlaczego
         h.presence.last_away = {"minutes": 18, "window": "", "at": time.time(), "gap": 30, "gap_ok": False}
-        await h.presence_event({"home": True})
+        await h.occupancy.announce({"home": True})
         await asyncio.sleep(0.1)
-        ok(h.banner is None and len(said) == 1 and "30 min" in h.auto.log[0]["detail"], (h.banner, said, h.auto.log[0]))
+        ok(h.greeting.banner is None and len(said) == 1 and "30 min" in h.auto.log[0]["detail"], (h.greeting.banner, said, h.auto.log[0]))
         # noc: zgaszony wygaszacz pokazuje powitanie, po czasie znowu gasnie
         keep = dict(h.cfg["screen"])
         h.cfg["screen"].update(night_start="00:00", night_end="23:59", saver_night_off=True, brightness_night=5)
-        h.screen_dim()
-        ok(h.backlight.asleep, "noc: ciemno")
-        await h.auto_action({"type": "banner", "title": "Witaj!", "text": "", "minutes": 1})
-        ok(not h.backlight.asleep and h.backlight.mode == "dim", "noc: powitanie widac")
-        h._banner_end({"stary": 1})
-        ok(h.banner is not None, "koniec starszego napisu nie zamyka nowego")
-        h._banner_end(h.banner)
-        ok(h.banner is None and h.backlight.asleep, "po czasie znowu ciemno")
+        h.screen.dim()
+        ok(h.screen.backlight.asleep, "noc: ciemno")
+        await h.house.auto_action({"type": "banner", "title": "Witaj!", "text": "", "minutes": 1})
+        ok(not h.screen.backlight.asleep and h.screen.backlight.mode == "dim", "noc: powitanie widac")
+        h.greeting.end({"stary": 1})
+        ok(h.greeting.banner is not None, "koniec starszego napisu nie zamyka nowego")
+        h.greeting.end(h.greeting.banner)
+        ok(h.greeting.banner is None and h.screen.backlight.asleep, "po czasie znowu ciemno")
         h.cfg["screen"].update(keep)
-        await h.auto_action({"type": "banner", "title": "Witaj!", "text": "", "minutes": 0})
-        ok(h.banner["until"] - time.time() > 1700, "0 = do dotkniecia")
-        h.banner = None
+        await h.house.auto_action({"type": "banner", "title": "Witaj!", "text": "", "minutes": 0})
+        ok(h.greeting.banner["until"] - time.time() > 1700, "0 = do dotkniecia")
+        h.greeting.banner = None
         # dotyk pierwszy zauwaza powrot: tez powitanie
         h.cfg["presence"].update(schedule=["1-7 00:00-23:59"])
         h.auto.last.clear()
         h.presence.last_touch = 0
-        await h.presence_tick(probe=False)
-        ok(not h.is_home(), h.presence.state)
+        await h.occupancy.tick(probe=False)
+        ok(not h.house.is_home(), h.presence.state)
         h.presence.left_at = time.time() - 7200
         await call("POST", "/api/screen", {"action": "wake"})
         await asyncio.sleep(0.2)
-        ok(h.is_home() and h.banner and "2 godziny" in h.banner["text"], h.banner)
+        ok(h.house.is_home() and h.greeting.banner and "2 godziny" in h.greeting.banner["text"], h.greeting.banner)
         # --- edytor: zapis, blad, wlacz/wylacz, proba, usuniecie
         rule = {"name": "Test", "when": [{"type": "voice", "phrase": "ciemno tu"}], "do": [{"type": "light", "target": "bulbs", "op": "on", "brightness": 33}]}
         st, r = await call("POST", "/api/automations/save", rule)
@@ -306,7 +307,7 @@ async def service():
         st, r = await call("POST", "/api/command", {"text": "za 10 minut zgaś światło", "speak": False})
         t = h.timers.list()[0]
         ok(r["reply"] == "Dobrze, za 10 minut wyłączę ROOM LED." and panel_demo.STATE["bf_test_room_led"]["20"] is True and 595 <= t["remaining"] <= 600, (r, t))
-        await h.timer_done(h.timers.items[t["id"]])
+        await h.timers.done(h.timers.items[t["id"]])
         ok(panel_demo.STATE["bf_test_room_led"]["20"] is False and "Wyłączone: ROOM LED" in h.flash["text"], h.flash)
         h.timers.cancel(t["id"])
         st, r = await call("POST", "/api/command", {"text": "za godzinę wyłącz komputer", "speak": False})
@@ -324,7 +325,7 @@ async def service():
         saved[0]["end"] = time.time() - 1800                       # "wylacz komputer" minelo pol godziny temu
         saved.append(dict(saved[1], id="t9", end=time.time() - 1800, action={"type": "set", "ids": ["x"], "on": True}))
         f.write_text(json.dumps(saved))
-        t2 = hub.Timers(h, f)
+        t2 = Timers(h, f)
         ids = set(t2.items)
         ok(len(ids) == 2 and "t9" not in ids, ("spoznione wylaczenie zostaje, spoznione wlaczenie pomijane", t2.items))
         ok(t2.add(60)["id"] not in ids, "numery sie nie powtarzaja")
@@ -340,11 +341,11 @@ async def service():
         st, r = await call("POST", "/api/command", {"text": "co jest na liście zakupów", "speak": False})
         ok(r["reply"] == "Lista zakupów: Chleb, Jajka.", r)
         ok((await call("POST", "/api/lists/inna", {"text": "x"}))[0] == 400, "nieznana lista")
-        r = await h.tool_call("lista", {"operacja": "dodaj", "pozycje": ["kawa"]})
+        r = await h.tools.call("lista", {"operacja": "dodaj", "pozycje": ["kawa"]})
         ok(r["ok"] and h.lists.data["zakupy"][-1]["text"] == "Kawa", "asystent: lista")
-        r = await h.tool_call("uruchom_scene", {"nazwa": "film"})
+        r = await h.tools.call("uruchom_scene", {"nazwa": "film"})
         ok(r["ok"], r)
-        r = await h.tool_call("ustaw_urzadzenie", {"id": "bf_test_room_led", "on": False, "za_minut": 5})
+        r = await h.tools.call("ustaw_urzadzenie", {"id": "bf_test_room_led", "on": False, "za_minut": 5})
         ok(r["ok"] and "za 5 minut" in r["zaplanowano"], r)
         # --- zle zapytania: 400 z opisem, nigdy 500
         for p in ("/api/timers", "/api/all", "/api/command", "/api/screen", "/api/say", "/api/scan", "/api/lan/add", "/api/automations/save", "/api/sensors", "/api/device/x"):
@@ -354,7 +355,7 @@ async def service():
         ok((await call("POST", "/api/timers", {"seconds": "abc"}))[0] == 400 and (await call("GET", "/api/energy/total?from=x"))[0] == 400, "tekst zamiast liczby")
         # --- zuzycie zarowki to szacunek, a nie zero
         await h.energy.tick(time.time())
-        ok(h._uid_map()["bf_test_room_led"] == "szac:bf_test_room_led", h._uid_map())
+        ok(h.catalog.uid_map()["bf_test_room_led"] == "szac:bf_test_room_led", h.catalog.uid_map())
         ok((await call("POST", "/api/qr", {"text": "WIFI:T:WPA;S:Gosc;P:haslo;;"}))[1]["svg"].startswith("<svg"), "kod QR")
     # --- Tuya: zla wersja protokolu w devices.json znaleziona sama; dwa nieudane odczyty = offline
     class Dev(panel_demo.FakeDevice):
@@ -370,7 +371,7 @@ async def service():
             return super().status() if self.v == 3.4 else {"Error": "Check device key or version", "Err": "914"}
     old, panel_demo.tinytuya.Device = panel_demo.tinytuya.Device, Dev
     try:
-        t = hub.TuyaDevice({"id": "bf_test_komputer", "key": "k", "ip": "10.0.0.5", "version": "3.3", "category": "cz"}, {})
+        t = TuyaDevice({"id": "bf_test_komputer", "key": "k", "ip": "10.0.0.5", "version": "3.3", "category": "cz"}, {})
         mono, time.monotonic = time.monotonic, lambda: 40.0        # 40 s po wlaczeniu komputera: szukanie wersji nie moze czekac
         t.poll()
         time.monotonic = mono
@@ -380,10 +381,10 @@ async def service():
         ok(t.online and not t.fresh, "jeden nieudany odczyt")
         t.poll()
         ok(not t.online, "dwa")
-        s = hub.TuyaDevice({"id": "bf_czujnik", "key": "k", "category": "wsdcg", "mapping": {"1": {"code": "va_temperature", "values": {"scale": 1}}, "2": {"code": "va_humidity", "values": {}}}}, {})
+        s = TuyaDevice({"id": "bf_czujnik", "key": "k", "category": "wsdcg", "mapping": {"1": {"code": "va_temperature", "values": {"scale": 1}}, "2": {"code": "va_humidity", "values": {}}}}, {})
         s.dps = {"1": 215, "2": 48}
         ok(s.entities() == [] and s.sensor_values() == {"temperature": 21.5, "humidity": 48}, "czujnik Tuya to nie gniazdko")
-        r = hub.TuyaDevice({"id": "bf_radar", "key": "k", "category": "hps", "mapping": {"1": {"code": "presence_state"}}}, {})
+        r = TuyaDevice({"id": "bf_radar", "key": "k", "category": "hps", "mapping": {"1": {"code": "presence_state"}}}, {})
         r.dps = {"1": "presence"}
         ok(r.sensor_values() == {"occupancy": True} and sensors.value_text("occupancy", True) == "ktoś jest", "radar mmWave")
     finally:

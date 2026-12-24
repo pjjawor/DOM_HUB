@@ -3,8 +3,8 @@ droga przez baze kolektora (kWh w godzinach) i historia po wylaczeniu. Uruchom: 
 import asyncio, json, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
-import estimates  # noqa: E402
-from energy import Store  # noqa: E402
+from domhub.energy import estimates  # noqa: E402
+from domhub.energy.collector import Store  # noqa: E402
 
 N = 0
 

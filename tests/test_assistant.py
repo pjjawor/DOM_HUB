@@ -7,11 +7,11 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import panel_demo  # noqa: E402  (atrapy tinytuya i mowy)
-import assistant  # noqa: E402
-import inputs  # noqa: E402
-import intents  # noqa: E402
-import news  # noqa: E402
-import sheet_setup  # noqa: E402
+from domhub.assistant import llm as assistant  # noqa: E402
+from domhub.screen import inputs  # noqa: E402
+from domhub.assistant import intents  # noqa: E402
+from domhub.info import news  # noqa: E402
+from domhub.system import sheet_setup  # noqa: E402
 
 N = 0
 
@@ -162,17 +162,17 @@ async def main():
     async def say(text):
         said.append(text)
         await asyncio.sleep(0.05)
-    h.speaker.say = say
-    names = {e["id"]: e["name"] for e in h.entities()}
+    h.sound.speaker.say = say
+    names = {e["id"]: e["name"] for e in h.catalog.entities()}
 
-    r = await h.handle_text("ile prądu zużyła lodówka wczoraj", speak=False)
+    r = await h.dialog.handle_text("ile prądu zużyła lodówka wczoraj", speak=False)
     exp = await assistant.Energy(h.energy, h.energy.tz).kwh(["bf_test_lodowka"], "yesterday")
     ok("LODÓWKA wczoraj zużyła" in r and exp["kwh"] > 0.5 and assistant.say_kwh(exp["kwh"]) in r, r)
-    r = await h.handle_text("ile prądu zużyłem dzisiaj", speak=False)
+    r = await h.dialog.handle_text("ile prądu zużyłem dzisiaj", speak=False)
     ok(r.startswith("Dzisiaj zużycie wynosi") and "Najwięcej" in r, r)
-    r = await h.handle_text("ile teraz pobiera komputer", speak=False)
+    r = await h.dialog.handle_text("ile teraz pobiera komputer", speak=False)
     ok(r.startswith("KOMPUTER pobiera teraz") and "wat" in r, r)
-    r = await h.handle_text("ile kosztowała lodówka w tym miesiącu", speak=False)
+    r = await h.dialog.handle_text("ile kosztowała lodówka w tym miesiącu", speak=False)
     ok("Nie mogę sprawdzić kosztu w arkuszu" in r and "kilowatogodzin" in r, r)
 
     # arkusz podlaczony (atrapa odpowiedzi Apps Script)
@@ -187,7 +187,7 @@ async def main():
     h.energy._post = post
     h.energy.sheet["configured"] = True
     said.clear()
-    r = await h.handle_text("ile pieniędzy zabrał mi piekarnik w tym tygodniu", speak=True)
+    r = await h.dialog.handle_text("ile pieniędzy zabrał mi piekarnik w tym tygodniu", speak=True)
     q = [p for p in asked if p.get("action") == "koszt"][-1]
     ok(q["ids"] == ["tuya:bf_test_piekarnik"] and q["to"] > q["from"], q)
     ok(r == "PIEKARNIK kosztował w tym tygodniu 12 złotych i 10 groszy, zużycie 12,3 kilowatogodziny.", r)
@@ -222,7 +222,7 @@ async def main():
     ok(h.llm.provider() == "claude", h.llm.provider())
     said.clear()
     t0 = time.time()
-    r = await h.handle_text("czy w tym miesiącu lodówka była droższa niż zwykle", speak=True)
+    r = await h.dialog.handle_text("czy w tym miesiącu lodówka była droższa niż zwykle", speak=True)
     ok(r == "Lodówka w tym miesiącu kosztowała 12 złotych i 10 groszy.", r)
     ok(said[0] == "Chwileczkę, sprawdzam." and said[-1] == r and len(said) == 2, f"jedno 'chwileczke' mimo wolnego narzedzia: {said}")
     ok(calls[0]["key"] == "sk-ant-test" and calls[0]["body"]["model"] == "claude-haiku-5-5"
@@ -230,14 +230,14 @@ async def main():
     ok(calls[1]["body"]["messages"][-1]["content"][0]["tool_use_id"] == "t1", "wynik narzedzia wraca do modelu")
     ok(time.time() - t0 < 6, "bez zbednych opoznien")
     # narzedzie przelaczania szanuje blokade
-    await h.save_prefs({"bf_test_lodowka": {"protect": "lock"}}) if asyncio.iscoroutinefunction(h.save_prefs) else h.save_prefs({"bf_test_lodowka": {"protect": "lock"}})
-    out = await h.tool_call("ustaw_urzadzenie", {"id": "bf_test_lodowka", "on": False})
+    await h.prefs.save({"bf_test_lodowka": {"protect": "lock"}}) if asyncio.iscoroutinefunction(h.prefs.save) else h.prefs.save({"bf_test_lodowka": {"protect": "lock"}})
+    out = await h.tools.call("ustaw_urzadzenie", {"id": "bf_test_lodowka", "on": False})
     ok(out["ok"] is False and "zablokowane" in str(out["bledy"]), out)
-    lst = await h.tool_call("lista_urzadzen", {})
+    lst = await h.tools.call("lista_urzadzen", {})
     ok(any(x["zablokowane"] for x in lst["urzadzenia"]), "model widzi blokade")
     # lokalne polecenia nie ida do Claude
     n = len(calls)
-    r = await h.handle_text("ustaw czerwone światło", speak=False)
+    r = await h.dialog.handle_text("ustaw czerwone światło", speak=False)
     ok(r == "Gotowe." and len(calls) == n and panel_demo.STATE["bf_test_room_led"]["21"] == "colour", r)
     # --- Gemini z narzedziami (atrapa generateContent): rownolegle wywolania, thoughtSignature, id ---
     gcalls = []
@@ -269,9 +269,9 @@ async def main():
     ok(h.llm.provider() == "gemini", h.llm.provider())
     panel_demo.STATE["bf_test_mikrofala"]["1"] = True
     # mikrofala bez ochrony "Pytaj" (z ochrona glos najpierw dopytuje - tests/test_engines.py)
-    await h.save_prefs({"bf_test_mikrofala": {"protect": "none"}}) if asyncio.iscoroutinefunction(h.save_prefs) else h.save_prefs({"bf_test_mikrofala": {"protect": "none"}})
+    await h.prefs.save({"bf_test_mikrofala": {"protect": "none"}}) if asyncio.iscoroutinefunction(h.prefs.save) else h.prefs.save({"bf_test_mikrofala": {"protect": "none"}})
     h.llm.history = []
-    r = await h.handle_text("jak tam komputer wczoraj, a mikrofala niech odpocznie", speak=False)
+    r = await h.dialog.handle_text("jak tam komputer wczoraj, a mikrofala niech odpocznie", speak=False)
     exp = await assistant.Energy(h.energy, h.energy.tz).kwh(["bf_test_komputer"], "yesterday")
     ok(r == f"Komputer wczoraj zużył {assistant.say_kwh(exp['kwh'])}, a mikrofalę wyłączyłam.", r)
     ok("Najpierw sprawdzę" not in r, "myśli modelu (thought) nie są czytane na głos")
@@ -293,16 +293,16 @@ async def main():
     ok(b2["contents"][-1]["role"] == "user" and [(f["id"], f["name"]) for f in frs] == [("c1", "zuzycie_pradu"), ("c2", "ustaw_urzadzenie")]
        and frs[1]["response"]["ok"] is True, "jedna odpowiedź na każde wywołanie, z id i nazwą, w kolejności")
     GSTATE["mode"] = "text"
-    r = await h.handle_text("co mogę zrobić na obiad", speak=False)
+    r = await h.dialog.handle_text("co mogę zrobić na obiad", speak=False)
     ok(r.startswith("Może pierogi"), r)
     hist = gcalls[-1]["body"]["contents"]
     ok(hist[0]["role"] == "user" and hist[1]["role"] == "model" and len(hist) == 3, "krótka historia rozmowy")
     GSTATE["mode"] = "limit"
-    r = await h.handle_text("opowiedz kawał", speak=False)
+    r = await h.dialog.handle_text("opowiedz kawał", speak=False)
     ok("darmowy limit Gemini" in r, r)
     ok(assistant.clean_args("ustaw_urzadzenie", {"brightness": 40.0, "temp": "70", "on": "tak"})
        == {"brightness": 40, "temp": 70, "on": True}, "ujednolicanie argumentów")
-    out = await h.tool_call("ustaw_urzadzenie", {"id": "nie_ma", "on": True})
+    out = await h.tools.call("ustaw_urzadzenie", {"id": "nie_ma", "on": True})
     ok(out["ok"] is False and "nie ma urządzenia" in out["blad"], out)
     h.cfg["gemini"].update(api_key="")
 

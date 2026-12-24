@@ -7,10 +7,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "app"))
 import panel_demo  # noqa: E402  (atrapa modulu speech dla huba)
-import assistant  # noqa: E402
-import live  # noqa: E402
-import transcribe  # noqa: E402
-import wake  # noqa: E402
+from domhub.assistant import llm as assistant  # noqa: E402
+from domhub.voice import live  # noqa: E402
+from domhub.voice import transcribe  # noqa: E402
+from domhub.voice import wake  # noqa: E402
 from aiohttp import ClientSession, WSMsgType, web  # noqa: E402
 
 N = 0
@@ -36,10 +36,10 @@ SPEECH = voice_pcm()
 HISS = b"".join(int(60 * math.sin(i * 1.7)).to_bytes(2, "little", signed=True) for i in range(32000))
 
 # --- przyciecie nagrania tuz za "Hej Mochi" (czasy slow z Vosk) -------------------------------------
-sys.modules.pop("speech", None)
+sys.modules.pop("domhub.voice.speech", None)
 import importlib  # noqa: E402
-speech = importlib.import_module("speech")
-sys.modules["speech"] = panel_demo.speech          # hub dalej z atrapa
+speech = importlib.import_module("domhub.voice.speech")
+sys.modules["domhub.voice.speech"] = panel_demo.speech          # hub dalej z atrapa
 
 
 class WRec:
@@ -208,64 +208,64 @@ async def main():
     gurl = "http://127.0.0.1:18691/v1beta/models/{model}:generateContent"
     transcribe.URL = gurl
     h.cfg["assistant"].update(provider="gemini", gemini_url=gurl, route="llm_only")
-    h.live_url = "ws://127.0.0.1:18691/live?key={key}"
+    h.voice.live_url = "ws://127.0.0.1:18691/live?key={key}"
     try:
         # --- wybor silnika i schodzenie nizej ---------------------------------------------------------
-        ok(h.voice_engine() == "transcribe" and h.engine_now() == "local", "bez klucza: lokalnie")
+        ok(h.voice.engine() == "transcribe" and h.voice.engine_now() == "local", "bez klucza: lokalnie")
         h.cfg["gemini"]["api_key"] = "AIza-test"
-        ok(h.engine_now() == "transcribe", h.engine_now())
+        ok(h.voice.engine_now() == "transcribe", h.voice.engine_now())
         h.cfg["voice"]["engine"] = "live"
-        ok(h.engine_now("phone") == "live" and h.engine_now("home") == "audio", "Live tylko z telefonu, w domu jedno zapytanie")
+        ok(h.voice.engine_now("phone") == "live" and h.voice.engine_now("home") == "audio", "Live tylko z telefonu, w domu jedno zapytanie")
         h.cfg["assistant"]["provider"] = "claude"
         h.cfg["assistant"]["claude_api_key"] = "sk-test"
-        ok(h.engine_now("home") == "transcribe", "Claude nie przyjmuje dzwieku -> przepisanie")
+        ok(h.voice.engine_now("home") == "transcribe", "Claude nie przyjmuje dzwieku -> przepisanie")
         h.cfg["assistant"].update(provider="gemini", claude_api_key="")
-        h.live_block_until = time.time() + 60
-        ok(h.engine_now("phone") == "audio", "Live po bledzie: chwilowo jedno zapytanie")
-        h.live_block_until = 0
+        h.voice.live_block_until = time.time() + 60
+        ok(h.voice.engine_now("phone") == "audio", "Live po bledzie: chwilowo jedno zapytanie")
+        h.voice.live_block_until = 0
         h.cfg["voice"]["stt"] = "vosk"
         h.cfg["voice"]["engine"] = "transcribe"
-        ok(h.voice_engine() == "local", "stary wybor 'tylko Vosk' = lokalnie")
+        ok(h.voice.engine() == "local", "stary wybor 'tylko Vosk' = lokalnie")
         h.cfg["voice"]["stt"] = "auto"
 
         # --- potwierdzenie glosem: ochrona "Pytaj" (domyslna dla gniazdek) -------------------------------
         panel_demo.STATE["bf_test_piekarnik"]["1"] = False
         h.cfg["assistant"]["route"] = "local_first"
-        r = await h.handle_text("włącz piekarnik", speak=False)
+        r = await h.dialog.handle_text("włącz piekarnik", speak=False)
         ok(r.startswith("Czy na pewno włączyć") and "PIEKARNIK" in r and panel_demo.STATE["bf_test_piekarnik"]["1"] is False,
            ("najpierw pytanie, nic nie wlaczone", r))
-        ok(h.engine_now() == "transcribe", "przy pytaniu o potwierdzenie: tekst (przepisanie)")
-        r = await h.handle_text("tak", speak=False)
-        ok(r.startswith("Gotowe, włączyłam") and panel_demo.STATE["bf_test_piekarnik"]["1"] is True and h.pending is None, r)
-        r = await h.handle_text("wyłącz piekarnik", speak=False)
-        r = await h.handle_text("nie", speak=False)
+        ok(h.voice.engine_now() == "transcribe", "przy pytaniu o potwierdzenie: tekst (przepisanie)")
+        r = await h.dialog.handle_text("tak", speak=False)
+        ok(r.startswith("Gotowe, włączyłam") and panel_demo.STATE["bf_test_piekarnik"]["1"] is True and h.confirm.pending is None, r)
+        r = await h.dialog.handle_text("wyłącz piekarnik", speak=False)
+        r = await h.dialog.handle_text("nie", speak=False)
         ok(r.startswith("Dobrze") and panel_demo.STATE["bf_test_piekarnik"]["1"] is True, ("'nie' anuluje", r))
-        r = await h.handle_text("wyłącz piekarnik", speak=False)
-        r = await h.handle_text("jaka jest godzina", speak=False)
-        ok(h.pending is None and panel_demo.STATE["bf_test_piekarnik"]["1"] is True, "inne polecenie: potwierdzenie przepada")
-        r = await h.handle_text("tak", speak=False)
+        r = await h.dialog.handle_text("wyłącz piekarnik", speak=False)
+        r = await h.dialog.handle_text("jaka jest godzina", speak=False)
+        ok(h.confirm.pending is None and panel_demo.STATE["bf_test_piekarnik"]["1"] is True, "inne polecenie: potwierdzenie przepada")
+        r = await h.dialog.handle_text("tak", speak=False)
         ok(panel_demo.STATE["bf_test_piekarnik"]["1"] is True, "samo 'tak' bez pytania nic nie wlacza")
-        h.save_prefs({"bf_test_piekarnik": {"protect": "none"}})
-        r = await h.handle_text("wyłącz piekarnik", speak=False)
+        h.prefs.save({"bf_test_piekarnik": {"protect": "none"}})
+        r = await h.dialog.handle_text("wyłącz piekarnik", speak=False)
         ok(r == "Gotowe." and panel_demo.STATE["bf_test_piekarnik"]["1"] is False, ("bez ochrony: od razu", r))
-        h.save_prefs({"bf_test_piekarnik": {"protect": "confirm"}})
+        h.prefs.save({"bf_test_piekarnik": {"protect": "confirm"}})
         # model z narzedziem: dostaje "wymaga_potwierdzenia", nic sie nie dzieje
-        out = await h.tool_call("ustaw_urzadzenie", {"id": "bf_test_piekarnik", "on": True})
+        out = await h.tools.call("ustaw_urzadzenie", {"id": "bf_test_piekarnik", "on": True})
         ok(out["ok"] is False and out["wymaga_potwierdzenia"] and "Czy na pewno włączyć PIEKARNIK?" in out["polecenie"]
            and panel_demo.STATE["bf_test_piekarnik"]["1"] is False, out)
-        h.last_user = ("tak, włącz", time.time())
-        out = await h.tool_call("ustaw_urzadzenie", {"id": "bf_test_piekarnik", "on": True})
+        h.confirm.last_user = ("tak, włącz", time.time())
+        out = await h.tools.call("ustaw_urzadzenie", {"id": "bf_test_piekarnik", "on": True})
         ok(out["ok"] is True and panel_demo.STATE["bf_test_piekarnik"]["1"] is True, ("Live: drugie wywolanie po 'tak'", out))
-        await h.tool_call("ustaw_urzadzenie", {"id": "bf_test_piekarnik", "on": False})
-        h.last_user = ("nie wiem", time.time())
-        out = await h.tool_call("ustaw_urzadzenie", {"id": "bf_test_piekarnik", "on": False})
+        await h.tools.call("ustaw_urzadzenie", {"id": "bf_test_piekarnik", "on": False})
+        h.confirm.last_user = ("nie wiem", time.time())
+        out = await h.tools.call("ustaw_urzadzenie", {"id": "bf_test_piekarnik", "on": False})
         ok(out["ok"] is False and panel_demo.STATE["bf_test_piekarnik"]["1"] is True, "bez 'tak' model sam nie potwierdzi")
-        h.pending = None
+        h.confirm.pending = None
         # silnik lokalny: bez modelu, nawet przy "wszystko model"
         h.cfg["assistant"]["route"] = "llm_only"
         h.cfg["voice"]["engine"] = "local"
         n0 = len(G["calls"])
-        r = await h.handle_text("zgaś światło", speak=False)
+        r = await h.dialog.handle_text("zgaś światło", speak=False)
         ok(r == "Gotowe." and len(G["calls"]) == n0, ("tylko lokalnie: bez zapytan do Google", r))
 
         # --- "Jedno zapytanie": nagranie + narzedzia w jednym zapytaniu --------------------------------
@@ -273,7 +273,7 @@ async def main():
         h.llm.history = []
         panel_demo.STATE["bf_test_room_led"]["20"] = True
         G["mode"] = "tool"
-        res = await h.voice_question(SPEECH, "zgaś", "phone")
+        res = await h.voice.question(SPEECH, "zgaś", "phone")
         c = [x for x in G["calls"] if "transcribe" not in x["model"]]
         b0 = c[-2]["body"]
         parts = b0["contents"][-1]["parts"]
@@ -284,25 +284,25 @@ async def main():
         ok(h.llm.history[-2] == {"role": "user", "content": "zgaś światło w pokoju"}, "historia z tekstem, nie z nagraniem")
         # cisza: nic nie idzie do Google
         n0 = len(G["calls"])
-        res = await h.voice_question(HISS, "", "phone")
+        res = await h.voice.question(HISS, "", "phone")
         ok(res["via"] == "silence" and len(G["calls"]) == n0, ("szum: nic nie wyslane", res))
         # model nic nie uslyszal
         G.update(mode="ok", reply="Usłyszałam: (nic)")
-        res = await h.voice_question(SPEECH, "", "phone")
+        res = await h.voice.question(SPEECH, "", "phone")
         ok(res["q"] == "" and res["a"] == "", res)
         # limit -> przepisanie + asystent (pytanie nie przepada), przez minute bez prob
         G.update(mode="429", tr="która godzina")
-        res = await h.voice_question(SPEECH, "która", "phone")
-        ok(res == {"q": "która godzina", "a": None, "via": "gemini"} and h.audio_block_until > time.time() + 50, res)
-        h.audio_block_until = 0
+        res = await h.voice.question(SPEECH, "która", "phone")
+        ok(res == {"q": "która godzina", "a": None, "via": "gemini"} and h.voice.audio_block_until > time.time() + 50, res)
+        h.voice.audio_block_until = 0
         G.update(mode="ok", reply="Usłyszałam: jaka pogoda\nSłonecznie, 5 stopni.")
         # telefon: odpowiedz od razu w zdarzeniu "answer"
         det = FakeDet("jaka pogoda", SPEECH)
 
         async def pw(level):
             return det
-        h.phone_wake = pw
-        h._wake_claim = ("", 0.0)
+        h.phones.detector = pw
+        h.phones._claim = ("", 0.0)
         async with ClientSession() as cs:
             evs, _ = await phone(cs, 18690, [b"\0" * 3200] * 4)
             ok(evs[0]["engine"] == "audio" and evs[1]["ev"] == "wake" and "live" not in evs[1], evs[:2])
@@ -315,8 +315,8 @@ async def main():
 
             async def pw2(level):
                 return det2
-            h.phone_wake = pw2
-            h._wake_claim = ("", 0.0)
+            h.phones.detector = pw2
+            h.phones._claim = ("", 0.0)
 
             async def follow(ws, evs, audio):
                 await ws.send_json({"op": "listen", "seconds": 8})      # dalsza rozmowa bez "Hej Mochi"
@@ -358,30 +358,30 @@ async def main():
 
             async def pw3(level):
                 return det3
-            h.phone_wake = pw3
-            h._wake_claim = ("", 0.0)
+            h.phones.detector = pw3
+            h.phones._claim = ("", 0.0)
             evs, _ = await phone(cs, 18690, [b"\x03\x00" * 1600] * 6, until=("live_done", "answer", "text"))
             ok(LV["conns"] == 2 and "inputAudioTranscription" in LV["setups"][1] and not LV["setups"][1]["inputAudioTranscription"],
                ("druga proba bez slownika", LV["setups"]))
             ok(evs[-1]["ev"] == "live_done", evs[-1])
-            h.live_url = "ws://127.0.0.1:1/brak?key={key}"
-            h._wake_claim = ("", 0.0)
+            h.voice.live_url = "ws://127.0.0.1:1/brak?key={key}"
+            h.phones._claim = ("", 0.0)
             det3.n = 0
             G.update(mode="ok", reply="Usłyszałam: zgaś światło w pokoju\nGotowe.")
             evs, _ = await phone(cs, 18690, [b"\x03\x00" * 1600] * 6, until=("live_done", "answer", "text"))
-            ok(evs[-1]["ev"] == "answer" and evs[-1]["a"] == "Gotowe." and h.live_block_until > time.time() + 200 and h.live_error,
-               ("Live nie dziala: odpowiada jedno zapytanie", evs[-1], h.live_error))
-            h.live_block_until = 0
+            ok(evs[-1]["ev"] == "answer" and evs[-1]["a"] == "Gotowe." and h.voice.live_block_until > time.time() + 200 and h.voice.live_error,
+               ("Live nie dziala: odpowiada jedno zapytanie", evs[-1], h.voice.live_error))
+            h.voice.live_block_until = 0
 
         # --- martwy mikrofon DomHuba: panel podpowiada, zeby mowic przez telefon ----------------------------
         lis = speech.VoiceListener({"wake_words": ["hej mochi"], "model_dir": "/brak"}, lambda *a: None)
         lis.started_at = time.time() - 600
         lis.heard_at = time.time() - 400
-        h.listener = lis
-        ok(h.mic_silent() and h.voice_info and (await h.voice_info())["mic_silent"] is True, "od kilku minut cisza -> podpowiedz")
+        h.voice.listener = lis
+        ok(h.voice.mic_silent() and h.voice.info and (await h.voice.info())["mic_silent"] is True, "od kilku minut cisza -> podpowiedz")
         lis.heard_at = time.time() - 10
-        ok(not h.mic_silent(), "cos slychac -> bez podpowiedzi")
-        h.listener = None
+        ok(not h.voice.mic_silent(), "cos slychac -> bez podpowiedzi")
+        h.voice.listener = None
 
         # --- ustawienia przez API --------------------------------------------------------------------
         async with ClientSession() as cs:
@@ -396,7 +396,7 @@ async def main():
             ok(st["ok"] and st["voice"]["engine"] == "audio" and st["voice"]["live_voice"] == "Aoede"
                and st["assistant"]["gemini_model"] == "gemini-3.5-flash-lite", st.get("voice", {}).get("engine"))
             import tomllib
-            cfgt = tomllib.loads(h.cfg_path.read_text(encoding="utf-8"))
+            cfgt = tomllib.loads(h.config.path.read_text(encoding="utf-8"))
             ok(cfgt["voice"]["engine"] == "audio" and cfgt["gemini"]["model"] == "gemini-3.5-flash-lite", cfgt.get("voice"))
             async with cs.put("http://127.0.0.1:18690/api/settings", json={"voice": {"engine": "zly"}}) as rr:
                 ok(rr.status == 400, "zly silnik odrzucony")

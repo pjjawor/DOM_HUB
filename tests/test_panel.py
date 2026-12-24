@@ -6,8 +6,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import panel_demo  # noqa: E402  (podmienia tinytuya i speech, zanim zaladuje hub)
-import hub  # noqa: E402
-import sheet_setup  # noqa: E402
+from domhub.devices.light import hex_to_hsv, hsv_format, hsv_parse, hsv_to_hex  # noqa: E402
+from domhub.devices.tuya import TuyaDevice  # noqa: E402
+from domhub.screen.panel import WEB_DIR, validate_panel  # noqa: E402
+from domhub.system import sheet_setup  # noqa: E402
 
 N = 0
 
@@ -20,16 +22,16 @@ def ok(cond, msg):
 
 
 # --- konwersje kolorow ---------------------------------------------------------------
-ok(hub.hsv_format(360, 1000, 1000) == "016803e803e8", hub.hsv_format(360, 1000, 1000))
-ok(hub.hsv_parse("016803e803e8") == (360, 1000, 1000), "hsv_parse")
-ok(hub.hsv_parse("zly") is None and hub.hsv_parse(None) is None, "hsv_parse zle dane")
-ok(hub.hex_to_hsv("#ff0000") == (0, 1000, 1000), hub.hex_to_hsv("#ff0000"))
-ok(hub.hex_to_hsv("#0000ff")[0] == 240, "niebieski 240")
-ok(hub.hsv_to_hex(120, 1000) == "#00ff00", hub.hsv_to_hex(120, 1000))
+ok(hsv_format(360, 1000, 1000) == "016803e803e8", hsv_format(360, 1000, 1000))
+ok(hsv_parse("016803e803e8") == (360, 1000, 1000), "hsv_parse")
+ok(hsv_parse("zly") is None and hsv_parse(None) is None, "hsv_parse zle dane")
+ok(hex_to_hsv("#ff0000") == (0, 1000, 1000), hex_to_hsv("#ff0000"))
+ok(hex_to_hsv("#0000ff")[0] == 240, "niebieski 240")
+ok(hsv_to_hex(120, 1000) == "#00ff00", hsv_to_hex(120, 1000))
 
 # --- polecenia dla zarowki v2 (ROOM LED z fixtures) ---------------------------------
 raw = next(d for d in panel_demo.FIX if d["category"] == "dj")
-bulb = hub.TuyaDevice(raw, {})
+bulb = TuyaDevice(raw, {})
 bulb.dps = {"20": True, "21": "white", "22": 500, "23": 300, "24": "000003e803e8"}
 bulb._classify()
 e = bulb.entities()[0]
@@ -52,15 +54,15 @@ v = bulb.command(bulb.id, on=False)
 ok(v == {"20": False}, v)
 
 # --- walidacja ukladu ---------------------------------------------------------------------
-default = json.loads((hub.HERE / "web" / "default_panel.json").read_text(encoding="utf-8"))
-ok(hub.validate_panel(default)["pages"][0]["title"] == "Dom", "domyslny uklad poprawny")
-p = hub.validate_panel({"pages": [{"title": "A", "modules": [{"type": "clock", "x": 11, "y": 7, "w": 5, "h": 5},
+default = json.loads((WEB_DIR / "default_panel.json").read_text(encoding="utf-8"))
+ok(validate_panel(default)["pages"][0]["title"] == "Dom", "domyslny uklad poprawny")
+p = validate_panel({"pages": [{"title": "A", "modules": [{"type": "clock", "x": 11, "y": 7, "w": 5, "h": 5},
                                                                {"bad": 1}, "x"]}]})
 m = p["pages"][0]["modules"]
 ok(len(m) == 1 and (m[0]["x"], m[0]["y"], m[0]["w"], m[0]["h"]) == (11, 7, 1, 1), f"przyciecie do siatki: {m}")
 for bad in ({}, {"pages": []}, {"pages": "x"}, {"pages": [{"modules": [{"type": "x"}] * 170}]}):
     try:
-        hub.validate_panel(bad)
+        validate_panel(bad)
         ok(False, f"powinien odrzucic {str(bad)[:40]}")
     except ValueError:
         ok(True, "")
@@ -180,7 +182,7 @@ async def main():
         ok(panel_demo.STATE["bf_test_lodowka"]["1"] == before, "zablokowana lodowka bez zmian")
         st, res = await call("POST", "/api/all", {"kind": "any", "on": not before})
         ok(panel_demo.STATE["bf_test_lodowka"]["1"] == before, "/api/all pomija zablokowane")
-        reply = await h.run_intent({"kind": "lights", "targets": ["bf_test_lodowka"], "on": False}, "wylacz lodowke")
+        reply = await h.answers.run({"kind": "lights", "targets": ["bf_test_lodowka"], "on": False}, "wylacz lodowke")
         ok("zablokowane" in reply and panel_demo.STATE["bf_test_lodowka"]["1"] == before, reply)
         await call("POST", "/api/reload", {})
         st, res = await call("POST", "/api/device/bf_test_lodowka", {"on": not before})

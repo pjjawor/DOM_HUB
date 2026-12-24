@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
-import tuya_cloud as tc  # noqa: E402
+from domhub.devices import tuya_cloud as tc  # noqa: E402
 
 passed = 0
 

@@ -15,8 +15,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import panel_demo  # noqa: E402  (atrapy tinytuya i speech dla uslugi)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
-import audio  # noqa: E402
-import wake  # noqa: E402
+from domhub.voice import audio  # noqa: E402
+from domhub.voice import wake  # noqa: E402
 
 N = 0
 
@@ -168,9 +168,9 @@ vosk_mod.Model, vosk_mod.KaldiRecognizer, vosk_mod.SetLogLevel = FakeModel, Fake
 sd_mod = types.ModuleType("sounddevice")
 sd_mod.RawInputStream, sd_mod.query_devices = FakeStream, lambda: devs
 sys.modules["vosk"], sys.modules["sounddevice"] = vosk_mod, sd_mod
-del sys.modules["speech"]                      # prawdziwy modul mowy zamiast atrapy z panel_demo
+del sys.modules["domhub.voice.speech"]                      # prawdziwy modul mowy zamiast atrapy z panel_demo
 import importlib  # noqa: E402
-speech = importlib.import_module("speech")
+speech = importlib.import_module("domhub.voice.speech")
 speech.Utterance.GRACE = 0          # testy ponizej: wynik od razu po koncu zdania; zapas na pauze - osobny test
 events = []
 tmp = Path(panel_demo.tempfile.mkdtemp())
@@ -319,10 +319,10 @@ async def api_test():
             ok(r.status == 400, "zla czulosc odrzucona")
         async with cs.put(base + "/api/voice", json={"wake_sensitivity": "normal"}) as r:
             ok((await r.json())["wake_sensitivity"] == "normal" and h.cfg["voice"]["wake_sensitivity"] == "normal", "czulosc zapisana")
-        ok(h.claim_wake("dom") and not h.claim_wake("telefon-1") and h.claim_wake("dom"), "jedno slowo budzace = jedno urzadzenie")
-        h._wake_claim = ("dom", time.monotonic() - 2)
-        ok(h.claim_wake("telefon-1"), "po 1,5 s kolejne wolanie moze przejac inne urzadzenie")
-        h._wake_claim = ("", 0.0)
+        ok(h.phones.claim("dom") and not h.phones.claim("telefon-1") and h.phones.claim("dom"), "jedno slowo budzace = jedno urzadzenie")
+        h.phones._claim = ("dom", time.monotonic() - 2)
+        ok(h.phones.claim("telefon-1"), "po 1,5 s kolejne wolanie moze przejac inne urzadzenie")
+        h.phones._claim = ("", 0.0)
 
         # telefon: /ws/wake na modelu z dysku (nasluch w domu wylaczony), atrapa vosk
         async with cs.ws_connect(base + "/ws/wake") as ws:
@@ -333,10 +333,10 @@ async def api_test():
         h.cfg["voice"]["model_dir"] = str(zepsuty)
         async with cs.ws_connect(base + "/ws/wake") as ws:
             m = await ws.receive_json(timeout=5)
-            ok(m["ev"] == "error" and "wczytać modelu" in m["error"] and h._phone_model is None,
+            ok(m["ev"] == "error" and "wczytać modelu" in m["error"] and h.phones._model is None,
                f"uszkodzony model: czytelny blad zamiast zerwanego polaczenia {m}")
         h.cfg["voice"]["model_dir"] = str(tmp)
-        h._phone_model = None
+        h.phones._model = None
         SCRIPT.update(wake=["", "hej moczy", "hej moczy"])
         async with cs.ws_connect(base + "/ws/wake") as ws:
             m = await ws.receive_json(timeout=5)
@@ -346,7 +346,7 @@ async def api_test():
             await ws.send_bytes(b"\0" * 3200)
             m = await ws.receive_json(timeout=5)
             ok(m == {"ev": "wake", "phrase": "hej mochi", "listen": False}, m)
-            ok(len(h.phone_wakes) == 1, "telefon zapisany na liscie nasluchujacych")
+            ok(len(h.phones.listening) == 1, "telefon zapisany na liscie nasluchujacych")
             SCRIPT.update(wake=["hej moczy"])
             await ws.send_bytes(b"\0" * 3200)                 # po budzeniu wstrzymane do "resume"
             await asyncio.sleep(0.3)
@@ -356,22 +356,22 @@ async def api_test():
             m = await ws.receive_json(timeout=5)
             ok(m["ev"] == "wake", "po wznowieniu znowu slucha")
         await asyncio.sleep(0.2)
-        ok(not h.phone_wakes, "rozlaczony telefon usuniety z listy")
+        ok(not h.phones.listening, "rozlaczony telefon usuniety z listy")
         # glosnik w domu uslyszal pierwszy -> telefon dostaje "dup" i dalej czeka na slowo budzace
         async with cs.ws_connect(base + "/ws/wake?level=high") as ws:
             m = await ws.receive_json(timeout=5)
             ok(m["ev"] == "ready" and m["level"] == "high" and m["stt"] == "browser", m)
-            h._wake_claim = ("dom", time.monotonic())
+            h.phones._claim = ("dom", time.monotonic())
             SCRIPT.update(wake=["hej moczy", "hej moczy"])
             await ws.send_bytes(b"\0" * 3200)
             m = await ws.receive_json(timeout=5)
             ok(m == {"ev": "dup"}, f"odpowiada glosnik w domu: {m}")
-            h._wake_claim = ("", 0.0)
+            h.phones._claim = ("", 0.0)
             await ws.send_bytes(b"\0" * 3200)
             m = await ws.receive_json(timeout=5)
             ok(m["ev"] == "wake" and m["listen"] is False, "bez blokady telefon budzi sie od razu (bez 'resume')")
-            ok(h._wake_claim[0].startswith("telefon-"), "telefon zapisany jako ten, ktory odpowiada")
-        h._wake_claim = ("", 0.0)
+            ok(h.phones._claim[0].startswith("telefon-"), "telefon zapisany jako ten, ktory odpowiada")
+        h.phones._claim = ("", 0.0)
         # pytanie rozpoznaje DomHub (?stt=hub): po slowie budzacym ten sam strumien, podglad i wynik
         async with cs.ws_connect(base + "/ws/wake?stt=hub") as ws:
             m = await ws.receive_json(timeout=5)
@@ -393,7 +393,7 @@ async def api_test():
             await ws.send_str(json.dumps({"op": "listen", "seconds": 8}))
             await ws.send_bytes(b"\0" * 3200)
             ok(await ws.receive_json(timeout=5) == {"ev": "text", "text": "a jutro", "via": "vosk"}, "dalsza rozmowa bez 'Hej Mochi'")
-        h._wake_claim = ("", 0.0)
+        h.phones._claim = ("", 0.0)
         socks = [await cs.ws_connect(base + "/ws/wake") for _ in range(4)]
         msgs = [await w.receive_json(timeout=5) for w in socks]
         ok([x["ev"] for x in msgs] == ["ready", "ready", "ready", "error"], "najwyzej 3 telefony naraz")
@@ -401,19 +401,19 @@ async def api_test():
             await w.close()
         # polecenie: wolanie Mochi uciete przed asystentem
         said = []
-        orig = h.handle_text
+        orig = h.dialog.handle_text
 
         async def spy(text, speak=True):
             said.append((text, speak))
             return "ok"
-        h.handle_text = spy
+        h.dialog.handle_text = spy
         async with cs.post(base + "/api/command", json={"text": "emoji Ile prądu Zużyłem", "speak": False}) as r:
             c = await r.json()
         ok(said == [("Ile prądu Zużyłem", False)] and c["heard"] == "Ile prądu Zużyłem", f"'emoji ...' -> samo pytanie {said}")
         async with cs.post(base + "/api/command", json={"text": "Hej Mochi"}) as r:
             c = await r.json()
         ok(c.get("wake_only") and "Słucham" in c["reply"] and len(said) == 1, "samo 'Hej Mochi' -> prosba o pytanie, bez asystenta")
-        h.handle_text = orig
+        h.dialog.handle_text = orig
         # glos Mochi dla telefonu
         async with cs.get(base + "/api/tts?text=" + "Dzień dobry") as r:
             ok(r.status == 200 and r.content_type == "audio/wav" and (await r.read())[:4] == b"RIFF", "glos Mochi jako WAV")

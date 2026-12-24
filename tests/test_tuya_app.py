@@ -16,8 +16,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
 sys.path.insert(0, str(ROOT / "tests"))
-import tuya_app  # noqa: E402
-import tuya_cloud as tc  # noqa: E402
+from domhub.devices import tuya_app  # noqa: E402
+from domhub.devices import tuya_cloud as tc  # noqa: E402
 from fake_tuya_app import FakeTuyaCloud  # noqa: E402
 
 N = 0

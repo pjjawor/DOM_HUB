@@ -244,9 +244,9 @@ async def main():
         await pg.evaluate("sleep()")
         await pg.wait_for_timeout(300)
         dbg = (await pg.evaluate("[S.sleepMode, S.state.screen.night, S.state.screen.saver_night_off, document.querySelector('#saver').className]"),
-               h.backlight.mode, h.backlight.asleep)
+               h.screen.backlight.mode, h.screen.backlight.asleep)
         ok(await pg.evaluate("S.sleepMode") == "off" and await pg.locator(".saver.show.dark").count() == 1
-           and h.backlight.mode == "dim" and h.backlight.asleep, ("noc: zgaszony ekran zamiast wygaszacza", dbg))
+           and h.screen.backlight.mode == "dim" and h.screen.backlight.asleep, ("noc: zgaszony ekran zamiast wygaszacza", dbg))
         run = "document.getAnimations().filter(a => a.playState === 'running' && a.effect.getTiming().iterations === Infinity).length"
         ok(await pg.evaluate(run) == 0, "zgaszony ekran: zadna animacja nie dziala w tle")
         sc.update(night_start="23:59", night_end="23:59")
@@ -302,15 +302,15 @@ async def main():
         h.xset_calls.clear()
         await pg.evaluate("sleep()")
         await pg.wait_for_timeout(600)
-        ok(await pg.locator(".saver.show").count() == 1 and h.backlight.mode == "dim", "najpierw wygaszacz")
+        ok(await pg.locator(".saver.show").count() == 1 and h.screen.backlight.mode == "dim", "najpierw wygaszacz")
         await pg.wait_for_timeout(2000)
-        ok(await pg.locator(".saver.show.dark.blank").count() == 1 and await pg.evaluate("S.dark") and h.backlight.mode == "off"
-           and h.xset_calls == ["dpms force off"], ("po czasie wygaszacza ekran wylaczony", h.backlight.mode, h.xset_calls))
+        ok(await pg.locator(".saver.show.dark.blank").count() == 1 and await pg.evaluate("S.dark") and h.screen.backlight.mode == "off"
+           and h.xset_calls == ["dpms force off"], ("po czasie wygaszacza ekran wylaczony", h.screen.backlight.mode, h.xset_calls))
         await h.broadcast(); await pg.wait_for_timeout(300)
         ok(await pg.locator(".saver.show.blank").count() == 1, "aktualizacja stanu nie wlacza wygaszacza z powrotem")
         await pg.mouse.click(200, 400)
         await pg.wait_for_timeout(400)
-        ok(await pg.locator(".saver.show").count() == 0 and h.backlight.mode == "on" and h.xset_calls[-2:] == ["dpms force on", "-dpms"],
+        ok(await pg.locator(".saver.show").count() == 0 and h.screen.backlight.mode == "on" and h.xset_calls[-2:] == ["dpms force on", "-dpms"],
            ("dotyk budzi wylaczony ekran", h.xset_calls))
         sc["saver_minutes"] = 10
 
@@ -318,20 +318,20 @@ async def main():
         nb = h.presence.nb
         nb.rows = [{"ip": "192.168.1.20", "mac": "da:a1:19:00:00:01", "state": "REACHABLE"}]
         h.cfg["presence"]["phones"] = ["Pixel|da:a1:19:00:00:01"]
-        await h.presence_tick(); await h.broadcast(); await pg.wait_for_timeout(300)
+        await h.occupancy.tick(); await h.broadcast(); await pg.wait_for_timeout(300)
         ok(await pg.locator(".saver.show").count() == 0 and h.presence.state["home"], "telefon w sieci: panel dziala")
         h.presence.seen["da:a1:19:00:00:01"]["ts"] = time.time() - 20 * 60
         h.presence.last_touch = 0
         nb.rows[0]["state"] = "FAILED"
-        await h.presence_tick(); await pg.wait_for_timeout(500)
-        ok(await pg.locator(".saver.show.blank").count() == 1 and h.backlight.mode == "off", "wyjscie z domu: ekran wylaczony od razu")
+        await h.occupancy.tick(); await pg.wait_for_timeout(500)
+        ok(await pg.locator(".saver.show.blank").count() == 1 and h.screen.backlight.mode == "off", "wyjscie z domu: ekran wylaczony od razu")
         await pg.evaluate("sleep()")              # nawet wygaszacz z licznika nie zapala ekranu
         await pg.wait_for_timeout(300)
-        ok(await pg.evaluate("S.sleepMode") == "off" and h.backlight.mode == "off", "przy nieobecnosci wygaszacz = wylaczony ekran")
+        ok(await pg.evaluate("S.sleepMode") == "off" and h.screen.backlight.mode == "off", "przy nieobecnosci wygaszacz = wylaczony ekran")
         nb.rows[0]["state"] = "REACHABLE"
-        await h.presence_tick(); await pg.wait_for_timeout(500)
+        await h.occupancy.tick(); await pg.wait_for_timeout(500)
         ok(await pg.locator(".saver.show").count() == 1 and await pg.locator(".saver.show.dark").count() == 0
-           and h.backlight.mode == "dim", "powrot: wygaszacz z wiadomosciami")
+           and h.screen.backlight.mode == "dim", "powrot: wygaszacz z wiadomosciami")
         await pg.evaluate("wake()")
         await pg.wait_for_timeout(200)
 
@@ -628,8 +628,8 @@ async def main():
         await pg.click("#modal [data-close]")
         await pg.click("[data-edit=cancel]")
         await pg.wait_for_timeout(200)
-        await h.refresh_costs()
-        panel = h.load_panel()
+        await h.costs.refresh()
+        panel = h.panel.load()
         panel["pages"].append({"id": "test2", "title": "Test2", "modules": [
             {"id": "q1", "type": "clock", "x": 0, "y": 0, "w": 3, "h": 3, "config": {"style": "analog", "seconds": True, "date": True}},
             {"id": "q2", "type": "worldclock", "x": 3, "y": 0, "w": 3, "h": 3, "config": {"zones": ["Asia/Tokyo"]}},
@@ -642,7 +642,7 @@ async def main():
             {"id": "q9", "type": "fact", "x": 9, "y": 5, "w": 3, "h": 2, "config": {}},
             {"id": "q10", "type": "value", "x": 6, "y": 6, "w": 3, "h": 2, "config": {"source": "cost_month"}},
             {"id": "q11", "type": "button", "x": 9, "y": 7, "w": 3, "h": 1, "config": {"action": "lights_toggle"}}]})
-        h.save_panel(panel)
+        h.panel.save(panel)
         await pg.reload(); await pg.wait_for_selector(".mod")
         await pg.click(".pages button:last-child")
         await pg.wait_for_timeout(1300)
@@ -728,7 +728,7 @@ async def main():
         pres = json.loads((d / "panel.json").read_text(encoding="utf-8"))["presets"]
         ok(len(pres) == 1 and pres[0]["n"] == "Pełne ciepłe" and pres[0]["e"] == "🔥" and pres[0]["v"] == {"brightness": 100, "temp": 0, "on": True}, pres)
         bulb_ids = [e["id"] for e in h.devices.entities() if e["kind"] == "bulb" and e.get("device") != "bfLAMP"]  # bez zarowki z udawanej chmury (bez barwy)
-        ok(all((h.prefs.get(i) or {}).get("default", {}).get("brightness") == 100 for i in bulb_ids), "domyslne dla wszystkich zarowek")
+        ok(all((h.prefs.data.get(i) or {}).get("default", {}).get("brightness") == 100 for i in bulb_ids), "domyslne dla wszystkich zarowek")
         lists = [m["config"].get("list") for pg_ in json.loads((d / "panel.json").read_text(encoding="utf-8"))["pages"] for m in pg_["modules"] if m["type"] in ("light", "scenes")]
         ok(lists and all(pres[0]["id"] in (x or []) for x in lists), ("tryb w szybkich trybach modulow", lists))
         sel = await pg.locator("[data-defsel]").first.input_value()
@@ -747,7 +747,7 @@ async def main():
         await pg.select_option("#dp-def", "__now")
         await pg.click("#dp-save")
         await pg.wait_for_timeout(700)
-        dflt = h.prefs[bulb_ids[0]]["default"]
+        dflt = h.prefs.data[bulb_ids[0]]["default"]
         ok(dflt.get("brightness") == 40 and dflt.get("temp") == 80, ("obecne jako domyslne", dflt))
         # tryb tylko tej zarowki: ⚙ na module -> nowy tryb -> zapis wraca do okna zarowki, tryb przy zarowce
         await pg.click(".pages button:first-child")
@@ -768,7 +768,7 @@ async def main():
         chips = await pg.eval_on_selector_all(".mod[data-mid=d-light] .presets .chip", "els => els.map(e => e.dataset.p)")
         ok(chips[:2] == ["__def", own[0]["id"]], ("na module: domyslne i tryb tej zarowki na poczatku", chips))
         ok(await pg.locator(f".mod[data-mid=d-scenes] [data-p='{own[0]['id']}']").count() == 0, "tryb jednej zarowki nie trafia do trybow wszystkich")
-        want = h.prefs[lamp]["default"]["brightness"]
+        want = h.prefs.data[lamp]["default"]["brightness"]
         await h.devices.set(lamp, on=True, brightness=7 if want != 7 else 9)
         await pg.click(".mod[data-mid=d-light] [data-p=__def]")
         await pg.wait_for_timeout(700)
@@ -906,7 +906,7 @@ async def main():
         async def fake_phone_wake(level="normal"):
             wake_log.setdefault("levels", []).append(level)
             return FakeWake()
-        h.phone_wake = fake_phone_wake
+        h.phones.detector = fake_phone_wake
         sent = []
         ph.on("request", lambda rq: sent.append((rq.url, rq.post_data)) if "/api/command" in rq.url or "/api/tts" in rq.url else None)
         await ph.goto(f"http://127.0.0.1:18620/?view=simple")
@@ -947,12 +947,12 @@ async def main():
         await ph.click("#qr-go")
         await ph.wait_for_function("document.querySelector('#modal-body').innerText.includes('na ekranie DomHuba')")
         await pg.wait_for_selector("#kqr .qr-img svg", timeout=5000)
-        ok(await ph.locator(".qr-img svg").count() == 0 and h.kiosk_qr, "kod QR na ekranie DomHuba, nie na telefonie")
+        ok(await ph.locator(".qr-img svg").count() == 0 and h.kiosk.qr, "kod QR na ekranie DomHuba, nie na telefonie")
         if SHOTS: await pg.screenshot(path=str(SHOTS / "kiosk-qr.png")); await ph.screenshot(path=str(SHOTS / "phone-qr-wait.png"))
         fake2.scanned = True
         await ph.wait_for_selector("#modal-body .stat", timeout=25000)
         await pg.wait_for_function("document.querySelector('#modal').hidden && KQR === 0", timeout=5000)
-        ok(h.tuya.app.logged() and h.kiosk_qr is None, "telefon: zalogowano, kod zniknal z ekranu DomHuba")
+        ok(h.tuya.app.logged() and h.kiosk.qr is None, "telefon: zalogowano, kod zniknal z ekranu DomHuba")
         await ph.click("#modal [data-close]")
         await ph.wait_for_timeout(300)
         ok("pojawi się tu samo" in await ph.inner_text("#mb-dyn"), "telefon: po polaczeniu podpowiedz o automacie")
@@ -1142,11 +1142,11 @@ async def main():
         await ph.wait_for_function("document.querySelector('#mb-wake-st').innerText.includes('czekam')", timeout=8000)
         ok(wake_log["levels"][-1] == "low", ("nowa czulosc przekazana DomHubowi", wake_log["levels"]))
         # glosnik w domu uslyszal pierwszy -> telefon milczy
-        real_claim = h.claim_wake
-        h.claim_wake = lambda source, window=1.5: False
+        real_claim = h.phones.claim
+        h.phones.claim = lambda source, window=1.5: False
         await ph.wait_for_function("document.querySelector('#mb-live').innerText.includes('głośnik w domu')", timeout=10000)
         ok(await ph.get_attribute("#mb-ask", "data-v") == "idle", "odpowiada glosnik w domu, telefon czeka dalej")
-        h.claim_wake = real_claim
+        h.phones.claim = real_claim
         await ph.click("#mb-wake")
         await ph.select_option("#mb-stt", "google")
 

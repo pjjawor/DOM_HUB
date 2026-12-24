@@ -8,7 +8,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "app"))
 import panel_demo  # noqa: E402
-import attention, backup, battery, imgw, intents, report  # noqa: E402
+from domhub.care import attention
+from domhub.care import backup
+from domhub.care import battery
+from domhub.info import imgw
+from domhub.assistant import intents
+from domhub.energy import report  # noqa: E402
 from aiohttp import ClientSession  # noqa: E402
 
 N = 0
@@ -317,7 +322,7 @@ async def main():
             async def call(method, path, body=None):
                 async with s.request(method, api + path, json=body) as r:
                     return r.status, await r.json()
-            await h.battery_tick()
+            await h.care.battery_tick()
             st, x = await call("GET", "/api/care")
             ok(st == 200 and x["battery"]["pct"] == 100 and x["battery"]["limit"] == 80 and x["alerts"]["teryt"] == "3064", x)
             st, x = await call("PUT", "/api/care", {"battery": {"limit": 70, "enabled": True}, "alerts": {"long_watts": 500, "teryt": "3021"}})
@@ -335,10 +340,10 @@ async def main():
             st, x = await call("GET", "/api/state")
             it = [i for i in x["now"]["items"] if i["id"].startswith("imgw:")]
             ok(it and it[0]["go"] == "warnings" and sum("Silny wiatr" in f for f in flashes) == 1, (x["now"], flashes))
-            await h.attention_tick()
+            await h.care.attention_tick()
             ok(sum("Silny wiatr" in f for f in flashes) == 1, "jedno powiadomienie")
-            ok("silny wiatr" in await h.handle_text("czy są ostrzeżenia pogodowe", speak=False) and "Silny wiatr" in await h.handle_text("co wymaga uwagi", speak=False), "glos")
-            ok("silny wiatr" in h.llm_context().lower(), "asystent wie o ostrzezeniu")
+            ok("silny wiatr" in await h.dialog.handle_text("czy są ostrzeżenia pogodowe", speak=False) and "Silny wiatr" in await h.dialog.handle_text("co wymaga uwagi", speak=False), "glos")
+            ok("silny wiatr" in h.dialog.llm_context().lower(), "asystent wie o ostrzezeniu")
             st, x = await call("POST", "/api/now/dismiss", {"id": it[0]["id"]})
             ok(x["ok"] and not any(i["id"] == it[0]["id"] for i in x["now"]["items"]) and x["now"]["hidden"] == 1, x)
             ok((await call("POST", "/api/now/dismiss", {"id": "nic"}))[0] == 404 and (await call("POST", "/api/now/x", {}))[0] == 400, "nieznane")
@@ -346,16 +351,16 @@ async def main():
             # brak pradu
             fake_power(d / "power_supply", 90, 0)
             h.battery.plugs_online = lambda: 0
-            await h.battery_tick()
-            await h.battery_tick()
+            await h.care.battery_tick()
+            await h.care.battery_tick()
             h.battery.open["from"] -= 200
-            await h.battery_tick()
+            await h.care.battery_tick()
             ok(any("Brak prądu w domu" in f for f in flashes) and h.attention.items[0]["id"] == "power:lost" and h.attention.items[0]["title"] == "Brak prądu w domu", (flashes, h.attention.items))
             fake_power(d / "power_supply", 88, 1)
-            await h.battery_tick()
+            await h.care.battery_tick()
             ok(any("Prąd wrócił" in f for f in flashes) and any(i["title"].startswith("Prądu nie było") for i in h.attention.items), h.attention.items)
             # raport z prawdziwej bazy podgladu (16 dni)
-            ok(await h.report_run(), "raport powstal")
+            ok(await h.care.report_run(), "raport powstal")
             st, x = await call("GET", "/api/report")
             rep = x["items"][0]
             ok(rep["kwh"] > 1 and len(rep["devices"]) >= 2 and rep["days"][3] > 0, rep)
@@ -363,26 +368,26 @@ async def main():
             total = sum((v["kwh"] if isinstance(v, dict) else v) for v in direct.values()) if isinstance(direct, dict) else sum(r["kwh"] for r in direct)
             ok(abs(total - rep["kwh"]) < 0.1 + 0.01 * total, ("raport zgadza sie z zuzyciem liczonym w panelu", total, rep["kwh"]))
             ok((await call("POST", "/api/report/seen", {}))[1]["ok"] and h.reports.unseen() is None, "obejrzany")
-            ok("Tydzień" in await h.handle_text("raport tygodniowy", speak=False), "raport glosem")
+            ok("Tydzień" in await h.dialog.handle_text("raport tygodniowy", speak=False), "raport glosem")
             # kopia i przywrocenie
-            h.restart_later = lambda: flashes.append("RESTART")
+            h.care.restart_later = lambda: flashes.append("RESTART")
             h.lists.data["zakupy"] = [{"id": "1", "text": "mleko", "done": False}]
             h.lists.save()
-            panel = h.load_panel()
-            h.save_panel(panel)
+            panel = h.panel.load()
+            h.panel.save(panel)
             st, x = await call("POST", "/api/backup", {})
             ok(st == 200 and x["ok"] and x["drive"] == "disabled" and len(x["local"]) >= 1, x)
             name = x["local"][0]["name"]
             h.lists.data["zakupy"] = []
             h.lists.save()
-            h.write_config("battery", {"limit": 95})
+            h.config.write("battery", {"limit": 95})
             panel["pages"] = panel["pages"][:1]
-            h.save_panel(panel)
+            h.panel.save(panel)
             st, x = await call("POST", "/api/backup/restore", {"name": name, "check": True})
             ok(x["ok"] and "układ panelu" in x["what"] and h.lists.data["zakupy"] == [], x)
             st, x = await call("POST", "/api/backup/restore", {"name": name})
             ok(x["ok"] and not x["errors"] and flashes[-1] == "RESTART", x)
-            ok(h.lists.data["zakupy"][0]["text"] == "mleko" and h.battery.limit() == 50 and len(h.load_panel()["pages"]) > 1, (h.lists.data, h.battery.limit()))
+            ok(h.lists.data["zakupy"][0]["text"] == "mleko" and h.battery.limit() == 50 and len(h.panel.load()["pages"]) > 1, (h.lists.data, h.battery.limit()))
             ok(h.backup.read(x["before"])["config"]["battery"]["limit"] == 95, "stan sprzed przywrocenia zostal zapisany")
             async with s.get(api + "/api/backup/file") as r:
                 body = await r.text()
@@ -392,7 +397,7 @@ async def main():
             bad = json.loads(body)
             bad["files"]["panel.json"] = {"pages": "zle"}
             st, x = await call("POST", "/api/backup/restore", {"source": "file", "data": bad})
-            ok(st == 400 and len(h.load_panel()["pages"]) > 1, "zly plik niczego nie psuje")
+            ok(st == 400 and len(h.panel.load()["pages"]) > 1, "zly plik niczego nie psuje")
             for req in ({"source": "file", "data": {"a": 1}}, {"name": "../x"}, {}, {"source": "drive"}):
                 ok((await call("POST", "/api/backup/restore", req))[0] == 400, req)
             # Dysk: stary skrypt, potem nowy

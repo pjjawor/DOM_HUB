@@ -6,6 +6,7 @@ PY=/opt/domhub/venv/bin/python
 PORT="$(grep -E '^\s*port\s*=' "$CFG" 2>/dev/null | head -1 | grep -oE '[0-9]+' || true)"
 API="http://127.0.0.1:${PORT:-8080}"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export PYTHONPATH=/opt/domhub/app      # pakiet domhub dla polecen "$PY" -m domhub... i wstawek ponizej
 
 post() {
   curl -s -m 600 -X POST "$API$1" -H 'Content-Type: application/json' -d "$2" | "$PY" -c '
@@ -75,7 +76,7 @@ for x in s["devices"]:
 # automatyczna kopia kluczy po zmianie devices.json (tylko gdy [keys] jest skonfigurowane)
 keys_auto() {
   grep -qE '^\s*url\s*=\s*"https' <(sed -n '/^\[keys\]/,/^\[/p' "$CFG" 2>/dev/null) || return 0
-  "$PY" /opt/domhub/app/keysync.py backup || echo "UWAGA: kopia kluczy na Dysk nie powiodla sie (hubctl keys-backup)"
+  "$PY" -m domhub.devices.keysync backup || echo "UWAGA: kopia kluczy na Dysk nie powiodla sie (hubctl keys-backup)"
 }
 
 usage() {
@@ -236,10 +237,10 @@ print("Obrot: tryb", r.get("mode"), "| obraz teraz:", r.get("current") or "?", "
     echo "Szukam w chmurze Tuya i w sieci (do ok. 30 s)..."
     PW="$pw" "$PY" -c 'import json,os; print(json.dumps({"password":os.environ["PW"]}))' \
       | curl -s -m 180 -X POST "$API/api/tuya/sync" -H 'Content-Type: application/json' --data-binary @- | tuya_out ;;
-  keys-backup)  "$PY" /opt/domhub/app/keysync.py backup ;;
+  keys-backup)  "$PY" -m domhub.devices.keysync backup ;;
   keys-restore)
-    "$PY" /opt/domhub/app/keysync.py restore && post /api/reload '{}' ;;
-  keys-status)  "$PY" /opt/domhub/app/keysync.py status ;;
+    "$PY" -m domhub.devices.keysync restore && post /api/reload '{}' ;;
+  keys-status)  "$PY" -m domhub.devices.keysync status ;;
   update)
     [ -f /opt/domhub/src/bootstrap.sh ] || { echo "Brak /opt/domhub/src - zainstaluj komenda z README"; exit 1; }
     sudo bash /opt/domhub/src/bootstrap.sh ;;
@@ -249,12 +250,11 @@ print("Obrot: tryb", r.get("mode"), "| obraz teraz:", r.get("current") or "?", "
     case "$key" in sk-ant-*) ;; *) echo "To nie wyglada na klucz Claude API"; exit 1;; esac
     "$PY" - "$CFG" "$key" <<'PYEOF2'
 import sys
-sys.path.insert(0, "/opt/domhub/app")
-import sheet_setup
+from domhub.storage import set_value
 cfg, key = sys.argv[1], sys.argv[2]
 t = open(cfg, encoding="utf-8").read()
-t = sheet_setup.set_value(t, "assistant", "claude_api_key", key)
-t = sheet_setup.set_value(t, "assistant", "provider", "claude")
+t = set_value(t, "assistant", "claude_api_key", key)
+t = set_value(t, "assistant", "provider", "claude")
 open(cfg, "w", encoding="utf-8").write(t)
 PYEOF2
     chmod 640 "$CFG"; echo "Zapisano. Restart uslugi..."; "$0" restart ;;
@@ -267,12 +267,11 @@ PYEOF2
     case "$key" in AIza*) ;; *) echo "Uwaga: klucze Gemini zwykle zaczynaja sie od AIza - zapisuje mimo to";; esac
     "$PY" - "$CFG" "$key" <<'PYEOF2'
 import sys
-sys.path.insert(0, "/opt/domhub/app")
-import sheet_setup
+from domhub.storage import set_value
 cfg, key = sys.argv[1], sys.argv[2]
 t = open(cfg, encoding="utf-8").read()
-t = sheet_setup.set_value(t, "gemini", "api_key", key)
-t = sheet_setup.set_value(t, "assistant", "provider", "gemini")
+t = set_value(t, "gemini", "api_key", key)
+t = set_value(t, "assistant", "provider", "gemini")
 open(cfg, "w", encoding="utf-8").write(t)
 PYEOF2
     chmod 640 "$CFG"; echo "Zapisano, asystent: Gemini. Restart uslugi..."; "$0" restart
@@ -280,11 +279,10 @@ PYEOF2
   assistant-off)
     "$PY" - "$CFG" <<'PYEOF2'
 import sys
-sys.path.insert(0, "/opt/domhub/app")
-import sheet_setup
+from domhub.storage import set_value
 cfg = sys.argv[1]
 t = open(cfg, encoding="utf-8").read()
-open(cfg, "w", encoding="utf-8").write(sheet_setup.set_value(t, "assistant", "provider", "local"))
+open(cfg, "w", encoding="utf-8").write(set_value(t, "assistant", "provider", "local"))
 PYEOF2
     "$0" restart ;;
   remote-password)
@@ -294,15 +292,15 @@ PYEOF2
     [ "$p1" = "$p2" ] || { echo "Hasla sa rozne"; exit 1; }
     DOMHUB_PW="$p1" "$PY" - "$CFG" <<'PYEOF2' || exit 1
 import os, sys
-sys.path.insert(0, "/opt/domhub/app")
-import remote, sheet_setup
+from domhub.storage import set_value
+from domhub.system import remote
 try:
     h = remote.hash_password(os.environ["DOMHUB_PW"])
 except ValueError as e:
     sys.exit(f"Blad: {e}")
 cfg = sys.argv[1]
 t = open(cfg, encoding="utf-8").read()
-open(cfg, "w", encoding="utf-8").write(sheet_setup.set_value(t, "remote", "password_hash", h))
+open(cfg, "w", encoding="utf-8").write(set_value(t, "remote", "password_hash", h))
 PYEOF2
     chmod 640 "$CFG"; echo "Haslo zapisane (tylko skrot). Restart uslugi..."; "$0" restart ;;
   remote-cert)
@@ -322,11 +320,10 @@ PYEOF2
     if [ "$val" = true ] && [ ! -f "$(dirname "$CFG")/remote.crt" ]; then "$0" remote-cert || exit 1; fi
     "$PY" - "$CFG" "$val" <<'PYEOF2'
 import sys
-sys.path.insert(0, "/opt/domhub/app")
-import sheet_setup
+from domhub.storage import set_value
 cfg, val = sys.argv[1], sys.argv[2] == "true"
 t = open(cfg, encoding="utf-8").read()
-open(cfg, "w", encoding="utf-8").write(sheet_setup.set_value(t, "remote", "enabled", val))
+open(cfg, "w", encoding="utf-8").write(set_value(t, "remote", "enabled", val))
 PYEOF2
     chmod 640 "$CFG"; "$0" restart
     if [ "$val" = true ]; then
@@ -345,8 +342,8 @@ for s in d["sessions"]:
     name="${1:-}"; [ -n "$name" ] || { echo "Uzycie: hubctl remote-token NAZWA (np. telefon)"; exit 1; }
     "$PY" - "$name" <<'PYEOF2'
 import sys
-sys.path.insert(0, "/opt/domhub/app")
-import remote, tomllib
+import tomllib
+from domhub.system import remote
 cfg = dict(remote.REMOTE_DEFAULTS, **tomllib.load(open("/etc/domhub/config.toml", "rb")).get("remote", {}))
 tok = remote.Sessions(cfg["state_file"]).create("token", sys.argv[1], "", None)
 print("Token (zapisz teraz, drugi raz sie nie pokaze):")
@@ -385,7 +382,7 @@ for e in json.load(sys.stdin)["devices"]:
   energy)  energy_status ;;
   energy-send) echo "Wysylam..."; post /api/energy/send '{}' ;;
   sheet-setup)
-    "$PY" /opt/domhub/app/sheet_setup.py && systemctl --user restart domhub.service \
+    "$PY" -m domhub.system.sheet_setup && systemctl --user restart domhub.service \
       && echo "Usluga zrestartowana. Pierwsza wysylka za ok. 30 s, sprawdz: hubctl energy" ;;
   sheet-rebuild)
     echo "Odbudowa: arkusz dostanie od nowa wszystkie przedzialy z Chromebooka (zakladki Godziny i 5 minut)."
@@ -500,7 +497,7 @@ print("DomHub uzywa:", b.get("adapter") or "-", "| wlaczony:", b["powered"], "| 
       sec "Podswietlenie"; for b in /sys/class/backlight/*; do echo "$b $(cat "$b/brightness")/$(cat "$b/max_brightness") $(ls -l "$b/brightness" | cut -d' ' -f1,3,4)"; done 2>&1
       sec "Grupy"; id
       sec "kiosk.env"; cat /etc/domhub/kiosk.env 2>&1
-      sec "Kopia kluczy"; "$PY" /opt/domhub/app/keysync.py status 2>&1 | sed -E 's/(urzadzenia: ).*/\1(ukryte)/'
+      sec "Kopia kluczy"; "$PY" -m domhub.devices.keysync status 2>&1 | sed -E 's/(urzadzenia: ).*/\1(ukryte)/'
       sec "Sejf chmury Tuya"; tuya_status
       sec "config.toml (klucze ukryte)"; sed -E -e 's/^(\s*[a-z_]*(api_key|password_hash)\s*=\s*").+(")/\1***\3/' -e 's/^(\s*secret\s*=\s*").+(")/\1***\2/' -e 's#^(\s*url\s*=\s*").+(")#\1***\2#' \
         -e 's/^(\s*sheet_secret\s*=\s*").+(")/\1***\2/' -e 's#^(\s*sheet_url\s*=\s*").+(")#\1***\2#' "$CFG" 2>&1

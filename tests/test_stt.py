@@ -7,8 +7,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "app"))
 import panel_demo  # noqa: E402  (atrapa modulu speech dla huba)
-import transcribe  # noqa: E402
-import wake  # noqa: E402
+from domhub.voice import transcribe  # noqa: E402
+from domhub.voice import wake  # noqa: E402
 from aiohttp import ClientSession, web  # noqa: E402
 
 N = 0
@@ -40,9 +40,9 @@ with wave.open(io.BytesIO(w)) as f:
 
 
 # --- koniec wypowiedzi (Utterance) na atrapie rozpoznawania i zegara ------------------------------
-sys.modules.pop("speech", None)
+sys.modules.pop("domhub.voice.speech", None)
 import importlib  # noqa: E402
-speech = importlib.import_module("speech")       # prawdziwy modul (Utterance nie potrzebuje biblioteki vosk)
+speech = importlib.import_module("domhub.voice.speech")       # prawdziwy modul (Utterance nie potrzebuje biblioteki vosk)
 BUILT = {"map": {"hej moczy": "hej mochi", "hej mocy": "hej mochi", "hej domu": "hej domu"}}
 
 
@@ -129,7 +129,7 @@ speech.Utterance.GRACE = 0.7
 
 # --- Gemini na atrapie serwera ----------------------------------------------------------------------
 import math  # noqa: E402
-import vad  # noqa: E402
+from domhub.voice import vad  # noqa: E402
 
 
 def voice_pcm(seconds=2.0, quiet=0.5):
@@ -320,38 +320,38 @@ async def hub_tests():
     h.cfg["gemini"]["api_key"] = "klucz-test"
     h.stt.block_until = 0
     heard = []
-    orig = h.handle_text
+    orig = h.dialog.handle_text
 
     async def spy(text, speak=True):
         heard.append(text)
         return "ok"
-    h.handle_text = spy
+    h.dialog.handle_text = spy
     try:
         # glosnik w domu: tekst z Vosk ("zużycie") + nagranie -> Gemini daje cale pytanie
-        h.listener = type("L", (), {"last_pcm": SPEECH, "report": {"active": {}, "missing": [], "device": ""}})()
-        h.voice_event("command", "zużycie")
+        h.voice.listener = type("L", (), {"last_pcm": SPEECH, "report": {"active": {}, "missing": [], "device": ""}})()
+        h.voice.on_event("command", "zużycie")
         for _ in range(50):
             await asyncio.sleep(0.05)
             if heard:
                 break
-        ok(heard == ["jakie jest teraz zużycie"] and h.voice.get("stt") == "gemini", ("dom: Gemini zamiast samego 'zużycie'", heard))
+        ok(heard == ["jakie jest teraz zużycie"] and h.voice.state.get("stt") == "gemini", ("dom: Gemini zamiast samego 'zużycie'", heard))
         # bez internetu do Gemini (blad serwera) -> tekst z Vosk, pytanie nie przepada
         G["mode"] = "500"
         heard.clear()
-        h.voice_event("command", "jakie jest zużycie")
+        h.voice.on_event("command", "jakie jest zużycie")
         for _ in range(50):
             await asyncio.sleep(0.05)
             if heard:
                 break
-        ok(heard == ["jakie jest zużycie"] and h.voice.get("stt") == "vosk", ("dom: blad Gemini -> Vosk", heard))
+        ok(heard == ["jakie jest zużycie"] and h.voice.state.get("stt") == "vosk", ("dom: blad Gemini -> Vosk", heard))
         G["mode"] = "ok"
-        h.listener = None
+        h.voice.listener = None
         # telefon: /ws/wake?stt=gemini
         det = FakeDet("zużycie")
 
         async def fake_phone_wake(level):
             return det
-        h.phone_wake = fake_phone_wake
+        h.phones.detector = fake_phone_wake
         async with ClientSession() as cs:
             async with cs.ws_connect("ws://127.0.0.1:18672/ws/wake?stt=gemini") as ws:
                 m = await ws.receive_json(timeout=5)
@@ -372,8 +372,8 @@ async def hub_tests():
 
             async def fake_phone_wake2(level):
                 return det2
-            h.phone_wake = fake_phone_wake2
-            h._wake_claim = ("", 0.0)          # nowe "Hej Mochi" (poprzednie w oknie 1,5 s = duplikat)
+            h.phones.detector = fake_phone_wake2
+            h.phones._claim = ("", 0.0)          # nowe "Hej Mochi" (poprzednie w oknie 1,5 s = duplikat)
             async with cs.ws_connect("ws://127.0.0.1:18672/ws/wake?stt=hub") as ws:
                 await ws.receive_json(timeout=5)
                 await ws.send_bytes(b"\0" * 3200)
@@ -383,7 +383,7 @@ async def hub_tests():
                 await ws.send_bytes(b"\0" * 3200)
                 m = await ws.receive_json(timeout=5)
                 ok(m == {"ev": "text", "text": "zgaś światło", "via": "vosk"} and len(G["calls"]) == n0, ("stt=hub bez Gemini", m))
-        h.handle_text = orig
+        h.dialog.handle_text = orig
         # tryb "wszystko model": odpowiada model; gdy nie odpowiada - polecenie lokalnie
         asked = []
 
@@ -395,7 +395,7 @@ async def hub_tests():
         h.cfg["assistant"]["route"] = "llm_only"
         real_ask = h.llm.ask
         h.llm.ask = fake_ask
-        r = await h.handle_text("jaka jest godzina", speak=False)
+        r = await h.dialog.handle_text("jaka jest godzina", speak=False)
         ok(r == "Teraz dom pobiera 230 W." and asked == ["jaka jest godzina"], ("wszystko model: nawet proste pytanie", r))
 
         async def dead_ask(text, ctx):
@@ -403,14 +403,14 @@ async def hub_tests():
             h.llm.last_failed = True
             return "Nie udało się połączyć z Gemini. Sprawdź internet."
         h.llm.ask = dead_ask
-        r = await h.handle_text("jaka jest godzina", speak=False)
+        r = await h.dialog.handle_text("jaka jest godzina", speak=False)
         ok(r.startswith("Jest ") and ":" in r, ("model nie odpowiada -> godzina lokalnie", r))
-        r = await h.handle_text("napisz wiersz o kotach", speak=False)
+        r = await h.dialog.handle_text("napisz wiersz o kotach", speak=False)
         ok(r.startswith("Nie udało się połączyć"), ("czego nie umie lokalnie: komunikat modelu", r))
         h.cfg["assistant"]["route"] = "local_first"
         h.llm.ask = fake_ask
         asked.clear()
-        r = await h.handle_text("jaka jest godzina", speak=False)
+        r = await h.dialog.handle_text("jaka jest godzina", speak=False)
         ok(r.startswith("Jest ") and asked == [], "najpierw lokalnie: godzina bez modelu")
         h.llm.ask = real_ask
         # ustawienia przez API
